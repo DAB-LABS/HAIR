@@ -70,6 +70,7 @@ from .const import (
     RF_BURST_HOLD_S,
     RF_GAP_MEASURED,
     RF_MIN_BODY_EDGES,
+    RF_MIN_FRAMES,
     RF_PROTOCOL,
     RF_ROLLING_CODE,
     RF_ROLLING_CODE_MESSAGE,
@@ -719,6 +720,11 @@ class SignalMonitor:
         from .rf_replay import RollingReplay
 
         self._rf_replay = RollingReplay()
+        # Security+ 1.0's two half-words, put back together per receiver
+        # when they arrive as separate bursts (``rf_secplus``).
+        from .rf_secplus import HalfHolder
+
+        self._secplus_halves = HalfHolder(on_dropped=self._secplus_half_dropped)
 
         # Per-device-fingerprint rate limit for the dismiss-activity bus
         # event push. Separate from ``_rate_buckets`` so the dismiss-activity
@@ -2888,6 +2894,7 @@ class SignalMonitor:
         assembler = self._rf_bursts.pop(receiver_entity_id, None)
         if assembler is not None:
             assembler.discard()
+        self._secplus_halves.forget(receiver_entity_id)
         # Its held frames would never see their burst end.
         self._candy_hold.pop(receiver_entity_id, None)
         self.rf_always_on.detach(receiver_entity_id)
@@ -2910,6 +2917,10 @@ class SignalMonitor:
             )
             self._rf_bursts[receiver_entity_id] = assembler
         return assembler
+
+    def _secplus_half_dropped(self, receiver_entity_id: str, _analysis: Any) -> None:
+        """A Security+ half whose other half never came: a lone frame."""
+        self.rf_always_on.count(receiver_entity_id, "lone_frames")
 
     def _rf_listening(self, receiver_entity_id: str) -> bool:
         """A window the user opened is listening on this radio receiver:
@@ -2979,6 +2990,7 @@ class SignalMonitor:
         with nobody pressing anything.
         """
         from .rf_frames import bodied_pieces, frame_fingerprint, split_frames, vote
+        from .rf_secplus import pair_in_capture
 
         started = time.perf_counter_ns()
         always_on = self.rf_always_on.attached(receiver_entity_id)
@@ -3008,7 +3020,9 @@ class SignalMonitor:
                     "(%d values); dropped", receiver_entity_id, len(timings),
                 )
             return
-        analysis = vote(bodied)
+        # A capture holding a whole Security+ 1.0 press votes its two
+        # halves apart and goes on as one word; anything else votes as one.
+        analysis = pair_in_capture(bodied, vote, RF_MIN_FRAMES) or vote(bodied)
         if analysis is None and any(
             len(parts.body) >= RF_UNREAD_MIN_EDGES for _piece, parts in bodied
         ) and self._rf_listening(receiver_entity_id):
@@ -3061,6 +3075,15 @@ class SignalMonitor:
         from .rf_receive import frequency_of
         from .rf_replay import HELD, REPLAY
 
+        word, held_with, passthrough = self._secplus_halves.offer(
+            receiver_entity_id, analysis, (signal, frames, raw), time.monotonic()
+        )
+        if passthrough is None:
+            if word is None:
+                # A Security+ half-word: it waits for the other half.
+                return
+            analysis = word
+            signal, frames, raw = held_with
         if analysis.body_edges >= RF_MIN_BODY_EDGES and self._rf_listening(
             receiver_entity_id
         ):
@@ -4187,16 +4210,28 @@ class SignalMonitor:
         (``already_present``). There is no separate refresh path to keep
         in step with this one.
 
-        Receipts are counted, never swallowed: an RF code, a code with no
-        usable timings, and a code that will not validate each land in
-        their own counter so the landing summary can say what happened to
-        them. Nothing unconvertible is ever invented into a code.
+        Receipts are counted, never swallowed: a radio code HAIR cannot
+        read, a code with no usable timings, and a code that will not
+        validate each land in their own counter so the landing summary
+        can say what happened to them. Nothing unconvertible is ever
+        invented into a code.
+
+        A radio code the reader can read (``code.rf_code``) becomes a
+        radio row on the same remote as its sub-device's infrared codes,
+        written by ``rf_paste.apply_code`` exactly as a Clipper paste of
+        the same code is, so the plucked row, the pasted row and the
+        heard press share one identity. A rolling code is filed by its
+        fixed part and is never sent (``rf_send`` refuses it, as it does
+        everywhere). ``signals`` counts both media; ``rf_imported`` and
+        ``rf_rolling`` say how many of them are radio, and rolling;
+        ``washed`` and ``kept_raw`` are infrared only.
 
         ``codes`` may be one sub-device's (the Plucker's ghosts) or the
         whole store's; nothing here tells them apart. ``device_ids`` in
         the summary lists the remotes the codes landed on, new or
         already there, in the order first reached.
         """
+        from . import rf_paste
         from .learned_code_stores import RECEIPT_RF
 
         summary: dict[str, Any] = {
@@ -4205,6 +4240,8 @@ class SignalMonitor:
             "washed": 0,
             "kept_raw": 0,
             "toggle_pairs": 0,
+            "rf_imported": 0,
+            "rf_rolling": 0,
             "rf_receipted": 0,
             "no_timings": 0,
             "already_present": 0,
@@ -4225,7 +4262,72 @@ class SignalMonitor:
                 ):
                     by_subdevice[device.store_subdevice or ""] = device
 
+            def remote_for(code: Any) -> UnknownDevice:
+                """The plucked remote for a code's sub-device, made once."""
+                device = by_subdevice.get(code.subdevice)
+                if device is None:
+                    device = UnknownDevice(
+                        label=_plucked_remote_label(
+                            friendly_name, code.subdevice, shape
+                        ),
+                        source="plucked",
+                        store_integration=integration,
+                        store_id=store_id,
+                        store_subdevice=code.subdevice,
+                        first_seen=now_iso,
+                        last_seen=now_iso,
+                        hit_count=0,
+                    )
+                    # Synthetic fingerprint, same as every other plucked
+                    # or clipped remote: live sniffed signals must never
+                    # group into a remote that was never heard.
+                    device.fingerprint = f"plucked:{device.id}"
+                    self._signal_store.add_device(device)
+                    by_subdevice[code.subdevice] = device
+                touched.setdefault(code.subdevice, device.id)
+                return device
+
             for code in codes:
+                rf_code = getattr(code, "rf_code", None)
+                if rf_code is not None and code.receipt_kind is None:
+                    rf = rf_paste.validate(rf_code)
+                    if not rf["ok"]:
+                        # The reader read it; this should not fire. A
+                        # receipt, not a silent drop.
+                        summary["rf_receipted"] += 1
+                        continue
+                    device = remote_for(code)
+                    signal = UnknownSignal(
+                        fingerprint=rf["fingerprint"],
+                        byte_hash=rf["frame_hash"],
+                        protocol=RF_PROTOCOL,
+                        code=None,
+                        raw_timings=[],
+                        hit_count=1,
+                        first_seen=now_iso,
+                        last_seen=now_iso,
+                        source="plucked",
+                        alias=code.command_name.strip(),
+                        plucked_command_name=code.command_name,
+                    )
+                    rf_paste.apply_code(signal, rf)
+                    summary["signals"] += 1
+                    summary["rf_imported"] += 1
+                    if rf.get("rf_rolling"):
+                        summary["rf_rolling"] += 1
+                    if code.is_toggle_alt:
+                        summary["toggle_pairs"] += 1
+                    if device.get_signal(
+                        signal.fingerprint,
+                        signal.byte_hash,
+                        signal.decoded_fingerprint,
+                    ) is not None:
+                        summary["already_present"] += 1
+                        continue
+                    device.signals.insert(0, signal)
+                    self._signal_store.index_signal(device, signal)
+                    device.last_seen = now_iso
+                    continue
                 if code.receipt_kind == RECEIPT_RF:
                     summary["rf_receipted"] += 1
                     continue
@@ -4245,28 +4347,7 @@ class SignalMonitor:
                     )
                     continue
 
-                device = by_subdevice.get(code.subdevice)
-                if device is None:
-                    label = _plucked_remote_label(
-                        friendly_name, code.subdevice, shape
-                    )
-                    device = UnknownDevice(
-                        label=label,
-                        source="plucked",
-                        store_integration=integration,
-                        store_id=store_id,
-                        store_subdevice=code.subdevice,
-                        first_seen=now_iso,
-                        last_seen=now_iso,
-                        hit_count=0,
-                    )
-                    # Synthetic fingerprint, same as every other plucked
-                    # or clipped remote: live sniffed signals must never
-                    # group into a remote that was never heard.
-                    device.fingerprint = f"plucked:{device.id}"
-                    self._signal_store.add_device(device)
-                    by_subdevice[code.subdevice] = device
-                touched.setdefault(code.subdevice, device.id)
+                device = remote_for(code)
 
                 frequency = (
                     round(result.frequency_khz * 1000)
@@ -4327,8 +4408,8 @@ class SignalMonitor:
 
         _LOGGER.info(
             "Plucked %s (%s): %d remotes, %d signals, %d washed, %d kept raw, "
-            "%d toggle pairs, %d RF set aside, %d with no usable timings, "
-            "%d already in the catalog",
+            "%d toggle pairs, %d radio (%d rolling), %d radio unread, "
+            "%d with no usable timings, %d already in the catalog",
             friendly_name or store_id,
             integration,
             summary["remotes"],
@@ -4336,6 +4417,8 @@ class SignalMonitor:
             summary["washed"],
             summary["kept_raw"],
             summary["toggle_pairs"],
+            summary["rf_imported"],
+            summary["rf_rolling"],
             summary["rf_receipted"],
             summary["no_timings"],
             summary["already_present"],
