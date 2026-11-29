@@ -245,6 +245,8 @@ A climate block may describe its remote as a **code layout** instead of listing 
 }
 ```
 
+Every field and function, with examples, is in [code-layout.md](code-layout.md). This section is the format's rules.
+
 That is the whole of a real remote, the Panasonic S2403PU3H-1 (`tests/code_layout_fixtures/panasonic216-captured.wig.json`): seven fields and a checksum for 4,248 states, with 21 presses of the physical remote rebuilt pulse for pulse.
 
 **The wire.**
