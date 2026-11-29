@@ -504,6 +504,19 @@ Key components:
   of corpus cells skip with the reason written into the wig's notes, sparse
   matrices are honored, and files are treated as Celsius unless they say
   otherwise -- no unit guessing.
+- Code layout (hair-wig/6, code_layout.py): a climate block may carry
+  climate.code_layout in place of cells -- the remote's message described
+  once as bit fields ("byte.bit" positions, map / linear encodings, bcd /
+  reverse / invert / swap_nibbles steps, by_mode) plus functions computed
+  from other bits (sum, xor, count_ones, count_zeros, parity, crc, invert,
+  reverse, swap_nibbles, copy). Codes are built when asked for, never
+  expanded, so a remote with millions of states costs a few kilobytes:
+  ClimateMatrix.cells is a lazy LayoutCells sequence, and lookup,
+  capabilities, checklist, summary, comb and hash read the layout
+  directly. Captured witnesses must rebuild pulse for pulse or the file is
+  refused. The canonical cells form is the layout minus its witnesses. A
+  device stores the layout in hair-matrix/2. The receive listener does not
+  hear a code-layout device yet. Reference: docs/code-layout.md.
 - Matrix Remotes and state listening (v0.10.0): a Remote made from a
   climate matrix wig or an AC device carries the STATE MATRIX card in
   listen mode -- no SEND on it by design, the handset is the test. A
