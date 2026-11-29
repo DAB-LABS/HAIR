@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An air conditioner's codes can be written as a code layout (`hair-wig/6`): its message described once as a lookup table of bit fields (temperature, mode, fan, swing, power, presets) with the checksums and other functions its remote uses (sums, nibble sums, exclusive or, bit counts, parity, CRC, complement and bit reversal). HAIR builds the one code a state needs when it sends it, so a remote with millions of states fits in a few kilobytes. Captured presses ride along as witnesses, and a layout that doesn't rebuild one is refused. A device made from one is not yet updated when you press its physical remote.
+
+## [1.5.0] - 2026-11-28 -- Fresh Part
+
+### Added
+
+- Traditional Chinese (zh-Hant) for the panel, the setup screen and the README, translated by @cornguo (#290).
 - A Security+ garage remote (Chamberlain, LiftMaster or Craftsman, with a red, orange, purple, brown or blue learn button) is filed by each button's fixed code, so each button is one row and can be a trigger. Where the code's layout says which remote sent it, that remote gets one card with a row per button; otherwise each button gets its own card, since HAIR can't tell which buttons share a remote. HAIR never sends its code.
 - Remotes on the Devices tab can be dragged into any order, as Devices can. The HAIR Triggers card stays first, and a new Remote still lands at the end beside the "+" tile. Every list of Remotes elsewhere in the panel follows the same order.
 - A screen can say what kind of cover it is: awning, blind, curtain, shade, shutter, garage door or gate. Pick it in the new Cover card in the settings of a screen Device, or of a Remote typed as a screen, and Home Assistant shows the matching icon and words. Shade is still the default. Asked for by @platini76 (#313).
@@ -17,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Devices, Clipper and Mirror taglines, the empty Devices, Sniffer and Plucker pages, and the setup screen say IR and RF where HAIR does both. The empty Sniffer no longer says only ESPHome devices are heard.
 - The Plucker has no Add Blaster step. Under your plucked remotes it shows a faded tile for everything it could still pluck: one per appliance in a learned-code store, which you click to pluck, and one per blaster that pulls codes by name, which opens to an appliance and a command. A store HAIR can't read, or an appliance with nothing to pluck, shows why. A new remote goes to the top of the list.
 - A radio code that fits two kinds of remote at once gets no family label, is never sent, and isn't filed by remote and button. The Sniffer asks you to press the button again. HAIR used to go by whichever kind it checked first.
 - Cards can be dragged into place while a filter is on: under the IR or RF glyph on the Devices tab, and under the IR or RF glyph or the hidden-remotes eye on the Sniffer. The cards that show move among themselves, and the ones the filter hides keep their places. Dragging used to stop until every card showed.
@@ -25,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A Broadlink RM4 Pro radio code learned on a frequency other than 433.92 MHz can be pasted. A 315 MHz code used to be refused as "Not a Broadlink radio packet", and a 433.42 or 438 MHz code was saved at 433.92 MHz with a few stray timings at its start. It now keeps the frequency it was learned on.
 - A Broadlink RM4 Pro radio code pasted into an infrared code box now says it's a radio code, with its frequency, and to add it with Add Signal. It used to be refused as unreadable.
+- A radio code from a common plug or keyfob chip (PT2262, EV1527 and the like) that HAIR heard on a receiver that splits each frame off on its own now sends with the pause between repeats that its chip uses. It was sent with a 30 ms pause, which the device on the other end doesn't take as the start of a code, so it didn't respond. Codes already saved get the right pause on the next restart. A pause you set yourself in the radio editor is kept. Thanks to @kellcomnet2 for the report and for finding the cause (#4).
 - A cover (screen or shade) now has Stop. A command or button named Stop, in any of the panel's languages, maps to the cover's own Stop instead of a media player's, and so does a French shade remote's "Arrêt". Up and Down map to open and close. Covers set up before this get their Stop back on the next restart. Reported by @platini76 (#313).
 - A matrix air conditioner whose code file has its own "on" code now turns on from off when you pick a mode: HAIR sends On first, then the mode and temperature, as SmartIR does. It used to send the mode alone, which some units ignore while off. A new tick in the device's Power settings turns this off. Thanks @dsojoes (#323).
 - A 40 kHz Pioneer infrared code pasted or edited into HAIR is sent as written, at 40 kHz, and its protocol chip shows it. It used to be rebuilt as a 38 kHz NEC code. Any NEC-shaped code stored at a carrier well away from 38 kHz is now sent as written too. Reported by @meisanerd (#325).

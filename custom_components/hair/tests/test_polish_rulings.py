@@ -3560,7 +3560,7 @@ class TestTheGhostTileHasTwoButtons:
         # Owner, 2026-11-14 10:02 PT on VM999 (ir-2026-11-14-ghost-buttons-
         # dashed.md): the buttons dashed like the card, from the card's
         # own value so the two cannot drift. The sheet lives in
-        # ghost-tile-styles.ts since 1.4.1, shared with the Plucker.
+        # ghost-tile-styles.ts since 1.5.0, shared with the Plucker.
         text = " ".join(_read("ghost-tile-styles.ts").split())
         edge = "border: var(--gt-edge-width) var(--gt-edge-style) var(--gt-edge-color);"
         assert text.count(edge) == 2

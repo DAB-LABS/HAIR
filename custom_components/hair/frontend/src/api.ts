@@ -1383,7 +1383,7 @@ export class HairApi {
      * Learned-code stores found under .storage (0.10.3).
      *
      * Cheap: counts only, no decoding, so the Plucker can call it on
-     * every load. Each store also lists its sub-devices (1.4.1), which
+     * every load. Each store also lists its sub-devices (1.5.0), which
      * is what the Plucker's ghosts are drawn from.
      */
     listLearnedStores(): Promise<{

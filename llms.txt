@@ -36,8 +36,8 @@ Key components:
   retuned there; codes it hears are filed at that frequency. Since 1.4.0 HAIR
   sets only a frequency the receiver accepts: its declared ranges, else its
   tuning number's own limits (rf_tune.accepted_ranges); anything else is
-  refused with the ranges it does take. A KeeLoq or Somfy RTS press is filed by
-  its fixed part (remote and button), so each button can be a trigger, and a
+  refused with the ranges it does take. A KeeLoq, Somfy RTS or Security+ 1.0 press is filed
+  by its fixed part (remote and button), so each button can be a trigger, and a
   window that heard a code HAIR could not read says so (unread_radio on the
   receiver's row). Radio codes send
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro

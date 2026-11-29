@@ -33,7 +33,7 @@
  * ir-add-trigger-remote-dialog.ts are consumers too, added
  * add-popups signpost 2; ir-add-device-dialog.ts, listed here
  * before, retired in Track 4; ir-pluck-add-remote-dialog.ts
- * retired in 1.4.1, for the Plucker's ghosts).
+ * retired in 1.5.0, for the Plucker's ghosts).
  */
 import { css } from "lit";
 

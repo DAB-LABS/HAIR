@@ -1646,7 +1646,7 @@ export interface LearnedStore {
     ir_codes: number;
     rf_codes: number;
     error: string | null;
-    /** One entry per sub-device (Plucker ghosts, 1.4.1). Absent on a
+    /** One entry per sub-device (Plucker ghosts, 1.5.0). Absent on a
      *  server older than that; empty when ``error`` is set. */
     remotes?: LearnedStoreRemote[];
 }
@@ -1692,7 +1692,7 @@ export interface LearnedStoreImport {
      *  that didn't read. */
     rf_imported?: number;
     rf_rolling?: number;
-    /** The remote(s) this import touched (1.4.1), so the panel can put
+    /** The remote(s) this import touched (1.5.0), so the panel can put
      *  a new one at the top. Absent on an older server. */
     device_ids?: string[];
 }
