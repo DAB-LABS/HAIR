@@ -1,5 +1,5 @@
 /**
- * The ghost tile's look, shared (Plucker ghosts, 1.4.1).
+ * The ghost tile's look, shared (Plucker ghosts, 1.5.0).
  *
  * Moved here verbatim from ir-ghost-tile.ts so the Plucker's ghosts
  * wear the SAME sheet as the Devices page add tiles and the two cannot

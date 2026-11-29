@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-28 -- Fresh Part
+
 ### Added
 
+- Traditional Chinese (zh-Hant) for the panel, the setup screen and the README, translated by @cornguo (#290).
 - A Security+ garage remote (Chamberlain, LiftMaster or Craftsman, with a red, orange, purple, brown or blue learn button) is filed by each button's fixed code, so each button is one row and can be a trigger. Where the code's layout says which remote sent it, that remote gets one card with a row per button; otherwise each button gets its own card, since HAIR can't tell which buttons share a remote. HAIR never sends its code.
 - Remotes on the Devices tab can be dragged into any order, as Devices can. The HAIR Triggers card stays first, and a new Remote still lands at the end beside the "+" tile. Every list of Remotes elsewhere in the panel follows the same order.
 - A screen can say what kind of cover it is: awning, blind, curtain, shade, shutter, garage door or gate. Pick it in the new Cover card in the settings of a screen Device, or of a Remote typed as a screen, and Home Assistant shows the matching icon and words. Shade is still the default. Asked for by @platini76 (#313).

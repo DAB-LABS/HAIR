@@ -20471,7 +20471,7 @@ function e(e,t,i,o){var n,a=arguments.length,s=a<3?t:null===o?o=Object.getOwnPro
                   ></ir-test-emitter-dialog>`:""}
             ${this._renderLinkedPopover()}
         `}};Vl.styles=[_o,la,Be,We,Cd,Xd,r`
-        /* GHOSTS (1.4.1). The tile is ghost-tile-styles.ts, the Devices
+        /* GHOSTS (1.5.0). The tile is ghost-tile-styles.ts, the Devices
            page add tile's own sheet; these rules only lay it out as a
            row the width of the list, and set two things of the
            Plucker's own:
@@ -22257,7 +22257,7 @@ function e(e,t,i,o){var n,a=arguments.length,s=a<3?t:null===o?o=Object.getOwnPro
                       ></ir-add-trigger-remote-dialog>
                   `:""}
 
-            <div class="version-footer">v${"1.4.0"}</div>
+            <div class="version-footer">v${"1.5.0"}</div>
             </ha-top-app-bar-fixed>
         `:V`<div class="loading">${De("panel.loading")}</div>`}};Sc.styles=[cn,r`
         :host {

@@ -1,4 +1,4 @@
-"""The Plucker's ghosts, actually executed (1.4.1).
+"""The Plucker's ghosts, actually executed (1.5.0).
 
 ``buildGhosts`` decides everything the Plucker tab offers beyond what
 is already plucked: which ghosts exist, which are disabled and why, and

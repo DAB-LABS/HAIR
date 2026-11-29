@@ -47,7 +47,7 @@ A code heard with none of these has no band until one is set in the code's edito
 
 ## How a press becomes a row
 
-A radio remote repeats its code several times for each press. HAIR cuts what the receiver heard into frames and lets the whole frames vote; only a frame seen at least twice becomes a code. The winner is filed with its measured gap between repeats. Most cheap keyfobs, plugs and doorbells send a 24-bit code whose leading bits identify the remote and whose last bits name the button. HAIR puts those codes on one card by their first 16 bits, so one remote is one card however many buttons it has.
+A radio remote repeats its code several times for each press. HAIR cuts what the receiver heard into frames and lets the whole frames vote; only a frame seen at least twice becomes a code. The winner is filed with its measured gap between repeats. When the receiver hands HAIR each frame on its own, so there is no gap to measure, a code from a known chip family (PT2262, EV1527 and the like) is filed with the gap that family uses, and any other code with 30 ms. A gap you set yourself in the radio editor always wins. Most cheap keyfobs, plugs and doorbells send a 24-bit code whose leading bits identify the remote and whose last bits name the button. HAIR puts those codes on one card by their first 16 bits, so one remote is one card however many buttons it has.
 
 Receiver noise is kept out in three ways:
 

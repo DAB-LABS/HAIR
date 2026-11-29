@@ -119,7 +119,7 @@ The worked example is a Broadlink RM. Home Assistant's Broadlink integration onl
 
 ## Radio remotes
 
-HAIR hears RF remotes too: keyfobs, ceiling fan remotes, plug handsets and doorbells, on 433 MHz and the other common bands. RF codes appear in the Sniffer beside IR ones, with a radio glyph and their band, and they assign, alias and trigger the same way. A Broadlink RM pro or RM4 pro with BroadSniff hears them, and so does an ESPHome radio receiver. An always-on radio receiver files new codes only while its pill's capture window is open, so a neighbor's doorbell does not fill the Sniffer, and it hears codes HAIR already knows all the time. A receiver that can be retuned, like a CC1101, shows where it's listening on its pill, and you can change it there to any frequency the receiver accepts; codes it hears are filed at that frequency. Rolling-code remotes such as car keys send a different code on every press. HAIR files a KeeLoq or Somfy RTS press by the remote and the button, so each button can be a trigger, and it never sends a rolling code. When a window hears a code HAIR can't read yet, the Sniffer says so under the receiver's pill. HAIR sends radio codes too, through a Broadlink RM pro or RM4 pro or an ESPHome radio transmitter, from a device's buttons, the Sniffer's Test and automations, and a radio code pasted into the Clipper or carried in a wig works like one heard. [Radio remotes](docs/rf.md) has the details.
+HAIR hears RF remotes too: keyfobs, ceiling fan remotes, plug handsets and doorbells, on 433 MHz and the other common bands. RF codes appear in the Sniffer beside IR ones, with a radio glyph and their band, and they assign, alias and trigger the same way. A Broadlink RM pro or RM4 pro with BroadSniff hears them, and so does an ESPHome radio receiver. An always-on radio receiver files new codes only while its pill's capture window is open, so a neighbor's doorbell does not fill the Sniffer, and it hears codes HAIR already knows all the time. A receiver that can be retuned, like a CC1101, shows where it's listening on its pill, and you can change it there to any frequency the receiver accepts; codes it hears are filed at that frequency. Rolling-code remotes such as car keys send a different code on every press. HAIR files a KeeLoq, Somfy RTS or Security+ 1.0 press by the remote and the button, so each button can be a trigger, and it never sends a rolling code. When a window hears a code HAIR can't read yet, the Sniffer says so under the receiver's pill. HAIR sends radio codes too, through a Broadlink RM pro or RM4 pro or an ESPHome radio transmitter, from a device's buttons, the Sniffer's Test and automations, and a radio code pasted into the Clipper or carried in a wig works like one heard. [Radio remotes](docs/rf.md) has the details.
 
 ## Turn signals into a device
 
@@ -186,7 +186,7 @@ If you taught your remotes to another integration, the Plucker copies those code
 
 What the Plucker reads:
 
-- **Broadlink:** codes learned with `remote.learn_command`, which the integration keeps in Home Assistant's storage. Codes learned in the Broadlink phone app stay in Broadlink's cloud and cannot be plucked. RF codes in the same store are set aside, since HAIR works with infrared.
+- **Broadlink:** codes learned with `remote.learn_command`, which the integration keeps in Home Assistant's storage. Codes learned in the Broadlink phone app stay in Broadlink's cloud and cannot be plucked. RF codes in the same store are plucked too, on the frequency they were learned at, onto the same remote as that appliance's IR codes; a rolling code is kept so HAIR knows the button, and is never sent.
 - **Tuya Local:** the codes your Tuya hub captured, or one code at a time by replaying it into a silent listener. Each Tuya blaster has its own tile for that: click it, type the appliance and the command as you named them in Tuya, and press **Pluck** or Enter. The first code makes the remote; further commands use its **+ Pluck Signal**.
 - **OpenIRBlaster:** the code library it learned, with the carrier it measured for each code.
 
@@ -348,7 +348,7 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 | Fan | `fan` | Power, speed stepping, direct speed levels (1-10) or one speed-cycle button, oscillate |
 | Light | `light` | On/off, brightness stepping |
 | Switch | `switch` | On/off |
-| Screen | `cover` | Open, close, stop |
+| Screen | `cover` | Open, close, stop; shown as an awning, blind, curtain, shade, shutter, garage door or gate |
 | Other | `remote` | Generic IR and RF command sender |
 
 Every device also gets a `remote` entity for arbitrary Pronto codes and a `button` entity for each learned command.
