@@ -14,21 +14,42 @@ so it follows the same echo rules (an echo is claimed in signal_monitor
 and never reaches a trigger). The drawer gets none: it is not a handset.
 A matrix Remote's heard cells do not fire it; the STATE MATRIX card and
 the "State heard" trigger carry those.
+
+BUTTON AND SIGNAL (held buttons, phase 1). Every trigger has two
+entities on its Remote's device:
+
+- **"{name} - Button"**, the press, for automating: device class
+  ``button``, whose events are Home Assistant's standard types
+  ``single_press``, ``long_press_start`` and ``long_press_end``, shown as
+  "Pressed", "Held" and "Released". Home Assistant's Button pressed,
+  Button held (with its Interval), Button hold ended and Is being held
+  work on it. hold_tracker.py decides the three; trigger_manager feeds
+  it and adds the Remote, the button and the receiver's room.
+- **"{name} - Signal"**, the entity every trigger had before: one type,
+  ``ir_command_received`` (shown as "Heard"), fired the moment the code
+  is heard, with the code, the protocol and the count, as it always had.
+  Its id never changed; only its display name did. It has no device
+  class, because Home Assistant ends a hold on ANY new event of an
+  entity and this one re-fires during a hold.
+
+The two are the feature: the Signal is the code as it arrives, the
+Button is the press. Both are visible on the Remote's device.
 """
 from __future__ import annotations
 
 import logging
 from typing import Any, ClassVar
 
-from homeassistant.components.event import EventEntity
+from homeassistant.components.event import EventDeviceClass, EventEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import BUTTON_EVENT_TYPES, DOMAIN
 from .entity_factory import (
     forget_entity_row,
     remote_last_pressed_unique_id,
+    trigger_button_unique_id,
     trigger_unique_id,
 )
 from .models import IRTrigger, TriggerRemote
@@ -40,6 +61,8 @@ TRIGGER_DEVICE_ID = "triggers"
 TRIGGER_DEVICE_NAME = "HAIR Triggers"
 EVENT_TYPE = "ir_command_received"
 LAST_PRESSED_TRANSLATION_KEY = "last_pressed"
+SIGNAL_TRANSLATION_KEY = "signal"
+BUTTON_TRANSLATION_KEY = "button"
 #: The event type of a button whose name is blank.
 BLANK_BUTTON = "Button"
 
@@ -114,6 +137,9 @@ async def async_setup_entry(
     # Track "Last pressed" entities: {remote_id: entity}
     remote_entities: dict[str, HAIRRemoteLastPressedEntity] = {}
 
+    # Track Button entities: {trigger_id: entity}
+    button_entities: dict[str, HAIRTriggerButtonEntity] = {}
+
     def _fire_entity(trigger_id: str, event_data: dict[str, Any]) -> None:
         """Called by TriggerManager when a trigger fires."""
         entity = entities.get(trigger_id)
@@ -131,24 +157,38 @@ async def async_setup_entry(
 
     trigger_manager.register_entity_callback(_fire_entity)
 
+    def _fire_button(
+        trigger_id: str, event_type: str, event_data: dict[str, Any]
+    ) -> None:
+        """Called by TriggerManager for Pressed, Held and Released."""
+        entity = button_entities.get(trigger_id)
+        if entity is not None:
+            entity.fire(event_type, event_data)
+
+    trigger_manager.register_button_callback(_fire_button)
+
     # Bootstrap: create entities for existing triggers. Every entity is
     # constructed with its owning device's CURRENT identity (drawer or
     # named remote -- Trigger Remotes signpost 1 Track B and Add Popups
     # signpost 2 Track 1B) so the device registry entry it registers
     # under carries whatever the owner has renamed that device to, not
     # a module default.
-    new_entities: list[HAIRTriggerEventEntity] = []
+    new_entities: list[EventEntity] = []
     for trigger in store.get_all_triggers():
         device_id, device_name = _device_identity_for_trigger(store, trigger)
         entity = HAIRTriggerEventEntity(trigger, device_id, device_name)
         entities[trigger.id] = entity
         new_entities.append(entity)
+        button = HAIRTriggerButtonEntity(trigger, device_id, device_name)
+        button_entities[trigger.id] = button
+        new_entities.append(button)
     if new_entities:
         async_add_entities(new_entities)
 
     # Store the add callback and entity map so the WS API can sync entities
     # when triggers are created/deleted.
     data["_trigger_entities"] = entities
+    data["_trigger_button_entities"] = button_entities
     data["_trigger_add_entities"] = async_add_entities
     data["_remote_last_pressed_entities"] = remote_entities
     sync_remote_entities(hass, entry.entry_id)
@@ -245,6 +285,9 @@ def sync_trigger_entities(
     entities: dict[str, HAIRTriggerEventEntity] = data.get(
         "_trigger_entities", {}
     )
+    button_entities: dict[str, HAIRTriggerButtonEntity] = data.setdefault(
+        "_trigger_button_entities", {}
+    )
     async_add_entities = data.get("_trigger_add_entities")
 
     if removed_id:
@@ -255,14 +298,28 @@ def sync_trigger_entities(
         if entity is not None:
             hass.async_create_task(entity.async_remove())
         forget_entity_row(hass, "event", trigger_unique_id(removed_id))
+        button = button_entities.pop(removed_id, None)
+        if button is not None and button.hass is not None:
+            hass.async_create_task(button.async_remove())
+        forget_entity_row(hass, "event", trigger_button_unique_id(removed_id))
+        trigger_manager = data.get("trigger_manager")
+        if trigger_manager is not None and hasattr(trigger_manager, "forget_hold"):
+            trigger_manager.forget_hold(removed_id)
 
-    if trigger and trigger.id not in entities:
+    if trigger and (trigger.id not in entities or trigger.id not in button_entities):
         store = data["store"]
         device_id, device_name = _device_identity_for_trigger(store, trigger)
-        entity = HAIRTriggerEventEntity(trigger, device_id, device_name)
-        entities[trigger.id] = entity
-        if async_add_entities:
-            async_add_entities([entity])
+        added: list[EventEntity] = []
+        if trigger.id not in entities:
+            entity = HAIRTriggerEventEntity(trigger, device_id, device_name)
+            entities[trigger.id] = entity
+            added.append(entity)
+        if trigger.id not in button_entities:
+            button = HAIRTriggerButtonEntity(trigger, device_id, device_name)
+            button_entities[trigger.id] = button
+            added.append(button)
+        if async_add_entities and added:
+            async_add_entities(added)
 
 
 def resync_drawer_name(hass: HomeAssistant, entry_id: str, drawer_name: str) -> None:
@@ -286,7 +343,7 @@ def resync_drawer_name(hass: HomeAssistant, entry_id: str, drawer_name: str) -> 
     entities: dict[str, HAIRTriggerEventEntity] = data.get(
         "_trigger_entities", {}
     )
-    for entity in entities.values():
+    for entity in [*entities.values(), *data.get("_trigger_button_entities", {}).values()]:
         if entity.trigger.trigger_remote_id is None:
             entity.update_device_identity(TRIGGER_DEVICE_ID, drawer_name)
 
@@ -307,17 +364,20 @@ def resync_remote_name(
     entities: dict[str, HAIRTriggerEventEntity] = data.get(
         "_trigger_entities", {}
     )
-    for entity in entities.values():
+    for entity in [*entities.values(), *data.get("_trigger_button_entities", {}).values()]:
         if entity.trigger.trigger_remote_id == remote_id:
             entity.update_device_identity(remote_id, remote_name)
 
 
 class HAIRTriggerEventEntity(EventEntity):
-    """An event entity that fires when a matching IR signal is received."""
+    """A trigger's Signal entity: ``ir_command_received`` the moment the
+    code is heard. Named "{name} - Signal" since the Button entity came
+    beside it; its id, events and behaviour are the same as ever."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_event_types: ClassVar[list[str]] = [EVENT_TYPE]
+    _attr_translation_key = SIGNAL_TRANSLATION_KEY
 
     def __init__(
         self,
@@ -329,7 +389,7 @@ class HAIRTriggerEventEntity(EventEntity):
         self._device_identifier = device_identifier
         self._device_name = device_name
         self._attr_unique_id = f"hair_trigger_{trigger.id}"
-        self._attr_name = trigger.name
+        self._attr_translation_placeholders = {"name": trigger.name}
 
     @property
     def trigger(self) -> IRTrigger:
@@ -362,9 +422,85 @@ class HAIRTriggerEventEntity(EventEntity):
     def update_trigger(self, trigger: IRTrigger) -> None:
         """Update if the trigger was renamed."""
         self._trigger = trigger
-        if self._attr_name != trigger.name:
-            self._attr_name = trigger.name
+        if self._attr_translation_placeholders.get("name") != trigger.name:
+            self._attr_translation_placeholders = {"name": trigger.name}
             self.async_write_ha_state()
+
+
+class HAIRTriggerButtonEntity(EventEntity):
+    """One trigger's Button: Pressed, Held and Released, as Home
+    Assistant's standard button event types (``hold_tracker`` decides
+    them; trigger_manager adds the fields, docs/stability.md lists them).
+
+    Its own entity, beside the trigger's Signal entity, for three reasons
+    read from Home Assistant's source: any new event of an entity ends
+    Home Assistant's hold, and the Signal entity re-fires during one; a
+    plain state trigger on the Signal entity would run once per extra
+    event; and a device class would change what that entity is.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = EventDeviceClass.BUTTON
+    _attr_event_types: ClassVar[list[str]] = list(BUTTON_EVENT_TYPES)
+    _attr_translation_key = BUTTON_TRANSLATION_KEY
+
+    def __init__(
+        self,
+        trigger: IRTrigger,
+        device_identifier: str = TRIGGER_DEVICE_ID,
+        device_name: str = TRIGGER_DEVICE_NAME,
+    ) -> None:
+        self._trigger = trigger
+        self._device_identifier = device_identifier
+        self._device_name = device_name
+        self._attr_unique_id = trigger_button_unique_id(trigger.id)
+        self._attr_translation_placeholders = {"name": trigger.name}
+
+    @property
+    def trigger(self) -> IRTrigger:
+        return self._trigger
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        # The same shape the trigger's Signal entity registers, so the
+        # device's fields never move when this entity is added.
+        return {
+            "identifiers": {(DOMAIN, self._device_identifier)},
+            "name": self._device_name,
+            "manufacturer": "HAIR",
+            "model": "IR Triggers",
+        }
+
+    @callback
+    def update_device_identity(self, device_identifier: str, device_name: str) -> None:
+        self._device_identifier = device_identifier
+        self._device_name = device_name
+
+    @property
+    def _writable(self) -> bool:
+        """As "Last pressed": not before its add, never when disabled."""
+        return self.hass is not None and getattr(self, "entity_id", None) is not None
+
+    @callback
+    def fire(self, event_type: str, event_data: dict[str, Any] | None = None) -> bool:
+        """Fire Pressed, Held or Released. False when it cannot."""
+        if event_type not in BUTTON_EVENT_TYPES or not self._writable:
+            return False
+        data = dict(event_data or {})
+        data.setdefault("trigger_id", self._trigger.id)
+        self._trigger_event(event_type, data)
+        self.async_write_ha_state()
+        return True
+
+    @callback
+    def update_trigger(self, trigger: IRTrigger) -> None:
+        """A renamed trigger renames its Button entity."""
+        self._trigger = trigger
+        if self._attr_translation_placeholders.get("name") != trigger.name:
+            self._attr_translation_placeholders = {"name": trigger.name}
+            if self._writable:
+                self.async_write_ha_state()
 
 
 class HAIRRemoteLastPressedEntity(EventEntity):

@@ -269,8 +269,12 @@ To create a trigger:
 
 1. Click the trigger button on a signal row, and pick which Remote it belongs to -- **HAIR Triggers** by default, or **+ New Remote** to make one on the spot. There are four places to find a signal to trigger from: a command on a device, a signal in the Sniffer, a signal in the Clipper, or a recorded send in the Mirror.
 2. Set **min hits** (1 to 10) if you want to require more than one press before the trigger fires. This filters out stray or accidental presses.
-3. Save. HAIR creates an `event` entity (for example `event.hair_triggers_tv_power`) under a shared "HAIR Triggers" device.
-4. Use that entity as a trigger condition in HA's automation editor. Its card flashes amber in the panel whenever it fires.
+3. Save. HAIR gives the button two entities on the trigger's Remote (or on the shared "HAIR Triggers" device), side by side:
+   - **"TV power - Signal"** is the code as it arrives: it fires `ir_command_received`, shown as **Heard**, the moment the code is heard, with the code, the protocol and the hit count. Use it for anything that works on the IR or RF code itself.
+   - **"TV power - Button"** (`event.hair_triggers_tv_power_button`) is the press: **Pressed**, **Held** and **Released**, with which Remote and button it was, the receiver and room that heard it, and on Released how long it was held.
+4. In Home Assistant's automation editor, pick the Button and one of Home Assistant's own triggers: **Button pressed**, **Button held** (which can repeat at an interval while the button stays down) or **Button hold ended**, or the condition **Button is being held**. Or pick the Signal for the instant code. The trigger's card flashes amber in the panel whenever it fires.
+
+Pressed arrives about a third of a second after a tap, once HAIR knows it was not a hold, and with min hits above 1 it comes on the last of those presses; the Signal fires the moment the code is heard. A hold is told about half a second in on most receivers, or when the button is let go on receivers that wait for silence; [Receiver timing](docs/receiver-timing.md#held-buttons) says which. Both work the same for IR and RF remotes. A trigger made before the Button entity keeps its Signal's entity id, so automations built on it keep working.
 
 Only **HAIR Triggers** lets you pick a receiver; a named Remote's triggers follow whichever receivers it already uses, and cannot move to another Remote later.
 

@@ -85,6 +85,7 @@ from .const import (
 )
 from .entity_names import entity_display_name
 from .event_parser import EventParser
+from .hold_tracker import Sample, sample_from_timings
 from .identity import (
     SignalIdentity,
     canonical_byte_hash,
@@ -2487,6 +2488,7 @@ class SignalMonitor:
                 # its identity (owner ruling 2026-09-29).
                 n.decode_covers,
                 press_cue=press_cue,
+                hold_sample=self._hold_sample(parsed, n, arrived_at),
             )
         if fired:
             self._note_heard(receiver_entity_id)
@@ -2853,6 +2855,7 @@ class SignalMonitor:
                         verdict=self._candy_ditto_verdict(rid_key),
                     ))
             self._maybe_attribute_repeat_frame(rid_key)
+            self._hold_ditto(signal, receiver_entity_id, rid_key)
             return
 
         parsed = EventParser.parse_received_signal(signal)
@@ -2953,7 +2956,24 @@ class SignalMonitor:
                 self._candy_release(
                     rid, fingerprint, voted=not short, reason=candy_feed.STATIC_SHORT
                 )
-        self._emit_rf(analysis, signal, rid, frames=frames)
+        self._emit_rf(
+            analysis, signal, rid, frames=frames,
+            hold_span=self._rf_burst_span(rid, analysis),
+        )
+
+    def _rf_burst_span(self, rid: str, analysis: Any) -> tuple | None:
+        """The voted burst's span for the Button entities, or None."""
+        try:
+            assembler = self._rf_bursts.get(rid)
+            ended = getattr(assembler, "last_ended", None)
+            if ended is None:
+                return None
+            opened_at, last_at, cut = ended
+            frame_us = sum(abs(int(v)) for v in analysis.frame)
+            unit = (frame_us + int(analysis.gap_us or 0)) / 1_000_000
+            return (opened_at, last_at, RF_BURST_HOLD_S if cut else 0.0, unit)
+        except Exception:
+            return None
 
     def _rf_burst_lone(self, rid: str, fingerprint: str) -> None:
         """A burst ended without a vote: a lone frame, and for the drawer,
@@ -3064,6 +3084,7 @@ class SignalMonitor:
         *,
         frames: int | None = None,
         raw: list[int] | None = None,
+        hold_span: tuple | None = None,
     ) -> None:
         """A press that passed the vote, into the shared pipeline.
 
@@ -3135,9 +3156,66 @@ class SignalMonitor:
         parsed.rf = analysis  # type: ignore[attr-defined]
         parsed.rf_frames_seen = frames  # type: ignore[attr-defined]
         parsed.rf_capture_raw = raw  # type: ignore[attr-defined]
+        # The burst's span, for the Button entities only (hold_tracker).
+        parsed.hold_span = hold_span  # type: ignore[attr-defined]
         self._hass.async_create_task(
             self._process_parsed_signal(parsed, receiver_entity_id, time.time())
         )
+
+    @staticmethod
+    def _hold_now(arrived_at: float | None) -> float:
+        """A capture's arrival on the monotonic clock the holds run on."""
+        now = time.monotonic()
+        if arrived_at is None:
+            return now
+        return now - max(0.0, time.time() - arrived_at)
+
+    def _hold_sample(
+        self, parsed: Any, n: Any, arrived_at: float | None
+    ) -> Sample | None:
+        """The capture's timing for the Button entities (hold_tracker).
+
+        Read only, from what the pipeline already holds, and never
+        raises: a capture whose timing cannot be read simply gives the
+        Button entities nothing.
+        """
+        try:
+            at = self._hold_now(arrived_at)
+            span = getattr(parsed, "hold_span", None)
+            if span is not None:
+                # A radio burst: its own first and last frame, and how
+                # soon the next is due when the hold cap cut it.
+                start, end, next_within, unit = span
+                return Sample(
+                    start=start, end=end, at=at, next_within=next_within, unit=unit
+                )
+            raw = getattr(parsed, "rf_capture_raw", None) or getattr(
+                n, "raw_timings", None
+            ) or parsed.raw_timings
+            if not raw:
+                return None
+            return sample_from_timings(list(raw), at)
+        except Exception:
+            _LOGGER.debug("No hold timing for this capture", exc_info=True)
+            return None
+
+    def _hold_ditto(
+        self, signal: Any, receiver_entity_id: str | None, rid_key: str
+    ) -> None:
+        """Hand a ditto to the Button entities, unless it is an echo's.
+
+        The echo branch drops this receiver's ditto anchor, so a ditto
+        with no anchor follows HAIR's own send and continues nothing.
+        """
+        if self._trigger_manager is None or rid_key not in self._ditto_anchor:
+            return
+        try:
+            sample = sample_from_timings(
+                EventParser.timings_to_raw(signal.timings), time.monotonic()
+            )
+            self._trigger_manager.on_ditto(receiver_entity_id, sample)
+        except Exception:
+            _LOGGER.debug("No hold timing for this ditto", exc_info=True)
 
     def _maybe_attribute_repeat_frame(self, rid_key: str) -> None:
         """Attribute an incoming short signal (NEC ditto) to the most recent

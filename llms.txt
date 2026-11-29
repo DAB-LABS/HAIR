@@ -592,6 +592,28 @@ Key components:
   configurable min-hits threshold prevents accidental triggers from a single
   misfire. To the best of the project's knowledge, HAIR is the only HA integration
   turning received IR into automation triggers as of HA 2026.6.
+  Every trigger has two event entities. The Button entity
+  (hair_trigger_<id>_button, "{name} - Button", translation key "button",
+  device class button) is the front door: its event types are HA's standard
+  single_press, long_press_start and long_press_end, labelled Pressed, Held and
+  Released; HA's button.pressed, button.held (with interval), button.hold_ended
+  and button.is_being_held work on it. Its event data (docs/stability.md):
+  trigger_id, button, remote_id, remote_name, receiver_entity_id,
+  receiver_area_id, receiver_area_name; duration_s on Pressed and Released;
+  heard_live on Released. The Signal entity (hair_trigger_<id>, "{name} -
+  Signal", translation key "signal") is the older trigger entity, unchanged in
+  id and events (ir_command_received, instant, labelled Heard); both are
+  visible on the Remote's device, with icons from icons.json (mdi:button-pointer,
+  mdi:signal-variant; not promised). The orphan sweep removes a trigger row whose
+  suffix is not one HAIR makes ("" or "_button"). hold_tracker.py decides the Button's events from timing
+  alone, per trigger id across receivers: held once on the air for
+  max(500 ms, 4 x the first capture or its repeat period), over after a release
+  gap of 2.5 x the median frame gap (gaps after a merged capture left out;
+  250 ms to 1 s), Released at 30 s. It is fed before the fire window
+  (trigger_manager.on_signal_captured hold_sample, NEC dittos through on_ditto,
+  radio bursts through rf_burst's last_ended) and only reads; min hits gates
+  Pressed only (the Nth tap in the hit window). A receiver that merges a hold
+  into one capture reports it at the release.
   Each named Remote also has one "Last pressed" event entity
   (hair_remote_<id>_last_pressed) whose event types are its buttons' names as
   written, " (2)" for a repeated name; it fires on every trigger fire of that

@@ -90,6 +90,11 @@ class BurstAssembler:
         self._open: dict[str, _Burst] = {}
         self._timer: Any = None
         self._timer_at: float | None = None
+        # The burst ``on_burst`` is being called for: (first frame, last
+        # frame, cut), cut meaning the hold cap ended it with the key
+        # still down. Read by the Button entities' timing and nothing
+        # else; set just before the call.
+        self.last_ended: tuple[float, float, bool] | None = None
 
     @property
     def open_count(self) -> int:
@@ -141,6 +146,13 @@ class BurstAssembler:
         else:
             from .rf_tune import restamp
 
+            now = self._now()
+            self.last_ended = (
+                burst.opened_at,
+                burst.last_at,
+                now >= burst.opened_at + RF_BURST_HOLD_S
+                and now < burst.last_at + RF_BURST_SILENCE_S,
+            )
             self._on_burst(
                 analysis, restamp(burst.signal, burst.tuned),
                 len(burst.frames), burst.fingerprint,

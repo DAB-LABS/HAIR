@@ -518,8 +518,15 @@ class _EventEntity:
 
     def async_write_ha_state(self): pass
 
+class _EventDeviceClass(StrEnum):
+    # As HA's: the press entities (held buttons) are buttons.
+    DOORBELL = "doorbell"
+    BUTTON = "button"
+    MOTION = "motion"
+
 _stub("homeassistant.components.event", {
     "EventEntity": _EventEntity,
+    "EventDeviceClass": _EventDeviceClass,
 })
 
 # ---------------------------------------------------------------------------

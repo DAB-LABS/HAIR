@@ -1,0 +1,12 @@
+{
+  "entity": {
+    "event": {
+      "signal": {
+        "default": "mdi:signal-variant"
+      },
+      "button": {
+        "default": "mdi:button-pointer"
+      }
+    }
+  }
+}

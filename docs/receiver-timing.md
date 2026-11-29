@@ -20,6 +20,18 @@ remote_receiver:
 
 A few cases are different. If your board is an original ESP32 that also has an RF receiver and transmitter, like the Athom RF IR Remote, use 320 instead of 384 for both buffer lines, so the RF side keeps enough room to work (the [Athom full config](../esphome/athom-rf-ir-remote/) shows how). The [ESP32 + CC1101 radio proxy](../esphome/esp32-cc1101-rf-proxy/) uses the same timing for its radio receiver, so a remote that repeats its code with short gaps arrives as one whole press, with `receive_symbols: 384` and `rmt_symbols: 384` for the receiver and `rmt_symbols: 128` for its transmitter. An ESP32-S2 cannot hold the longest presses at all; the receive buffer section below explains why. And if you want to change any of these numbers, read the rest of this page first: most other values look fine when you check the config, then misbehave on the device.
 
+## Held buttons
+
+Every HAIR trigger has a Button entity that tells Home Assistant when a button was pressed, held, and released. How soon it can say "held" depends on the receiver, because a receiver only hands a capture over after it has heard `idle` of silence.
+
+On the configs on this page (`idle: 80ms`):
+
+- **Told while you hold, about half a second in:** NEC remotes (most TVs, sound bars and cheap remotes), RC5 and RC6 remotes. They pause long enough between repeats for each repeat to arrive on its own.
+- **Told when you let go:** remotes that repeat with shorter pauses, such as Samsung, Sony, JVC and RCA remotes, and most RF keyfobs on an ESPHome radio receiver. The whole hold arrives as one capture after the button comes up, so HAIR reports Held when the capture arrives and Released a quarter of a second later. Home Assistant's Button held still fires once, and Button hold ended fires straight after; a repeat Interval gets a step at most. Held is easiest to see in the logbook, or in the Button entity's history, which list every event with its time; the entity's card only shows the last one. That is a limit of how these receivers deliver, not a setting in HAIR.
+- **RF remotes on a receiver that hands over each frame on its own** (the Athom's 433 MHz receiver): HAIR collects a held key's frames for a second and a half at a time, so Held is told about a second and a half in, and Released soon after you let go. A rolling-code remote (KeeLoq, Somfy RTS, Security+ 1.0) held that long shows Released about three seconds after the press began, whenever you let go, because HAIR sets the repeats of a rolling code aside.
+
+In a room with no air conditioner, a receiver on ESPHome's default clock (`clock_resolution: 1000000` with `idle` up to 32 ms, the first row under Alternatives below) also hears Samsung remotes while you hold. Sony and JVC remotes pause for less than 25 ms, so they need ESPHome's 10 ms default to be heard while held, and RCA remotes pause for less than that. Neither setting suits a room with an air conditioner, whose remote then arrives in pieces.
+
 ## From my barber 💈
 
 You don't need any of this to use the lines above. It's here for anyone who wants to know why each line is there, or needs to change one. The short version of each section is the bold line at the top.
@@ -134,6 +146,27 @@ Two other settings help in particular rooms and do not touch the clock:
 
 - `filter: 200us` for a noisy room: LED strips, direct sunlight or a plasma TV near the receiver. The default is 50us. Pulses shorter than the filter are folded into the pulse around them before the capture is handed over.
 - `tolerance: 40%` for a weak or distant signal: a long cable, a cheap receiver module, a handset across the room. The default is 25%, which the configs also set. It loosens how far a pulse may stray before ESPHome's own decoders give up, which shows in the `dump:` log, in `on_nec`-style triggers and in ESPHome's climate IR. HAIR reads the raw timings and is not affected by it.
+
+### Why some holds arrive late
+
+**In plain terms: the receiver cannot hand over part of a press while it is still coming in.**
+
+A held button repeats its code. If the pause between repeats is shorter than `idle`, the receiver never sees the silence it waits for, so it keeps collecting until the button comes up. When the buffer fills first, the rest is dropped, and the capture still waits for the silence before it is handed over. That is true on every ESP32: the original ESP32 and the S2 copy a capture out only when it ends, and on the S3, C3, C6 and H2 the driver can only hand over a full buffer early when the receiver asks it to, which ESPHome's `remote_receiver` does not (ESP-IDF v5.5.5 `rmt_rx.c`, ESPHome 2026.9.1 `remote_receiver`).
+
+HAIR then sees one capture that ends at the release, and its length says how long the button was down, or at least as long as the buffer covers. A capture that long is a hold, so HAIR reports it as one when it arrives.
+
+Pauses between repeats, as the remotes send them:
+
+| Remote | Pause between repeats | At 80 ms idle |
+|---|---|---|
+| NEC repeats | about 96 ms | told while held |
+| RC5 | about 89 ms | told while held |
+| RC6 | about 84 ms | told while held |
+| Kaseikyo, Dyson | 75 to 77 ms | at the release |
+| Samsung | about 47 ms | at the release |
+| JVC | about 24 ms | at the release |
+| Sony | about 19 ms | at the release |
+| RCA | about 8 ms | at the release |
 
 ### Checking a config
 

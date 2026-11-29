@@ -89,6 +89,24 @@ def trigger_unique_id(trigger_id: str) -> str:
     return f"{_TRIGGER_PREFIX}{trigger_id}"
 
 
+#: The suffix of a trigger's Button entity (held buttons, phase 1).
+_BUTTON_ENTITY_SUFFIX = "_button"
+#: Every suffix a trigger's entities carry today: the Signal entity has
+#: none. The orphan sweep removes a trigger row with any other.
+TRIGGER_ENTITY_SUFFIXES = frozenset({"", _BUTTON_ENTITY_SUFFIX})
+
+
+def trigger_button_unique_id(trigger_id: str) -> str:
+    """The unique id of one trigger's Button entity, the one beside its
+    Signal entity whose events are Home Assistant's button types.
+
+    Trigger ids are uuid4 and never hold ``_``, so the trigger family
+    in ``classify_unique_id`` still reads the owner as the part before
+    the first underscore.
+    """
+    return f"{_TRIGGER_PREFIX}{trigger_id}{_BUTTON_ENTITY_SUFFIX}"
+
+
 #: Platforms whose per-device row is named by ``platform_unique_id``.
 #: Derived from the type map rather than typed out again, so a new
 #: device type cannot add a platform this sweep does not know about.
@@ -109,6 +127,9 @@ class HairEntityRow:
     trigger_id: str | None = None
     platform: str | None = None
     remote_id: str | None = None
+    # trigger: what follows the trigger id ("" for the Signal entity,
+    # "_button" for the Button entity).
+    suffix: str = ""
 
 
 def classify_unique_id(unique_id: object) -> HairEntityRow | None:
@@ -129,10 +150,15 @@ def classify_unique_id(unique_id: object) -> HairEntityRow | None:
     if not isinstance(unique_id, str) or not unique_id.startswith(_HAIR_PREFIX):
         return None
     if unique_id.startswith(_TRIGGER_PREFIX):
-        trigger_id = unique_id[len(_TRIGGER_PREFIX):]
+        # A trigger's Signal entity, or its Button entity: trigger ids
+        # are uuid4, so the id ends at the first underscore and what
+        # follows names the trigger's own entity.
+        trigger_id, _, suffix = unique_id[len(_TRIGGER_PREFIX):].partition("_")
         if not trigger_id:
             return None
-        return HairEntityRow(family="trigger", trigger_id=trigger_id)
+        return HairEntityRow(
+            family="trigger", trigger_id=trigger_id, suffix=f"_{suffix}" if suffix else ""
+        )
     if unique_id.startswith(_REMOTE_PREFIX):
         # A named Remote's own row (round 2a): "Last pressed" or a typed
         # Remote's state entity. Read BEFORE the platform family, which
@@ -222,7 +248,7 @@ def reconcile_orphan_entities(
 
     It removes exactly four kinds of row, each identified by unique id
     (see ``classify_unique_id``) and each only when its owner is not in
-    the store: one command's button, one trigger's event entity, one
+    the store: one command's button, one trigger's Signal and Button entities, one
     device's platform entity, and one named Remote's own entity ("Last
     pressed", or a typed Remote's state entity, round 2a) -- the last
     kept while its Remote exists, whatever its suffix, so a Remote
@@ -286,7 +312,7 @@ def reconcile_orphan_entities(
         for device in devices
         for command in device.commands
     }
-    live_triggers = {trigger_unique_id(t.id) for t in triggers}
+    live_trigger_ids = {t.id for t in triggers}
     device_ids = {device.id for device in devices}
     # A store without Remotes to ask about leaves every Remote row alone.
     get_remotes = getattr(store, "get_all_trigger_remotes", None)
@@ -300,7 +326,13 @@ def reconcile_orphan_entities(
         if owner.family == "button":
             gone = unique_id not in live_buttons
         elif owner.family == "trigger":
-            gone = unique_id not in live_triggers
+            # Both of a trigger's entities live while the trigger does. A
+            # row with any other suffix is one HAIR no longer makes (the
+            # held-buttons "_press" rows of an unreleased build), so it goes.
+            gone = (
+                owner.trigger_id not in live_trigger_ids
+                or owner.suffix not in TRIGGER_ENTITY_SUFFIXES
+            )
         elif owner.family == "remote":
             gone = remote_ids is not None and owner.remote_id not in remote_ids
         else:

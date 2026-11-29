@@ -34,6 +34,7 @@ from custom_components.hair.event import (
     BLANK_BUTTON,
     EVENT_TYPE,
     HAIRRemoteLastPressedEntity,
+    HAIRTriggerButtonEntity,
     HAIRTriggerEventEntity,
     async_setup_entry,
     remote_event_types,
@@ -86,6 +87,16 @@ class _Bench:
                 self.registry.rows[f"event.{entity.remote_id}_last_pressed"] = (
                     SimpleNamespace(
                         entity_id=f"event.{entity.remote_id}_last_pressed",
+                        domain="event", platform=DOMAIN,
+                        unique_id=entity._attr_unique_id,
+                        config_entry_id=ENTRY_ID,
+                    )
+                )
+            elif isinstance(entity, HAIRTriggerButtonEntity):
+                # Held buttons: a trigger's Button entity has its own row.
+                self.registry.rows[f"event.trigger_{entity.trigger.id}_button"] = (
+                    SimpleNamespace(
+                        entity_id=f"event.trigger_{entity.trigger.id}_button",
                         domain="event", platform=DOMAIN,
                         unique_id=entity._attr_unique_id,
                         config_entry_id=ENTRY_ID,
