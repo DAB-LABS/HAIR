@@ -10,7 +10,7 @@
  * Plucked blasters are never dismissed or evicted; the refresh model is
  * delete-and-recreate, so there is no Show Dismissed / Promote machinery.
  *
- * GHOSTS, NOT A DIALOG (1.4.1). There is no Add Blaster step. Under the plucked remotes the tab
+ * GHOSTS, NOT A DIALOG (1.5.0). There is no Add Blaster step. Under the plucked remotes the tab
  * shows a ghost for everything it could still pluck, built by
  * pluck-ghosts.ts: one per un-plucked sub-device of a learned-code
  * store, one tweezer ghost per blaster that replays by name, and a
@@ -150,7 +150,7 @@ export class IrPluck extends LitElement {
     @state() private _editingDeviceId: string | null = null;
     @state() private _editLabel = "";
 
-    // Ghosts (1.4.1). The stores and vendors are what they are drawn
+    // Ghosts (1.5.0). The stores and vendors are what they are drawn
     // from; the rest is per-ghost state, keyed by PluckGhost.key.
     @state() private _stores: LearnedStore[] = [];
     @state() private _vendors: PluckVendor[] = [];
@@ -446,7 +446,7 @@ export class IrPluck extends LitElement {
         }
     }
 
-    // --- Ghosts (1.4.1) ---
+    // --- Ghosts (1.5.0) ---
 
     private get _ghosts(): PluckGhost[] {
         return buildGhosts(this._stores, this._vendors, this._pluckSources);
@@ -2006,7 +2006,7 @@ export class IrPluck extends LitElement {
     }
 
     static styles = [actionChipStyles, popoverStyles, trashButtonStyles, editButtonStyles, ghostTileStyles, bottomToastStyles, css`
-        /* GHOSTS (1.4.1). The tile is ghost-tile-styles.ts, the Devices
+        /* GHOSTS (1.5.0). The tile is ghost-tile-styles.ts, the Devices
            page add tile's own sheet; these rules only lay it out as a
            row the width of the list, and set two things of the
            Plucker's own:
