@@ -42,8 +42,9 @@ LOCALE_NAMES = ("en", "de", "es", "fr", "it", "ja", "nl", "pl", "pt", "ru", "zh"
 #: above the body, rendered from the sources payload, so a prefix would
 #: say the name twice and in the wrong language.
 OWNER_COPY = {
+    # IR and RF since radio pluck: a Broadlink store gives radio codes too.
     "pluck.empty.headline": (
-        "Plucker copies IR codes out of integrations you already have, "
+        "Plucker copies IR and RF codes out of integrations you already have, "
         "so remotes you taught other systems work here too."
     ),
     "pluck.empty.source.broadlink": (
