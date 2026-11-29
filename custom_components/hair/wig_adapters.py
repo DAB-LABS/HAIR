@@ -698,6 +698,48 @@ def _trim(value: float) -> str:
     return f"{value:g}"
 
 
+# A SmartIR climate file whose lowest temperature is this or above is
+# written in Fahrenheit. No air conditioner is set to 50 C, and the
+# SmartIR corpus (3dca407) splits cleanly: every Celsius file's
+# maximum is 32 or below, every Fahrenheit file's minimum is 60 to 64,
+# and no bound falls between 32 and 60 (GH #336).
+_SMARTIR_FAHRENHEIT_MIN = 50
+
+
+def _smartir_unit(
+    data: dict, min_temp: float, max_temp: float, folds: list[str],
+) -> str:
+    """The scale a SmartIR climate file's temperatures are written in.
+
+    SmartIR itself carries no unit: it reads the numbers in the Home
+    Assistant install's unit, which is why a Fahrenheit file works
+    there and imported here as Celsius (GH #336). So, in order:
+
+    1. A declared ``temperatureUnit`` of C or F (any case, with or
+       without a degree sign) wins. Anything else is ignored, with a
+       fold, and the range decides.
+    2. A ``minTemperature`` of ``_SMARTIR_FAHRENHEIT_MIN`` or above is
+       Fahrenheit, with a fold, because HAIR read it rather than the
+       file saying it.
+    3. Otherwise Celsius, as every import was before.
+    """
+    declared = data.get("temperatureUnit")
+    if declared is not None:
+        letter = str(declared).replace("°", "").replace("º", "").strip()
+        if letter.upper() in ("C", "F"):
+            return letter.upper()
+        folds.append(
+            f'temperatureUnit "{declared}" is not C or F, so it was ignored'
+        )
+    if float(min_temp) >= _SMARTIR_FAHRENHEIT_MIN:
+        folds.append(
+            f"temperatures read as Fahrenheit: {_trim(float(min_temp))} to "
+            f"{_trim(float(max_temp))} cannot be Celsius"
+        )
+        return "F"
+    return "C"
+
+
 def _observed_precision(cells: list) -> float | None:
     """The finest temperature step these cells actually use, or None.
 
@@ -1115,10 +1157,20 @@ def _convert_smartir_climate(text: str, fork: bool = False) -> AdapterResult:
         if cell.swing is not None and cell.swing not in obs_swings:
             obs_swings.append(cell.swing)
 
-    # No unit is set: the format default "C" IS the SmartIR convention
-    # (their climate corpus is Celsius throughout; owner ruling
-    # 2026-07-29 rejected detection heuristics -- a file that "looks
-    # Fahrenheit" is a hand-edit problem, not an import guess).
+    # THE UNIT: DECLARED, ELSE A RANGE NO CELSIUS FILE HAS, ELSE C.
+    #
+    # This converter used to leave every SmartIR import in Celsius and
+    # treat a file that looks Fahrenheit as a hand-edit problem. The
+    # corpus says otherwise: 17 of 423 climate files are written in
+    # Fahrenheit, and every one imported as about 61 to 86 C (GH #336).
+    # So a declared ``temperatureUnit`` wins, and a minimum of 50 or
+    # above is read as Fahrenheit: a range no Celsius air conditioner
+    # has, not a guess (``_smartir_unit``). "A converter must not guess"
+    # stands everywhere else. A Celsius file converts byte-identically
+    # to before, because ``wig_format`` writes ``unit`` only when it is
+    # "F".
+    unit = _smartir_unit(data, min_temp, max_temp, result.folds)
+
     # THE DECLARED PRECISION, KEPT UNLESS IT CANNOT BE TRUE.
     #
     # A matrix declaring 0.1 over whole-degree cells makes the comb
@@ -1156,6 +1208,7 @@ def _convert_smartir_climate(text: str, fork: bool = False) -> AdapterResult:
         min_temp=float(min_temp),
         max_temp=float(max_temp),
         precision=stored_precision,
+        unit=unit,
         modes=_ordered(data.get("operationModes"), obs_modes),
         fan_modes=_ordered(data.get("fanModes"), obs_fans),
         swing_modes=_ordered(data.get("swingModes"), obs_swings),

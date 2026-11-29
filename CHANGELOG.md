@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A SmartIR climate file written in Fahrenheit imports as Fahrenheit. A 61 to 86 °F file used to import as 61 to 86 °C, so a Fahrenheit install showed it as 142 to 187 °F. HAIR follows the file's `temperatureUnit` when it has one, and otherwise reads a lowest temperature of 50 or above as Fahrenheit, since no air conditioner is set that warm in Celsius. The import receipt says when it read the range. Reported by @pbarrette (#336).
+
 ## [1.5.0] - 2026-11-28 -- Fresh Part
 
 ### Added
