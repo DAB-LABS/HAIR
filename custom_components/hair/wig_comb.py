@@ -48,7 +48,14 @@ from . import field_readers
 from .const import PRONTO_BYTE_HASH_BIN, PRONTO_GAP_THRESHOLD
 from .decoders import split_frames
 from .wig_fitting import normalized_pronto
-from .wig_format import ClimateMatrix, Wig, cell_key, signal_row_digest
+from .wig_format import (
+    ClimateCell,
+    ClimateMatrix,
+    Wig,
+    cell_key,
+    is_code_layout,
+    signal_row_digest,
+)
 
 # Bumped when a check changes what it reports, so a stored receipt can be
 # read as "checked by a version that did not know about X".
@@ -1555,6 +1562,33 @@ def _ramp_ditto_findings(wig: Wig) -> list[Finding]:
 # ---------------------------------------------------------------------------
 
 
+def _layout_sample(matrix: ClimateMatrix) -> ClimateMatrix:
+    """A code layout's lattice as the comb reads it: the checklist's
+    sampled states (every mode, every fan and swing of the richest mode,
+    both ends of the temperature range, in every preset), not all of them.
+
+    A layout may have millions of states and every one is built from the
+    same fields, so the codes the comb can usefully judge (their shape,
+    their repeats, their bytes against a field map) are judged as well on
+    the sample as on the whole. The lattice checks are not run on it: a
+    layout cannot have a gap, a stray value or a collapsed row by
+    construction, and a sample would show gaps that are not there.
+    """
+    from copy import copy
+
+    from .wig_climate import dimension_checklist
+
+    sample = copy(matrix)
+    sample.cells = [
+        ClimateCell(mode=row.mode, fan=row.fan, swing=row.swing,
+                    temp=row.temp, pronto=row.pronto)
+        for row in dimension_checklist(matrix)
+        if row.key not in ("on", "off") and row.mode is not None
+    ]
+    sample.extras = []
+    return sample
+
+
 def comb_wig(wig: Wig) -> CombReport:
     """Every check, on any wig, in severity order.
 
@@ -1590,11 +1624,13 @@ def comb_wig(wig: Wig) -> CombReport:
     coverage.declined(
         CHECK_FRAME_SHAPE, DECLINE_PINNED_TO_RAW, len(skipped))
     if wig.climate is not None:
+        layout = is_code_layout(wig.climate)
+        climate = _layout_sample(wig.climate) if layout else wig.climate
         # The matrix and its flat extras are different populations: a
         # 2,689-cell lattice plus three depth-0 buttons should not have
         # the buttons dragged into the lattice's modal shape, or into
         # its duplicate-label groups.
-        cells = [(cell_key(c), c.pronto) for c in wig.climate.cells]
+        cells = [(cell_key(c), c.pronto) for c in climate.cells]
         # POWER CODES ARE NOT STATE FRAMES (owner bench 2026-09-23).
         # They do not join the shape population, as judged or as
         # voters, for exactly the reason the bypass block above gives:
@@ -1611,14 +1647,15 @@ def comb_wig(wig: Wig) -> CombReport:
         # repeat check below still sees them, the coverage count still
         # counts them, and ``_matrix_codes`` still hands them to the
         # field tier with their power coordinate.
-        power = [("off", wig.climate.off)]
-        if wig.climate.on is not None:
-            power.append(("on", wig.climate.on))
+        power = [("off", climate.off)]
+        if climate.on is not None:
+            power.append(("on", climate.on))
         findings += _shape_findings(cells, strict=True, coverage=coverage)
         coverage.declined(CHECK_FRAME_SHAPE, DECLINE_POWER_CODE, len(power))
-        findings += _branch_findings(wig.climate, coverage)
-        findings += _completeness_findings(wig.climate)
-        findings += _coordinate_findings(wig.climate)
+        if not layout:
+            findings += _branch_findings(climate, coverage)
+            findings += _completeness_findings(climate)
+            findings += _coordinate_findings(climate)
         # The repeat check needs no population, so it runs on the flat
         # extras too: a matrix wig's depth-0 buttons are captures like
         # any other and can be just as noisy.
@@ -1628,7 +1665,7 @@ def comb_wig(wig: Wig) -> CombReport:
         # free-form name, not a coordinate, so there is nothing to check
         # its bytes against (design plan section 4).
         findings += _field_findings(
-            _matrix_codes(wig.climate), coverage, labelled=True)
+            _matrix_codes(climate), coverage, labelled=True)
     else:
         findings += _shape_findings(rows, strict=False, coverage=coverage)
         findings += _duplicate_label_findings(wig)

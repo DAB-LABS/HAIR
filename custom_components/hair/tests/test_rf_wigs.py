@@ -164,8 +164,8 @@ class TestTheFile:
         assert not result.ok
         assert any("ditto_count 0" in error for error in result.errors)
 
-    def test_v6_is_still_refused_politely(self, frame):
-        result = parse_wig(_file(frame, version="hair-wig/6"))
+    def test_a_future_major_is_still_refused_politely(self, frame):
+        result = parse_wig(_file(frame, version="hair-wig/7"))
         assert not result.ok and len(result.errors) == 1
         assert "update HAIR" in result.errors[0]
 

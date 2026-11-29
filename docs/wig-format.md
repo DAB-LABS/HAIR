@@ -34,7 +34,7 @@ The current version is `hair-wig/3`, and it is what nearly every file declares: 
 
 **Required fields:** `format`, `name`, and a non-empty `signals` list. Each signal requires `alias` and `pronto`. Everything else is optional. One exception: a wig with a `climate` block may have an empty or absent `signals` list -- matrix-only wigs are legal, because the matrix is the payload and flat signals are the optional extras riding alongside it.
 
-**`format`** must be `"hair-wig/3"` for any file written today, or `"hair-wig/4"` for the one case that needs it: a climate block carrying `extras` (see Extra lattices below). The version follows the content, exactly as v2 did for the climate block itself, so a wig that does not use the key pays nothing for its existence. The major version gates parsing: a reader that sees a higher major version than it knows refuses the file and asks the user to update, rather than guessing. Readers below 3 refuse a v3 file with a version message, and that refusal is the point: without it an older reader would compute the previous canonical form, see a mismatch, and report what looks like tampering on a perfectly good file, which is the worst possible thing to tell someone about a file they trust. A reader that knows up to 3 refuses a v4 file for the same reason: it would otherwise hash a matrix without the codes in `extras` and call a good file tampered. The rule runs both ways, so a file stamped `/3` that carries `extras` is refused too (see Extra lattices below). (For what v3 changed and how the superseded majors are handled, see the collapsed section near the bottom.)
+**`format`** must be `"hair-wig/3"` for any file written today, or `"hair-wig/4"` for a climate block carrying `extras` (see Extra lattices below), or `"hair-wig/6"` for a climate block written as a code layout (see Code layout below). The version follows the content, exactly as v2 did for the climate block itself, so a wig that does not use the key pays nothing for its existence. The major version gates parsing: a reader that sees a higher major version than it knows refuses the file and asks the user to update, rather than guessing. Readers below 3 refuse a v3 file with a version message, and that refusal is the point: without it an older reader would compute the previous canonical form, see a mismatch, and report what looks like tampering on a perfectly good file, which is the worst possible thing to tell someone about a file they trust. A reader that knows up to 3 refuses a v4 file for the same reason: it would otherwise hash a matrix without the codes in `extras` and call a good file tampered. The rule runs both ways, so a file stamped `/3` that carries `extras` is refused too (see Extra lattices below). (For what v3 changed and how the superseded majors are handled, see the collapsed section near the bottom.)
 
 **`pronto`** carries the raw Pronto hex code, and it is the entire payload. Deliberately, there are no decoded-protocol fields in the file: the importing HAIR install decodes every signal fresh through its own decoders, so a wig can never carry a stale or wrong identity, and it benefits from decoders that shipped after the wig was written. Codes must be valid learned-format Pronto (`0000` header, correct burst-pair length math); HAIR validates each one and rejects the file with a per-signal reason if any code is malformed. Stored codes end in a zero trailing gap by design, which keeps signal identity byte-stable; a copy ready to transmit or to paste into another tool comes from the HAIR panel, which serves every code it shows with a real terminator.
 
@@ -193,6 +193,130 @@ Some sources vary a dimension the climate block has no axis for. The clearest ca
 - **The version is a floor for this key.** A file carrying `extras` under a stamp below `hair-wig/4` is refused with a message naming the version it needs. The reason is the hash: a reader that predates the key keeps `extras` as an unknown-key passthrough and hashes the matrix without it, this one folds it in, and the same bytes would then produce two `cells_hash` values with a signature binding one of them. HAIR always stamps `/4` when it writes extras, so only a hand edit or a stale format line meets this refusal.
 
 A wig may carry a matrix, flat `signals`, or both. The flat signals alongside a matrix are the depth-0 extras (sleep timers, LED toggles, one-shot codes) that are buttons, not states.
+
+## Code layout (hair-wig/6)
+
+A climate block may describe its remote as a **code layout** instead of listing every cell. An air-conditioner remote sends its whole state on every press, so every code it can send is one message with a few fields swapped. A code layout describes that message once, as a lookup table of bit fields, and HAIR builds the one code a state needs when it needs it. Nothing is expanded: a remote with half-degree steps, 64 fan speeds, 64 vane positions and three presets has over three million states, and its layout is still a few kilobytes. A list of cells for the same remote would not fit in a wig at all.
+
+```json
+{
+  "format": "hair-wig/6",
+  "name": "Panasonic AC",
+  "kind": "ac",
+  "climate": {
+    "code_layout": {
+      "carrier_hz": 38000,
+      "bit_order": "lsb_first",
+      "timing": {"header_mark": 3500, "header_space": 1750, "bit_mark": 435,
+                 "zero_space": 435, "one_space": 1300, "frame_gap": 10000},
+      "axes": {
+        "mode": ["cool", "dry", "fan_only"],
+        "fan": ["auto", "low", "medium_low", "medium", "medium_high", "high"],
+        "swing": ["auto", "highest", "high", "middle", "low", "lowest"],
+        "temp": {"min": 16, "max": 30, "step": 0.5},
+        "preset": ["none", "nanoe_x"]
+      },
+      "frames": [
+        {"bits": 64, "template": "0220E00400000006"},
+        {"bits": 152, "template": "0220E004000800800000000EE0000089000000"}
+      ],
+      "fields": [
+        {"name": "power", "frame": 1, "at": "5.0", "bits": 1, "axis": "power",
+         "map": {"off": 0, "on": 1}},
+        {"name": "mode", "frame": 1, "at": "5.4", "bits": 4, "axis": "mode",
+         "map": {"cool": 3, "dry": 2, "fan_only": 6}},
+        {"name": "temp", "frame": 1, "at": "6.0", "bits": 8, "axis": "temp",
+         "linear": {"scale": 2}, "by_mode": {"fan_only": {"const": 54}}},
+        {"name": "swing", "frame": 1, "at": "8.0", "bits": 4, "axis": "swing",
+         "map": {"auto": 15, "highest": 1, "high": 2, "middle": 3, "low": 4, "lowest": 5}},
+        {"name": "fan", "frame": 1, "at": "8.4", "bits": 4, "axis": "fan",
+         "map": {"auto": 10, "low": 3, "medium_low": 4, "medium": 5, "medium_high": 6, "high": 7}},
+        {"name": "nanoe_x", "frame": 1, "at": "17.2", "bits": 1, "axis": "preset",
+         "map": {"none": 0, "nanoe_x": 1}},
+        {"name": "checksum", "frame": 1, "at": "18.0", "bits": 8, "fn": "sum",
+         "over": [{"bytes": [0, 17]}]}
+      ],
+      "off": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24, "preset": "nanoe_x"},
+      "witnesses": [{"state": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24,
+                               "preset": "nanoe_x", "power": "off"},
+                     "pronto": "0000 006D 0098 0000 ..."}]
+    }
+  }
+}
+```
+
+That is the whole of a real remote, the Panasonic S2403PU3H-1 (`tests/code_layout_fixtures/panasonic216-captured.wig.json`): seven fields and a checksum for 4,248 states, with 21 presses of the physical remote rebuilt pulse for pulse.
+
+**The wire.**
+- `timing` gives the pulse lengths in microseconds:
+  - Required: `bit_mark`, `zero_space`, `one_space` and `frame_gap`.
+  - Optional: `header_mark` and `header_space` (both or neither; a frame without them has no header), `footer_mark` (default `bit_mark`), `lead_out` (the space after the last frame, default its gap), and `zero_mark` / `one_mark` for a remote whose two bits differ in the mark too.
+- `bit_order` is `lsb_first` (the default) or `msb_first`, which end of each byte goes on the air first. `carrier_hz` defaults to 38000.
+- Each **frame** is `{"bits", "template", "header", "gap", "lead", "end", "copy_of"}`:
+  - `bits`: how many bits it sends. The last byte may be partial (Gree's 35-bit frame).
+  - `template`: the constant background in hex, one byte per 8 bits.
+  - `header`: this frame's own `[mark, space]`, or `null` for none.
+  - `gap`: the space after its footer mark.
+  - `lead` / `end`: up to eight extra `[mark, space]` pairs before the header and after the gap.
+  - `copy_of`: an earlier frame this one repeats bit for bit (Midea/Coolix, Mitsubishi). A copy has no template or fields of its own.
+
+**The settings.** `axes` declares them and their display order. `mode` and `temp` are required; `fan`, `swing` and `preset` are optional lists of names; `temp` is `{"min", "max", "step"}` or a list of temperatures. `power` (`on`/`off`) is implicit. The first `preset` is the main lattice and each other preset an extras lattice, so the climate entity offers them as presets.
+
+**Positions.** A field's `at` is `"byte.bit"` within its `frame` (default 0), where bit 0 is the byte's least significant bit, or a plain bit number (`byte × 8 + bit`). The field fills `bits` bits upward from there and may cross into the next byte; the value's least significant bit lands at `at`. Positions never depend on `bit_order`, so a layout is written the same way whichever end the remote sends first. `shift` writes `value >> shift`, which splits one value across two fields; each piece then gives `value_bits`, the width of the whole value.
+
+**A field** is exactly one of:
+- **a constant**: `{"const": n}`;
+- **a setting**, `{"axis": ...}`, encoded by:
+  - `map`, a lookup table from each setting to a number, with `else` for the ones it leaves out (`"map": {"quiet": 1}, "else": 0` is a flag);
+  - or `linear`, for the temperature: `value × scale + offset`, rounded `nearest` (the default) or `floor`. This covers `T - 16`, `T × 2`, `(T - 16) × 2`, `31 - T` and `floor(T) - 8`.
+
+  Then any `encode` steps, applied in order:
+  - `bcd`: binary-coded decimal;
+  - `reverse`: the field's bits in reverse order (ZHLT01 sends `reverse(31 - T)`);
+  - `invert`: the complement within the field;
+  - `swap_nibbles`.
+
+  `by_mode` replaces the encoding in particular modes. `{"const": n}` there means the mode ignores the setting. A setting that no field encodes in a mode is absent from that mode's cells, the way a dry mode with a fixed fan has no fan.
+- **a function**, `{"fn": ...}`, computed from other bits after every setting is written, in the order the fields are listed. The functions, each from a real family:
+
+| `fn` | computes | for |
+|---|---|---|
+| `sum` | the sum of the units in `over`, plus `add`, kept to the field's width | 8-bit checksums (Panasonic, Daikin, Mitsubishi, AUX, TCL with `add: 15`); with `"unit": "nibble"`, nibble checksums (Gree with `add: 10`, reading both of its frames; Daikin64) |
+| `sum` with `negate` | `add` minus the sum | Fujitsu's `0xD0 - sum` |
+| `xor` | the exclusive or of the units | xor checksums |
+| `count_ones`, `count_zeros` | how many bits are set or clear, plus `add` | Samsung-style checks, often with `"then": ["invert"]` |
+| `parity` | 1 when the set bits are odd (`"odd": true`, the default) or even | parity bits |
+| `crc` | a CRC of `width` 8 or 16 with `poly`, `init`, `refin`, `refout`, `xorout` | remotes with a CRC |
+| `invert`, `reverse`, `swap_nibbles`, `copy` | that transform of the bits at `of` (`{"frame", "at", "bits"}`) | payload/complement pairs (Mitsubishi Heavy, Midea/Coolix, ZHLT01), repeated fields |
+
+`sum` and `xor` take `each` (steps applied to every unit before it is added: `reverse`, `invert`, `swap_nibbles`, for remotes that sum bit-reversed bytes) and `then` (steps applied to the result). `over` is a list of segments: `{"frame", "bytes": [first, last]}`, `{"frame", "nibbles": [[byte, "low" | "high"], ...]}` or `{"frame", "bits": [first_at, last_at]}`. Ranges are inclusive and `frame` defaults to the field's own; `unit` is `byte` (the default for sums), `nibble` or `bit` (the default for counts).
+
+**Power off.** `off` names the state the power-off code is built from (with `power` off); a setting it leaves out takes its first value. A remote with no power bit gives `off_pronto`, a complete Pronto code, instead.
+
+**Checked whole when it is read.** A layout either builds every state its axes declare or the file is refused, with a field-path reason:
+- Two fields may not share a bit.
+- Every value an encoding can produce must fit its field.
+- A `map` must name every value of its axis or give an `else`.
+- A function may not read its own bits, or a function listed after it.
+- A function may not read a copied frame; it reads the frame that frame copies.
+- Every declared `fan`, `swing` and `preset` must be encoded by some field.
+- The off code, and one code per mode, are checked as Pronto. Every code a layout builds has the same pulses in the same places, only each bit's space differing between the same two lengths, so one valid code means they all are.
+
+**Witnesses** are captured presses of the real remote, each with its state. The file is refused unless the layout rebuilds each one **pulse for pulse**: the same number of mark/space pairs, and each captured pulse nearer the built one than any other length the code uses and within a factor of two of it. The refusal names the frame and the `byte.bit` that differ. A witness shows only its own state was right, so a layout with few witnesses is a claim about the states nobody pressed.
+
+**Built, not stored.** Every reader sees ordinary cells, but they are built as they are asked for, and a small cache keeps recent ones:
+- The paths that run on every send or every load read the layout itself: the climate entity's lookup, its modes' capabilities, the fitting checklist, the closet summary, the comb and the hash.
+- The comb checks the checklist's sampled states, not every state. A layout cannot have a missing temperature or a stray value, so the lattice checks do not apply.
+- A device made from a code layout stores the layout too, in `hair-matrix/2`, and builds each code as it sends it. A HAIR that predates the code layout refuses that device file, so rolling HAIR back leaves the unit unable to send until HAIR is updated.
+
+**Written back while it still describes the block.** A code-layout wig is written as its layout, stamped `/6`. Once any lattice of it is replaced (a thinning, say), it is written as cells again, stamped as those cells need.
+
+**Hashed as the layout.** The canonical cells form of a code-layout block is `{"code_layout": ..., "unit": ...}`: the layout without its `witnesses`, keys sorted, separators compact. Adding a captured press therefore does not fork a wig's fittings, while any change to how a code is built does. It shares no key with the cells form, so a layout wig and a written-out lattice never hash alike.
+
+- `code_layout` cannot sit beside `cells`, `extras`, `off`, `on`, `min_temp`, `max_temp`, `precision`, `modes`, `fan_modes` or `swing_modes`: it gives all of them. `unit` may accompany it.
+- **The version is a floor for this key**: a code layout in a file stamped below `hair-wig/6` is refused with a message naming the version it needs.
+- Limits: 8 frames of up to 1,024 bits, 256 fields, 64 values per setting, 256 temperature steps, 64 witnesses. There is no limit on the number of states.
+- Not yet: a code-layout device is not heard by the receive listener, so pressing the physical remote does not update its climate entity.
 
 ## Radio signals (hair-wig/5)
 

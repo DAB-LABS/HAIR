@@ -31,7 +31,9 @@ from typing import Any
 from .wig_format import (
     ClimateCell,
     ClimateMatrix,
+    LayoutCells,
     _temp_str,
+    is_code_layout,
     lattice_cell_key,
     row_digest,
 )
@@ -470,6 +472,79 @@ class _Branches:
         return self.cell(mode, fan, swing, None)
 
 
+class _LayoutBranches(_Branches):
+    """``_Branches`` for a code layout's lattice, read from the layout.
+
+    Same answers a written-out lattice would give, without walking it:
+    a mode's fans, swings and temperatures are the layout's axes where a
+    field encodes them in that mode, and a cell is built when asked for.
+    """
+
+    def __init__(self, matrix: ClimateMatrix, cells: LayoutCells) -> None:
+        self.matrix = matrix
+        self.cells = cells
+        self.layout = cells.layout
+        self.by_mode = {  # type: ignore[assignment]
+            mode: range(self._count(mode)) for mode in self.layout.axes["mode"]
+        }
+        self.index = {}
+
+    def _axis(self, mode: str, axis: str) -> list:
+        if axis in self.layout.mode_axes(mode):
+            return list(self.layout.axes[axis])
+        return []
+
+    def _count(self, mode: str) -> int:
+        n = 1
+        for axis in self.layout.mode_axes(mode):
+            if axis != "preset":
+                n *= len(self.layout.axes[axis])
+        return n
+
+    def fans(self, mode: str) -> list[str]:
+        return self._axis(mode, "fan")
+
+    def swings(self, mode: str, fan: str | None) -> list[str]:
+        return self._axis(mode, "swing")
+
+    def temps(
+        self, mode: str, fan: str | None, swing: str | None
+    ) -> list[float]:
+        return [float(t) for t in self._axis(mode, "temp")]
+
+    def cell(
+        self, mode: str, fan: str | None, swing: str | None,
+        temp: float | None,
+    ) -> ClimateCell | None:
+        if mode not in self.by_mode:
+            return None
+        wanted = {"fan": fan, "swing": swing, "temp": temp}
+        state: dict = {"mode": mode, "power": "on"}
+        for axis in self.layout.mode_axes(mode):
+            if axis == "preset":
+                continue
+            value = wanted.get(axis)
+            if value is None:
+                return None
+            state[axis] = value
+        if any(wanted[a] is not None for a in wanted
+               if a not in self.layout.mode_axes(mode)):
+            return None
+        try:
+            return self.cells.cell_for(state)
+        except ValueError:
+            return None
+
+
+def _branches(
+    matrix: ClimateMatrix, cells: list[ClimateCell] | None = None,
+) -> _Branches:
+    lattice = matrix.cells if cells is None else cells
+    if isinstance(lattice, LayoutCells):
+        return _LayoutBranches(matrix, lattice)
+    return _Branches(matrix, cells)
+
+
 def _sample_lattice(
     matrix: ClimateMatrix,
     cells: list[ClimateCell],
@@ -494,7 +569,7 @@ def _sample_lattice(
     would eat the extras rows at the same coordinates. Power rows are
     the caller's; a lattice contributes neither.
     """
-    branches = _Branches(matrix, cells)
+    branches = _branches(matrix, cells)
     rows: list[ChecklistRow] = []
 
     def _add(section: str, cell: ClimateCell | None, **extra) -> None:
@@ -619,6 +694,8 @@ def matrix_summary(matrix: ClimateMatrix) -> dict:
     never observed are dropped -- the summary describes what the
     matrix can actually do, not what its header claims.
     """
+    if is_code_layout(matrix):
+        return _layout_summary(matrix)
     modes_seen: list[str] = []
     fans_seen: list[str] = []
     swings_seen: list[str] = []
@@ -660,6 +737,29 @@ def matrix_summary(matrix: ClimateMatrix) -> dict:
         # what it holds now, counted the way the record counts, across
         # every lattice.
         **_trimmed_summary(matrix),
+    }
+
+
+def _layout_summary(matrix: ClimateMatrix) -> dict:
+    """``matrix_summary`` for a code layout, from its axes: every value it
+    declares is one it encodes (the parser refuses an axis no field
+    encodes), and its states are counted, never walked."""
+    layout = matrix.code_layout
+    return {
+        "cells": len(matrix.cells) + sum(len(e.cells) for e in matrix.extras),
+        "has_on": matrix.on is not None,
+        "modes": list(matrix.modes),
+        "fan_modes": list(matrix.fan_modes),
+        "swing_modes": list(matrix.swing_modes),
+        "min_temp": matrix.min_temp,
+        "max_temp": matrix.max_temp,
+        "unit": matrix.unit,
+        "code_layout": {
+            "states": layout.state_count(),
+            "frames": len(layout.frames),
+            "fields": len(layout.fields),
+            "witnesses": len(layout.witnesses),
+        },
     }
 
 
@@ -708,7 +808,7 @@ def resolve_cell(
     all -- callers log and refuse, never KeyError (sparse matrices are
     corpus fact).
     """
-    branches = _Branches(matrix)
+    branches = _branches(matrix)
     if mode not in branches.by_mode:
         return None
     fans = branches.fans(mode)
@@ -805,6 +905,8 @@ def _ordered(declared: list[str], observed: list[str]) -> tuple[str, ...]:
 def mode_capabilities(matrix: ClimateMatrix, mode: str) -> ModeCapabilities | None:
     """The mode's offered fans, swings and temperatures, or None when the
     matrix has no cell in that mode."""
+    if isinstance(matrix.cells, LayoutCells):
+        return _layout_capabilities(matrix.cells.layout, mode)
     cells = [c for c in matrix.cells if c.mode == mode]
     if not cells:
         return None
@@ -826,10 +928,35 @@ def mode_capabilities(matrix: ClimateMatrix, mode: str) -> ModeCapabilities | No
     )
 
 
+def _layout_capabilities(layout: Any, mode: str) -> ModeCapabilities | None:
+    """A code layout's mode capabilities: an axis is offered where a
+    field encodes it in that mode, which is exactly when choosing a
+    different value can change the code."""
+    if mode not in layout.axes["mode"]:
+        return None
+    axes = layout.mode_axes(mode)
+
+    def offered(axis: str) -> tuple:
+        values = layout.axes.get(axis) or []
+        return tuple(values) if axis in axes and len(values) > 1 else ()
+
+    temps = tuple(float(t) for t in layout.axes["temp"]) if "temp" in axes \
+        else ()
+    return ModeCapabilities(
+        fans=offered("fan"), swings=offered("swing"), temps=temps,
+        has_temperature=len(temps) > 1,
+    )
+
+
 def matrix_capabilities(matrix: ClimateMatrix) -> dict[str, ModeCapabilities]:
     """``mode_capabilities`` for every mode the main lattice carries."""
     out: dict[str, ModeCapabilities] = {}
-    for mode in dict.fromkeys(c.mode for c in matrix.cells):
+    modes = (
+        matrix.cells.layout.axes["mode"]
+        if isinstance(matrix.cells, LayoutCells)
+        else dict.fromkeys(c.mode for c in matrix.cells)
+    )
+    for mode in modes:
         caps = mode_capabilities(matrix, mode)
         if caps is not None:
             out[mode] = caps

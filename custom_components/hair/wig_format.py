@@ -36,8 +36,10 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
+from typing import Any
 
 from .const import (
     MAX_DITTO_COUNT,
@@ -103,11 +105,23 @@ WIG_FORMAT_MAJOR_EXTRAS = 4
 # what it wrote before, byte for byte. ``rf`` on a signal in a file
 # stamped below /5 is an error, the same floor ``extras`` has.
 WIG_FORMAT_MAJOR_RADIO = 5
+# hair-wig/6 (code layout): a climate block may carry ``code_layout`` in
+# place of ``cells`` -- the remote's message as a bit-field lookup table
+# (code_layout.py). It is not expanded: a cell's code is built when
+# something asks for that cell, so a remote with millions of states costs
+# what its table costs, a few kilobytes. The canonical cells form of such
+# a block is the layout itself, not its expansion.
+#
+# The version follows the content: only a wig written as a code layout
+# stamps /6. An older reader requires ``cells`` and would refuse the
+# block with a field error; refusing on the version says "update HAIR".
+WIG_FORMAT_MAJOR_CODE_LAYOUT = 6
 WIG_FORMAT_V1 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR}"
 WIG_FORMAT_V2 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR_CLIMATE}"
 WIG_FORMAT_V3 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR_RECIPE}"
 WIG_FORMAT_V4 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR_EXTRAS}"
 WIG_FORMAT_V5 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR_RADIO}"
+WIG_FORMAT_V6 = f"{WIG_FORMAT_NAME}/{WIG_FORMAT_MAJOR_CODE_LAYOUT}"
 
 # A radio signal's ``rf`` object (hair-wig/5). Modulation is the one the
 # send path knows; a wig naming another is refused rather than sent as
@@ -150,7 +164,7 @@ _KNOWN_TOP = {
 
 _KNOWN_CLIMATE = {
     "min_temp", "max_temp", "precision", "unit", "modes", "fan_modes",
-    "swing_modes", "off", "on", "cells", "extras",
+    "swing_modes", "off", "on", "cells", "extras", "code_layout",
 }
 _KNOWN_CELL = {"mode", "fan", "swing", "temp", "pronto", "send_count"}
 
@@ -506,8 +520,107 @@ class ClimateMatrix:
     # exactly as it did before the key existed.
     extras: list[ClimateExtra] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    # hair-wig/6. The parsed code layout (code_layout.Layout) and the
+    # object it was read from, verbatim. While ``cells`` and every
+    # extra's cells are still the LayoutCells built from it, the block is
+    # written, stored and hashed as the layout (``is_code_layout``).
+    code_layout: Any = None
+    code_layout_raw: dict | None = None
 
 
+class LayoutCells(Sequence):
+    """One lattice of a code layout, as cells, built on demand (/6).
+
+    A ``Sequence`` of ``ClimateCell`` in mode, fan, swing, temp order,
+    exactly what a written-out lattice holds, so every reader that walks
+    cells reads a layout unchanged. Nothing is stored: indexing a cell
+    builds its code, and a small cache keeps the ones asked for recently.
+    Walking the whole of a large layout is therefore slow by design, and
+    the paths that run on every send or every load (``resolve_cell``,
+    the capabilities, the checklist, the hash, the device file) read the
+    layout directly instead of walking it.
+    """
+
+    _CACHE = 512
+
+    def __init__(self, layout: Any, preset: str | None = None) -> None:
+        self.layout = layout
+        self.preset = preset
+        self._modes: list[tuple[str, list[str], list[int], int]] = []
+        total = 0
+        for mode in layout.axes["mode"]:
+            axes = [a for a in layout.mode_axes(mode) if a != "preset"]
+            sizes = [len(layout.axes[a]) for a in axes]
+            count = 1
+            for n in sizes:
+                count *= n
+            self._modes.append((mode, axes, sizes, total))
+            total += count
+        self._len = total
+        self._cache: dict[int, ClimateCell] = {}
+
+    def __len__(self) -> int:
+        return self._len
+
+    def __bool__(self) -> bool:
+        return self._len > 0
+
+    def state_at(self, index: int) -> dict:
+        if not 0 <= index < self._len:
+            raise IndexError(index)
+        mode, axes, sizes, start = next(
+            entry for entry in reversed(self._modes) if index >= entry[3]
+        )
+        rest = index - start
+        state: dict = {"mode": mode, "power": "on"}
+        for axis, size in zip(reversed(axes), reversed(sizes), strict=True):
+            rest, pick = divmod(rest, size)
+            state[axis] = self.layout.axes[axis][pick]
+        if self.preset is not None:
+            state["preset"] = self.preset
+        return state
+
+    def cell_for(self, state: dict) -> ClimateCell:
+        """The cell for one complete state (its code built now)."""
+        from .code_layout import build
+
+        full = dict(state)
+        if self.preset is not None:
+            full["preset"] = self.preset
+        temp = full.get("temp")
+        return ClimateCell(
+            mode=full["mode"], pronto=build(self.layout, full),
+            fan=full.get("fan"), swing=full.get("swing"),
+            temp=float(temp) if temp is not None else None,
+        )
+
+    def __getitem__(self, index):  # type: ignore[override]
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(self._len))]
+        if index < 0:
+            index += self._len
+        cell = self._cache.get(index)
+        if cell is None:
+            cell = self.cell_for(self.state_at(index))
+            if len(self._cache) >= self._CACHE:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[index] = cell
+        return cell
+
+    def __iter__(self) -> Iterator[ClimateCell]:
+        for i in range(self._len):
+            yield self[i]
+
+
+def is_code_layout(matrix: ClimateMatrix | None) -> bool:
+    """Whether ``matrix`` is still exactly what its code layout builds:
+    read from one, and no lattice of it replaced since (a thinning or a
+    repair writes plain cells, and the block is then a lattice again)."""
+    if matrix is None or matrix.code_layout is None:
+        return False
+    return isinstance(matrix.cells, LayoutCells) and all(
+        isinstance(e.cells, LayoutCells) for e in matrix.extras
+    )
 def cell_key(cell: ClimateCell) -> str:
     """Canonical human-readable key for one cell: ``cool/auto/23``.
 
@@ -659,7 +772,7 @@ def parse_wig(text: str) -> WigParseResult:
         return WigParseResult(None, [
             f'"format" is {fmt!r}, expected "hair-wig/1"'
         ])
-    if int(match.group(1)) > WIG_FORMAT_MAJOR_RADIO:
+    if int(match.group(1)) > WIG_FORMAT_MAJOR_CODE_LAYOUT:
         return WigParseResult(None, [
             f"this wig uses {fmt}, which this version of HAIR does not "
             "read yet; update HAIR to import it"
@@ -1078,6 +1191,8 @@ def _parse_climate(
     if not isinstance(raw, dict):
         errors.append('"climate" must be an object when present')
         return None
+    if "code_layout" in raw:
+        return _parse_code_layout_climate(raw, errors, major)
     before = len(errors)
 
     min_temp = _num(raw.get("min_temp"))
@@ -1226,6 +1341,10 @@ def serialize_wig(wig: Wig) -> str:
     # not need.
     if any(is_radio_signal(s) for s in wig.signals):
         fmt = WIG_FORMAT_V5
+    # /6 ONLY WHILE THE CLIMATE BLOCK IS STILL ITS CODE LAYOUT. One that
+    # was thinned or repaired is a lattice again and writes as cells.
+    if is_code_layout(wig.climate):
+        fmt = WIG_FORMAT_V6
     # No wig reaches disk without an identity (v0.9.5). See
     # ensure_wig_id for why this is here and not at each constructor.
     ensure_wig_id(wig)
@@ -1298,6 +1417,86 @@ def _rf_out(rf: WigRf) -> dict:
     return out
 
 
+_CODE_LAYOUT_CLIMATE = {"code_layout", "unit"}
+
+
+def _parse_code_layout_climate(
+    raw: dict, errors: list[str], major: int
+) -> ClimateMatrix | None:
+    """A hair-wig/6 climate block: a code layout, built on demand."""
+    from .code_layout import build, build_off, parse_layout
+
+    if major < WIG_FORMAT_MAJOR_CODE_LAYOUT:
+        errors.append(
+            f"climate.code_layout: a code layout needs {WIG_FORMAT_V6}; "
+            f"this file says {WIG_FORMAT_NAME}/{major}"
+        )
+        return None
+    lattice_keys = sorted(
+        k for k in raw if k in _KNOWN_CLIMATE and k not in _CODE_LAYOUT_CLIMATE
+    )
+    if lattice_keys:
+        errors.append(
+            "climate: a code layout describes the whole lattice, so it "
+            f"cannot sit beside {', '.join(lattice_keys)}"
+        )
+        return None
+    unit = raw.get("unit", "C")
+    if unit not in ("C", "F"):
+        errors.append('climate.unit: must be "C" or "F" when present')
+        return None
+    layout = parse_layout(raw["code_layout"], errors, "climate.code_layout")
+    if layout is None:
+        return None
+    off = build_off(layout)
+    if not validate_pronto(off).valid:
+        errors.append("climate.code_layout: the off code is not a valid "
+                      "Pronto code")
+        return None
+    # One code per mode is checked as Pronto here. Every code a layout
+    # builds has the same pulses in the same places, only each bit's
+    # space differing between the same two lengths, so a layout that
+    # builds one valid code builds every one; checking each would be a
+    # walk over every state, which is what the format exists to avoid.
+    for mode in layout.axes["mode"]:
+        code = build(layout, layout.complete({"mode": mode}))
+        if not validate_pronto(code).valid:
+            errors.append(
+                f"climate.code_layout: builds an invalid Pronto code in {mode}"
+            )
+            return None
+    temps = layout.axes["temp"]
+    steps = [b - a for a, b in pairwise(temps)]
+    presets = layout.axes.get("preset") or [None]
+    matrix = ClimateMatrix(
+        min_temp=float(temps[0]),
+        max_temp=float(temps[-1]) if len(temps) > 1 else float(temps[0]) + 1,
+        precision=round(min(steps), 4) if steps else 1.0,
+        unit=unit,
+        modes=list(layout.axes["mode"]),
+        fan_modes=list(layout.axes.get("fan", [])),
+        swing_modes=list(layout.axes.get("swing", [])),
+        off=off,
+        cells=LayoutCells(layout, presets[0]),  # type: ignore[arg-type]
+        extras=[
+            ClimateExtra(axis="preset", key=key,
+                         cells=LayoutCells(layout, key))  # type: ignore[arg-type]
+            for key in presets[1:]
+        ],
+        extra={k: v for k, v in raw.items() if k not in _KNOWN_CLIMATE},
+        code_layout=layout,
+        code_layout_raw=raw["code_layout"],
+    )
+    return matrix
+
+
+def canonical_layout(raw: dict) -> dict:
+    """The part of a code layout that decides its codes: everything but
+    the witnesses, which check the layout and change no code, so adding a
+    captured press does not fork a wig's fittings."""
+    return {k: v for k, v in raw.items() if k != "witnesses"}
+
+
 def _json_temp(temp: float) -> int | float:
     return int(temp) if float(temp).is_integer() else temp
 
@@ -1318,6 +1517,15 @@ def _cell_out(cell: ClimateCell) -> dict:
 
 
 def _climate_out(matrix: ClimateMatrix) -> dict:
+    """The climate block's JSON: the code layout while the block is still
+    exactly what it builds, the full lattice otherwise."""
+    if is_code_layout(matrix):
+        layout_out: dict = {}
+        if matrix.unit == "F":
+            layout_out["unit"] = matrix.unit
+        layout_out["code_layout"] = matrix.code_layout_raw
+        layout_out.update(matrix.extra)
+        return layout_out
     out: dict = {
         "min_temp": _json_temp(matrix.min_temp),
         "max_temp": _json_temp(matrix.max_temp),
@@ -1453,6 +1661,17 @@ def canonical_cells_json(matrix: ClimateMatrix) -> str:
     def _pronto(code: str) -> str:
         result = validate_pronto(code)
         return (result.normalized if result.valid else code).lower()
+
+    # A CODE LAYOUT IS HASHED AS ITSELF (/6). Its expansion may run to
+    # millions of codes, which is the reason the format exists, so the
+    # canonical form is the table the codes are built from. It shares no
+    # key with the cells form, so the two can never collide.
+    if is_code_layout(matrix):
+        return json.dumps(
+            {"unit": matrix.unit,
+             "code_layout": canonical_layout(matrix.code_layout_raw or {})},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
 
     def _cells(cells: list[ClimateCell]) -> list[dict]:
         return [

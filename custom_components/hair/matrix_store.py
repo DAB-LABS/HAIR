@@ -30,9 +30,11 @@ from pathlib import Path
 
 from .wig_format import (
     MAX_WIG_BYTES,
+    WIG_FORMAT_MAJOR_CODE_LAYOUT,
     ClimateMatrix,
     _climate_out,
     _parse_climate,
+    is_code_layout,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,6 +56,12 @@ MATRIX_SUFFIX = ".matrix.json"
 MATRIX_FORMAT_NAME = "hair-matrix"
 MATRIX_FORMAT_MAJOR = 1
 MATRIX_FORMAT_V1 = f"{MATRIX_FORMAT_NAME}/{MATRIX_FORMAT_MAJOR}"
+# hair-matrix/2: the climate object is a hair-wig/6 code layout, stored
+# as the layout because its expansion is what the format exists to avoid
+# (a remote with millions of states). Written only for such a device; an
+# older HAIR refuses the file on the version and the device reads as
+# having no matrix, rather than being misread.
+MATRIX_FORMAT_V2 = f"{MATRIX_FORMAT_NAME}/2"
 
 
 def matrices_dir(config_dir: str | Path) -> Path:
@@ -138,13 +146,21 @@ def write_matrix(
     programmer error, never user input) and lets ``OSError`` propagate
     so the caller can refuse honestly instead of half-creating a
     device.
+
+    A device made from a hair-wig/6 code layout stores the layout, under
+    hair-matrix/2: its lattice can be millions of cells, too large to
+    write out at all. The cost is the rollback: a HAIR that predates the
+    code layout refuses the file, and the unit does not send until HAIR
+    is updated again.
     """
     path = _matrix_path(config_dir, device_id)
     if path is None:
         raise ValueError(f"Unsafe device id for matrix file: {device_id!r}")
     ensure_matrices_dir(config_dir)
     text = json.dumps(
-        {"format": MATRIX_FORMAT_V1, "climate": _climate_out(matrix)},
+        {"format": MATRIX_FORMAT_V2 if is_code_layout(matrix)
+         else MATRIX_FORMAT_V1,
+         "climate": _climate_out(matrix)},
         separators=(",", ":"),
         ensure_ascii=False,
     )
@@ -180,7 +196,7 @@ def load_matrix(
         _LOGGER.warning("Matrix file %s: top level is not an object", path)
         return None
     fmt = data.get("format")
-    if fmt != MATRIX_FORMAT_V1:
+    if fmt not in (MATRIX_FORMAT_V1, MATRIX_FORMAT_V2):
         # Same posture as the wig gate: a future major refuses politely
         # instead of guessing at a schema this install does not know.
         _LOGGER.warning(
@@ -189,7 +205,17 @@ def load_matrix(
         )
         return None
     errors: list[str] = []
-    matrix = _parse_climate(data.get("climate"), errors)
+    climate = data.get("climate")
+    if fmt == MATRIX_FORMAT_V2:
+        # Only a code layout may ride /2; anything else under it is a
+        # file this install did not write.
+        if not isinstance(climate, dict) or "code_layout" not in climate:
+            _LOGGER.warning("Matrix file %s: %s holds no code layout",
+                            path, MATRIX_FORMAT_V2)
+            return None
+        matrix = _parse_climate(climate, errors, WIG_FORMAT_MAJOR_CODE_LAYOUT)
+    else:
+        matrix = _parse_climate(climate, errors)
     if errors or matrix is None:
         _LOGGER.warning(
             "Matrix file %s failed validation: %s", path, "; ".join(errors)
