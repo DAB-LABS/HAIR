@@ -2203,7 +2203,11 @@ async def test_get_triggers_uses_ordered(fake_hass):
     await ws_get_triggers(fake_hass, conn, {"id": 1, "type": "hair/triggers"})
 
     store.get_all_triggers_ordered.assert_called_once()
-    conn.send_result.assert_called_once_with(1, [{"id": "t1", "name": "Power"}])
+    # A Remote's trigger (a MagicMock has a remote id) reports no gone
+    # receivers of its own; the Remote list carries the scope's.
+    conn.send_result.assert_called_once_with(
+        1, [{"id": "t1", "name": "Power", "receiver_ids_gone": []}]
+    )
 
 
 @pytest.mark.asyncio

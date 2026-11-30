@@ -100,9 +100,9 @@
  * already use, so a consumer wiring this in place of either dialog
  * picker can reuse its existing handler unchanged.
  */
-import { LitElement, html } from "lit";
+import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "./decorators.js";
-import { headerChipStyles } from "./ir-header-chip-styles.js";
+import { goneChipStyles, headerChipStyles } from "./ir-header-chip-styles.js";
 import { healthChipClass, healthDotClass, healthPhrase } from "./entity-health.js";
 import { t } from "./localize.js";
 
@@ -117,6 +117,10 @@ export interface HeaderChipRow {
     /** Tooltip name when it should differ from `name`: an emitter's
      *  chip says its name once, its tooltip keeps HA's full one. */
     title?: string;
+    /** In the scope, but Home Assistant no longer has it (receiver
+     *  scope): drawn as a gone chip whose x fires `chip-remove`. Always
+     *  `on`, so it shows while the row is collapsed. */
+    gone?: boolean;
 }
 
 @customElement("ir-header-chip-group")
@@ -139,6 +143,14 @@ export class IrHeaderChipGroup extends LitElement {
     @property() public tone = "var(--primary-color)";
 
     @property({ type: Boolean }) public disabled = false;
+
+    /** Words in place of the chips while none is on and the row is
+     *  collapsed ("Every receiver" for a Remote with no scope).
+     *  Optional; without it the row shows only its button, as before. */
+    @property() public emptyText = "";
+
+    /** The x's words on a gone chip ("Remove from this Remote"). */
+    @property() public removeLabel = "";
 
     @state() private _expanded = false;
 
@@ -196,7 +208,12 @@ export class IrHeaderChipGroup extends LitElement {
             <div class="hdr-row" style="--tone:${this.tone}">
                 <span class="hdr-row-label" style="width:${this.labelWidth}px">${caption}</span>
                 <div class="hdr-row-pills ${this._expanded ? "expanded" : ""}">
-                    ${visible.map((row) => this._renderChip(row))}
+                    ${on.length === 0 && !this._expanded && this.emptyText
+                        ? html`<span class="empty-text">${this.emptyText}</span>`
+                        : ""}
+                    ${visible.map((row) =>
+                        row.gone ? this._renderGoneChip(row) : this._renderChip(row),
+                    )}
                     <button
                         class="add-btn"
                         ?disabled=${this.disabled}
@@ -207,6 +224,40 @@ export class IrHeaderChipGroup extends LitElement {
                 </div>
             </div>
         `;
+    }
+
+    /** A receiver Home Assistant no longer has: the word on the chip,
+     *  the id in its tooltip, and an x that asks the parent to remove it
+     *  (the parent decides whether that needs asking first). The chip
+     *  itself never toggles. */
+    private _renderGoneChip(row: HeaderChipRow) {
+        const words = t("hdrchips.gone_title", { name: row.title ?? row.name });
+        return html`
+            <span class="chip gone" role="group" aria-label=${words} title=${words}>
+                <span class="gone-mark" aria-hidden="true"></span>
+                <span class="chip-name gone-name">${row.name}</span>
+                <span class="gone-word">${t("hdrchips.gone")}</span>
+                <button
+                    class="gone-x"
+                    ?disabled=${this.disabled}
+                    title=${this.removeLabel}
+                    aria-label="${this.removeLabel}: ${row.name}"
+                    @click=${(e: Event) => this._removeChip(row, e)}
+                >×</button>
+            </span>
+        `;
+    }
+
+    private _removeChip(row: HeaderChipRow, e: Event): void {
+        e.stopPropagation();
+        if (this.disabled) return;
+        this.dispatchEvent(
+            new CustomEvent("chip-remove", {
+                detail: { id: row.id },
+                bubbles: true,
+                composed: true,
+            }),
+        );
     }
 
     private _renderChip(row: HeaderChipRow) {
@@ -241,7 +292,17 @@ export class IrHeaderChipGroup extends LitElement {
         `;
     }
 
-    static styles = headerChipStyles;
+    static styles = [
+        headerChipStyles,
+        goneChipStyles,
+        css`
+            .empty-text {
+                padding-top: 3px;
+                font-size: 11.5px;
+                color: var(--secondary-text-color);
+            }
+        `,
+    ];
 }
 
 declare global {

@@ -194,6 +194,13 @@ async def async_setup_entry(
 
     entry.async_on_unload(register_platform_cache_invalidation(hass))
 
+    # A receiver renamed in the entity registry is followed in every
+    # Remote's receiver scope and every trigger's (receiver_scope.py), so
+    # a Remote doesn't go quiet because its receiver got a new id.
+    from .receiver_scope import register_receiver_rename_follow
+
+    entry.async_on_unload(register_receiver_rename_follow(hass, store))
+
     # THE SNIFFER CATALOG HAS TO REACH DISK WHEN HOME ASSISTANT STOPS
     # (WigFactory bench 2026-09-23: four sends made in the seconds
     # before a graceful restart were gone afterwards; the two after it

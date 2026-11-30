@@ -891,6 +891,9 @@ export interface TriggerRemoteInfo {
     id: string;
     name: string;
     receiver_scope: string[];
+    // The ids in receiver_scope that Home Assistant no longer has
+    // (receiver-scope.ts). The list call only; absent reads as none.
+    receiver_scope_gone?: string[];
     origin: string | null;
     created_at: string;
     updated_at: string;
@@ -1902,6 +1905,10 @@ export interface IRTrigger {
     updated_at: string;
     // Receiver scope (location-aware triggers, v0.5.7). Empty = any receiver.
     receiver_entity_ids: string[];
+    // A drawer trigger's receivers that Home Assistant no longer has
+    // (receiver-scope.ts). Empty on a Remote's triggers, which hear
+    // through the Remote's scope; absent reads as none.
+    receiver_ids_gone?: string[];
     // Byte-level identity (v0.5.8). null/absent = legacy trigger, matches
     // any byte_hash on the fingerprint. Set = fires only on its button.
     byte_hash?: string | null;

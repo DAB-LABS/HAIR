@@ -78,6 +78,7 @@ from .pasted_code import (
 )
 from .pronto_validator import validate_pronto
 from .receiver_discovery import list_receiver_hardware
+from .receiver_scope import receivers_gone
 from .receiver_window import (
     CaptureDeviceError,
     ReceiverArmError,
@@ -4360,6 +4361,15 @@ async def ws_get_triggers(
     # A radio trigger's family label, for the Remotes page pill (a label
     # only, never stored; guarded per row).
     _augment_rf_family(rows)
+    # A drawer trigger's own receivers that Home Assistant no longer has
+    # (receiver_scope.py). A Remote's triggers hear through the Remote's
+    # scope, which the Remote list reports.
+    for trigger, row in zip(triggers, rows, strict=True):
+        row["receiver_ids_gone"] = (
+            receivers_gone(hass, trigger.receiver_entity_ids)
+            if trigger.trigger_remote_id is None
+            else []
+        )
     connection.send_result(msg["id"], rows)
 
 
@@ -5150,6 +5160,9 @@ async def ws_list_trigger_remotes(
             # The same for Track only (GH #294).
             "track_only_device_ids": list(remote.track_only_device_ids),
             "matrix": matrix_summary_block,
+            # The ids in its scope Home Assistant no longer has, so the
+            # card can show them as gone (receiver_scope.py).
+            "receiver_scope_gone": receivers_gone(hass, remote.receiver_scope),
             **_remote_state_payload(hass, remote),
         })
     connection.send_result(msg["id"], result)
