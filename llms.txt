@@ -515,7 +515,12 @@ Key components:
   capabilities, checklist, summary, comb and hash read the layout
   directly. Captured witnesses must rebuild pulse for pulse or the file is
   refused. The canonical cells form is the layout minus its witnesses. A
-  device stores the layout in hair-matrix/2. The receive listener does not
+  device stores the layout in hair-matrix/2. A layout's "functions" are
+  on/off features sent with every state (nanoe-X): not lattice axes, each a
+  switch on the device (layout_functions.py, HAIRLayoutFunctionSwitch) whose
+  value the climate entity owns, restores and builds into every code it
+  sends (wig_climate.with_functions). A layout's other presets are HA preset
+  modes that re-send the current state. The receive listener does not
   hear a code-layout device yet. Reference: docs/code-layout.md.
 - Matrix Remotes and state listening (v0.10.0): a Remote made from a
   climate matrix wig or an AC device carries the STATE MATRIX card in

@@ -8,11 +8,21 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN, DeviceType
+from .layout_functions import (
+    SIGNAL_FUNCTION_SET,
+    SIGNAL_FUNCTION_STATE,
+    function_label,
+    function_unique_id,
+    function_values,
+)
 from .models import EntityConfig, IRDevice
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
 from .remote_state import RemoteStateMixin, register_remote_platform
@@ -32,9 +42,27 @@ async def async_setup_entry(
     factory = data["entity_factory"]
 
     entities: dict[str, HAIRSwitchEntity] = {}
+    functions: dict[str, list[HAIRLayoutFunctionSwitch]] = {}
+
+    async def _add_functions(device: IRDevice) -> None:
+        """A code layout's on/off functions, one switch each, beside the
+        device's thermostat (layout_functions.py)."""
+        from .wig_climate import layout_functions
+
+        matrix = await device_manager.async_get_matrix(device.id)
+        names = layout_functions(matrix)
+        if not names or device.id in functions:
+            return
+        functions[device.id] = [
+            HAIRLayoutFunctionSwitch(device, name) for name in names
+        ]
+        async_add_entities(functions[device.id])
 
     @callback
     def _on_add(device: IRDevice) -> None:
+        if device.device_type == DeviceType.AC and device.climate_matrix:
+            hass.async_create_task(_add_functions(device))
+            return
         if device.device_type != DeviceType.SWITCH:
             return
         if device.id in entities:
@@ -45,6 +73,8 @@ async def async_setup_entry(
 
     @callback
     def _on_remove(device_id: str) -> None:
+        for switch in functions.pop(device_id, []):
+            hass.async_create_task(switch.async_remove())
         entity = entities.pop(device_id, None)
         if entity is not None:
             hass.async_create_task(entity.async_remove())
@@ -247,3 +277,60 @@ class HAIRRemoteSwitchEntity(RemoteStateMixin, HAIRSwitchEntity):
     """
 
     _remote_platform = "switch"
+
+
+class HAIRLayoutFunctionSwitch(SwitchEntity):
+    """One on/off function of a code layout (nanoe-X, ...).
+
+    The climate entity owns the value and sends it in every code; this
+    switch asks it to change and shows what it holds
+    (layout_functions.py). Nothing is restored here: the climate entity
+    restores its functions with the rest of its state.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_assumed_state = True
+
+    def __init__(self, device: IRDevice, name: str) -> None:
+        self._device = device
+        self._function = name
+        self._attr_unique_id = function_unique_id(device.id, name)
+        self._attr_name = function_label(name)
+        self._unsub: CALLBACK_TYPE | None = None
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return {"identifiers": {(DOMAIN, self._device.id)}}
+
+    @property
+    def is_on(self) -> bool:
+        return bool(
+            function_values(self.hass, self._device.id).get(self._function)
+        )
+
+    async def async_added_to_hass(self) -> None:
+        self._unsub = async_dispatcher_connect(
+            self.hass, SIGNAL_FUNCTION_STATE, self._handle_state
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    @callback
+    def _handle_state(self, device_id: str, name: str, on: bool) -> None:
+        if device_id == self._device.id and name == self._function:
+            self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_set(False)
+
+    async def _async_set(self, on: bool) -> None:
+        async_dispatcher_send(
+            self.hass, SIGNAL_FUNCTION_SET, self._device.id, self._function, on
+        )

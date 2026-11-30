@@ -121,6 +121,11 @@ MAX_US = 200_000
 AXES = ("mode", "fan", "swing", "temp", "preset")
 LIST_AXES = ("mode", "fan", "swing", "preset")
 POWER = ("on", "off")
+#: A function's two values: an on/off feature the remote sends with every
+#: state (nanoe-X, ionizer, beep, ...), not a setting of the lattice.
+FUNCTION_VALUES = ("off", "on")
+MAX_FUNCTIONS = 16
+_FUNCTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 SETTING_ENCODES = ("bcd", "reverse", "invert", "swap_nibbles")
 REDUCERS = ("sum", "xor")
@@ -203,6 +208,11 @@ class Layout:
     off: dict[str, Any] | None
     off_pronto: str | None
     witnesses: list[tuple[dict, str]]
+    # On/off functions (``FUNCTION_VALUES``), each also in ``axes`` with
+    # those two values so a field encodes it like any setting. They ride
+    # on every state rather than multiplying the lattice: a function is a
+    # switch beside the thermostat, not a cell of it.
+    functions: list[str] = field(default_factory=list)
 
     # -- the states -----------------------------------------------------
 
@@ -230,10 +240,11 @@ class Layout:
                        **dict(zip(present, combo, strict=True))}
 
     def state_count(self) -> int:
+        """Every power-on state the layout builds, functions included."""
         return sum(
             math.prod(len(self.axes[a]) for a in self.mode_axes(m))
             for m in self.axes["mode"]
-        )
+        ) * len(FUNCTION_VALUES) ** len(self.functions)
 
     def complete(self, state: dict) -> dict:
         """``state`` with every axis this mode reads filled with its first
@@ -242,6 +253,8 @@ class Layout:
         out = {"mode": mode, "power": state.get("power", "on")}
         for a in self.mode_axes(mode):
             out[a] = state.get(a, self.axes[a][0])
+        for fn in self.functions:
+            out[fn] = state.get(fn, FUNCTION_VALUES[0])
         return out
 
     def off_state(self) -> dict | None:
@@ -520,6 +533,9 @@ def check_state(layout: Layout, state: dict) -> dict:
                               if abs(number - t) < 1e-9)
         elif value not in layout.axes[axis]:
             raise StateError(f"{axis} {value!r} is not one of {layout.axes[axis]}")
+    for fn in layout.functions:
+        if full[fn] not in FUNCTION_VALUES:
+            raise StateError(f"{fn} {full[fn]!r} is not off or on")
     return full
 
 
@@ -714,6 +730,25 @@ def _hex_bytes(raw: Any) -> list[int] | None:
     return None
 
 
+def _parse_functions(raw: Any, path: str, errors: list[str]) -> list[str]:
+    """The layout's on/off functions: distinct lowercase names, none a
+    setting's own name."""
+    if (not isinstance(raw, list) or len(raw) > MAX_FUNCTIONS
+            or len(set(map(str, raw))) != len(raw)):
+        errors.append(f"{path}: up to {MAX_FUNCTIONS} distinct names")
+        return []
+    out = []
+    for n, name in enumerate(raw):
+        if not isinstance(name, str) or not _FUNCTION_NAME.fullmatch(name):
+            errors.append(f"{path}[{n}]: lowercase letters, digits and _, "
+                          "starting with a letter")
+        elif name in (*AXES, "power"):
+            errors.append(f"{path}[{n}]: {name!r} is a setting, not a function")
+        else:
+            out.append(name)
+    return out
+
+
 def _parse_axes(raw: Any, path: str, errors: list[str]) -> dict[str, list]:
     if not isinstance(raw, dict):
         errors.append(f"{path}: required, an object of settings")
@@ -815,7 +850,7 @@ def _parse_encoding(raw: dict, path: str, axis: str, axes: dict,
                           "(give them, or an `else`)")
         return enc
     lin = raw["linear"]
-    if axis in LIST_AXES or axis == "power":
+    if axis != "temp":
         errors.append(f"{path}.linear: only the temperature is a number")
         return None
     if not isinstance(lin, dict):
@@ -1240,6 +1275,10 @@ def parse_layout(raw: Any, errors: list[str],
             if key not in (*TIMING_REQUIRED, *TIMING_OPTIONAL):
                 errors.append(f"{path}.timing.{key}: unknown")
     axes = _parse_axes(raw.get("axes"), f"{path}.axes", errors)
+    functions = _parse_functions(raw.get("functions", []),
+                                 f"{path}.functions", errors)
+    for fn in functions:
+        axes[fn] = list(FUNCTION_VALUES)
     frames = _parse_frames(raw.get("frames"), f"{path}.frames", t, errors)
     raw_fields = raw.get("fields")
     fields: list[Field] = []
@@ -1259,6 +1298,9 @@ def parse_layout(raw: Any, errors: list[str],
         if (len(errors) == start and axes.get(axis)
                 and not any(f.axis == axis for f in fields)):
             errors.append(f"{path}.axes.{axis}: no field encodes it")
+    for fn in functions:
+        if len(errors) == start and not any(f.axis == fn for f in fields):
+            errors.append(f"{path}.functions.{fn}: no field encodes it")
     off = raw.get("off")
     off_pronto = raw.get("off_pronto")
     if off is not None and off_pronto is not None:
@@ -1286,7 +1328,7 @@ def parse_layout(raw: Any, errors: list[str],
     layout = Layout(
         carrier_hz=carrier, bit_order=order, timing=t, axes=axes,  # type: ignore[arg-type]
         frames=frames, fields=fields, off=off,
-        off_pronto=off_pronto, witnesses=witnesses,
+        off_pronto=off_pronto, witnesses=witnesses, functions=functions,
     )
     if off is not None:
         if any(f.axis == "power" for f in fields) is False:

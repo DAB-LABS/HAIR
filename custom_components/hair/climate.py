@@ -38,13 +38,22 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN, TOGGLE_POWER_ON_GAP_S, CommandSource, DeviceType
+from .layout_functions import (
+    SIGNAL_FUNCTION_SET,
+    SIGNAL_FUNCTION_STATE,
+    forget_functions,
+    function_values,
+)
 from .matrix_store import SIGNAL_MATRIX_CHANGED
 from .models import IRDevice
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
@@ -59,10 +68,14 @@ from .wig_climate import (
     cell_display_name,
     combined_temperature_range,
     ha_mode_for,
+    layout_functions,
+    layout_lattice,
+    layout_presets,
     matrix_capabilities,
     resolve_cell,
     state_display_name,
     unit_letter,
+    with_functions,
 )
 from .wig_format import cell_key
 
@@ -171,6 +184,11 @@ class _ClimateExtraStoredData(ExtraStoredData):
     # payload written before they existed still reads.
     wanted_fan: str | None = None
     wanted_swing: str | None = None
+    # A code layout's preset (none, nanoe_x, ...): a field of every state
+    # the thermostat sends, so it survives a restart with the rest.
+    layout_preset: str | None = None
+    # Its on/off functions (nanoe-X, ...), by name.
+    functions: dict[str, bool] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -190,6 +208,12 @@ class _ClimateExtraStoredData(ExtraStoredData):
             native_target_temperature=float(raw) if raw is not None else None,
             wanted_fan=_text("wanted_fan"),
             wanted_swing=_text("wanted_swing"),
+            layout_preset=_text("layout_preset"),
+            functions=(
+                {k: v for k, v in restored["functions"].items()
+                 if isinstance(k, str) and isinstance(v, bool)}
+                if isinstance(restored.get("functions"), dict) else None
+            ),
         )
 
 
@@ -213,6 +237,12 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         # async_added_to_hass through the manager's cache (blocking
         # file I/O never runs in a constructor called on the loop).
         self._swing_mode: str | None = None
+        # A code layout's current preset; None is the layout's first.
+        self._layout_preset: str | None = None
+        # A code layout's on/off functions (layout_functions.py). Once
+        # added to hass this is the dict the device's switches read.
+        self._functions: dict[str, bool] = {}
+        self._function_set_unsub: CALLBACK_TYPE | None = None
         # WANTED, BESIDE SHOWN (GH #168). ``_fan_mode``, ``_swing_mode``
         # and ``_target_temperature`` are what the card shows: the cell
         # that actually went out. These are the person's last explicit
@@ -298,6 +328,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         if self._matrix_mode and self._matrix is None:
             await self._async_load_matrix()
         await self._async_restore_state()
+        self._share_functions()
         # Here, after the restore has been awaited, and not at the end of
         # the restore itself: that returns early on three paths, and an
         # entity with nothing to restore must register all the same.
@@ -339,6 +370,42 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             self._matrix_changed_unsub()
             self._matrix_changed_unsub = None
         self._unsubscribe_sensors()
+        if self._function_set_unsub is not None:
+            self._function_set_unsub()
+            self._function_set_unsub = None
+            forget_functions(self.hass, self._device.id)
+
+    def _share_functions(self) -> None:
+        """Publish the layout's functions for the device's switches and
+        listen for them (layout_functions.py). Nothing for a matrix that
+        is not a layout with functions."""
+        names = layout_functions(self._matrix) if self._matrix_mode else []
+        if not names:
+            return
+        shared = function_values(self.hass, self._device.id)
+        shared.clear()
+        shared.update({n: bool(self._functions.get(n)) for n in names})
+        self._functions = shared
+        if self._function_set_unsub is None:
+            self._function_set_unsub = async_dispatcher_connect(
+                self.hass, SIGNAL_FUNCTION_SET, self._handle_function_set
+            )
+
+    async def _handle_function_set(
+        self, device_id: str, name: str, on: bool,
+    ) -> None:
+        """A switch turned a function on or off: store it, and send the
+        current state with it when the unit is on, as the dial setters
+        do."""
+        if device_id != self._device.id or name not in self._functions:
+            return
+        self._functions[name] = on
+        if self._hvac_mode != HVACMode.OFF:
+            await self._async_resolve_and_send(self._hvac_mode)
+        self.async_write_ha_state()
+        async_dispatcher_send(
+            self.hass, SIGNAL_FUNCTION_STATE, device_id, name, on
+        )
 
     async def _async_restore_state(self) -> None:
         """Reboot survival (Device Settings, 0.9.8). Seeds mode,
@@ -381,6 +448,10 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                     wanted_fan = stored.wanted_fan
                 if stored.wanted_swing is not None:
                     wanted_swing = stored.wanted_swing
+                if stored.layout_preset in layout_presets(self._matrix):
+                    self._layout_preset = stored.layout_preset
+                if stored.functions:
+                    self._functions = dict(stored.functions)
             # 098-final-review.md's required fix: a sanity clamp on
             # top of the native-unit read above, so a value already
             # corrupted by the old bug (or any other bad number that
@@ -401,7 +472,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                 cell = (
                     resolve_cell(
                         self._matrix, file_mode, wanted_fan, wanted_swing,
-                        restored_temp,
+                        restored_temp, cells=self._layout_cells(),
                     )
                     if file_mode is not None and self._matrix is not None
                     else None
@@ -511,6 +582,8 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         )
         return _ClimateExtraStoredData(
             target, wanted_fan=self._wanted_fan, wanted_swing=self._wanted_swing,
+            layout_preset=self._layout_preset,
+            functions=dict(self._functions) or None,
         )
 
     def _capture_active_mode(self) -> None:
@@ -1063,6 +1136,10 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             step = m.precision or 1.0
             mid = (low + high) / 2
             self._target_temperature = low + round((mid - low) / step) * step
+        if self.hass is not None and self._function_set_unsub is not None:
+            # A reload after the entity was added: the layout's
+            # functions may have changed with it.
+            self._share_functions()
 
     # -- per-mode capabilities (GH #168) --------------------------------
 
@@ -1407,22 +1484,45 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
 
         None (not an empty list) when nothing is starred, so the
         picker is absent rather than empty.
+
+        A code layout's presets come first (``layout_presets``): they are
+        a field of every state rather than a state of their own, so
+        choosing one re-sends the current state with it.
         """
+        layout = layout_presets(self._matrix) if self._matrix_mode else []
         starred = {
             name.casefold() for name in self._device.entity_config.starred
         }
-        if not starred:
-            return None
         names = [
             command.name
             for command in self._device.commands
             if command.name.casefold() in starred
+            and command.name not in layout
         ]
-        return names or None
+        return (layout + names) or None
 
     @property
     def preset_mode(self) -> str | None:
+        if self._preset_mode is None and self._matrix_mode:
+            presets = layout_presets(self._matrix)
+            if presets:
+                return self._layout_preset or presets[0]
         return self._preset_mode
+
+    def _layout_cells(self) -> list[ClimateCell] | None:
+        """The lattice the current layout preset sends from, or None for
+        the main lattice (every matrix that is not a layout)."""
+        if self._matrix is None or not layout_presets(self._matrix):
+            return None
+        return layout_lattice(self._matrix, self._layout_preset)
+
+    def _layout_lattice_key(self) -> str | None:
+        """The extras key the current layout preset names, None on the
+        main lattice: what a sent cell's name and state carry."""
+        presets = layout_presets(self._matrix) if self._matrix else []
+        if not presets or self._layout_preset in (None, presets[0]):
+            return None
+        return self._layout_preset
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -1499,6 +1599,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             unit=m.unit if m is not None else "C",
             display_unit=display_unit,
             precision=m.precision if m is not None else 1.0,
+            lattice=self._layout_lattice_key(),
         )
 
     def _restore_preset(self, last_state: State, cell: ClimateCell) -> None:
@@ -1555,6 +1656,10 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         self._preset_mode = name
 
     async def _async_send_cell(self, cell: ClimateCell) -> None:
+        if self._matrix is not None and self._functions:
+            cell = with_functions(
+                self._matrix, cell, self._layout_lattice_key(), self._functions,
+            )
         name = self._cell_display_name(cell)
         await self._manager.async_send_matrix_cell(
             self._device.id, name, cell.pronto, cell.send_count,
@@ -1564,6 +1669,8 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             cell={
                 "mode": cell.mode, "fan": cell.fan,
                 "swing": cell.swing, "temp": cell.temp,
+                **({"lattice": key} if (key := self._layout_lattice_key())
+                   else {}),
             },
             origin=ORIGIN_ENTITY,
         )
@@ -1608,6 +1715,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             else self._swing_mode,
             self._wanted_temperature if self._wanted_temperature is not None
             else self._target_temperature,
+            cells=self._layout_cells(),
         )
         if cell is None:
             _LOGGER.warning(
@@ -1827,6 +1935,15 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             await self._async_resolve_and_send(self._hvac_mode)
         self.async_write_ha_state()
 
+    async def _async_set_layout_preset(self, preset: str) -> None:
+        """Choose a code layout's preset: the current state, sent again
+        with it, as the dial setters do (stored while off, sent once on)."""
+        self._preset_mode = None
+        self._layout_preset = preset
+        if self._hvac_mode != HVACMode.OFF:
+            await self._async_resolve_and_send(self._hvac_mode)
+        self.async_write_ha_state()
+
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Send the starred command named by ``preset_mode``.
 
@@ -1858,6 +1975,9 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         dispatch this send raises is tagged origin "entity" and the
         handler ignores it. One derivation, two doors.
         """
+        if self._matrix_mode and preset_mode in layout_presets(self._matrix):
+            await self._async_set_layout_preset(preset_mode)
+            return
         command = self._device.get_command_by_name(preset_mode)
         if command is None or preset_mode not in (self.preset_modes or []):
             _LOGGER.warning(

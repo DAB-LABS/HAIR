@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- An air conditioner's codes can be written as a code layout (`hair-wig/6`): its message described once as a lookup table of bit fields (temperature, mode, fan, swing, power, presets) with the checksums and other functions its remote uses (sums, nibble sums, exclusive or, bit counts, parity, CRC, complement and bit reversal). HAIR builds the one code a state needs when it sends it, so a remote with millions of states fits in a few kilobytes. Captured presses ride along as witnesses, and a layout that doesn't rebuild one is refused. A device made from one is not yet updated when you press its physical remote.
+- An air conditioner's codes can be written as a code layout (`hair-wig/6`): its message described once as a lookup table of bit fields (temperature, mode, fan, swing, power, presets) with the checksums and other functions its remote uses (sums, nibble sums, exclusive or, bit counts, parity, CRC, complement and bit reversal). HAIR builds the one code a state needs when it sends it, so a remote with millions of states fits in a few kilobytes. Captured presses ride along as witnesses, and a layout that doesn't rebuild one is refused. A layout's presets show on the thermostat, and its on/off features, such as Panasonic's nanoe-X, are each a switch on the device that sends the current state with the feature on or off. A device made from one is not yet updated when you press its physical remote.
 
 ## [1.5.0] - 2026-11-28 -- Fresh Part
 

@@ -213,9 +213,9 @@ A climate block may describe its remote as a **code layout** instead of listing 
         "mode": ["cool", "dry", "fan_only"],
         "fan": ["auto", "low", "medium_low", "medium", "medium_high", "high"],
         "swing": ["auto", "highest", "high", "middle", "low", "lowest"],
-        "temp": {"min": 16, "max": 30, "step": 0.5},
-        "preset": ["none", "nanoe_x"]
+        "temp": {"min": 16, "max": 30, "step": 0.5}
       },
+      "functions": ["nanoe_x"],
       "frames": [
         {"bits": 64, "template": "0220E00400000006"},
         {"bits": 152, "template": "0220E004000800800000000EE0000089000000"}
@@ -231,14 +231,14 @@ A climate block may describe its remote as a **code layout** instead of listing 
          "map": {"auto": 15, "highest": 1, "high": 2, "middle": 3, "low": 4, "lowest": 5}},
         {"name": "fan", "frame": 1, "at": "8.4", "bits": 4, "axis": "fan",
          "map": {"auto": 10, "low": 3, "medium_low": 4, "medium": 5, "medium_high": 6, "high": 7}},
-        {"name": "nanoe_x", "frame": 1, "at": "17.2", "bits": 1, "axis": "preset",
-         "map": {"none": 0, "nanoe_x": 1}},
+        {"name": "nanoe_x", "frame": 1, "at": "17.2", "bits": 1, "axis": "nanoe_x",
+         "map": {"off": 0, "on": 1}},
         {"name": "checksum", "frame": 1, "at": "18.0", "bits": 8, "fn": "sum",
          "over": [{"bytes": [0, 17]}]}
       ],
-      "off": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24, "preset": "nanoe_x"},
+      "off": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24, "nanoe_x": "on"},
       "witnesses": [{"state": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24,
-                               "preset": "nanoe_x", "power": "off"},
+                               "nanoe_x": "on", "power": "off"},
                      "pronto": "0000 006D 0098 0000 ..."}]
     }
   }
@@ -262,7 +262,7 @@ That is the whole of a real remote, the Panasonic S2403PU3H-1 (`tests/code_layou
   - `lead` / `end`: up to eight extra `[mark, space]` pairs before the header and after the gap.
   - `copy_of`: an earlier frame this one repeats bit for bit (Midea/Coolix, Mitsubishi). A copy has no template or fields of its own.
 
-**The settings.** `axes` declares them and their display order. `mode` and `temp` are required; `fan`, `swing` and `preset` are optional lists of names; `temp` is `{"min", "max", "step"}` or a list of temperatures. `power` (`on`/`off`) is implicit. The first `preset` is the main lattice and each other preset an extras lattice, so the climate entity offers them as presets.
+**The settings.** `axes` declares them and their display order. `mode` and `temp` are required; `fan`, `swing` and `preset` are optional lists of names; `temp` is `{"min", "max", "step"}` or a list of temperatures. `power` (`on`/`off`) is implicit. The first `preset` is the main lattice and each other preset an extras lattice, and the climate entity offers them as presets. `functions` (optional, up to 16 names) lists on/off features sent with every state, such as nanoe-X: each is a setting with the values `off` and `on`, `off` unless a state says otherwise, encoded by a field whose `axis` is its name. A function is not a lattice axis: it doubles the states the layout builds but not its cells, and Home Assistant shows it as a switch on the device that resends the current state with it.
 
 **Positions.** A field's `at` is `"byte.bit"` within its `frame` (default 0), where bit 0 is the byte's least significant bit, or a plain bit number (`byte × 8 + bit`). The field fills `bits` bits upward from there and may cross into the next byte; the value's least significant bit lands at `at`. Positions never depend on `bit_order`, so a layout is written the same way whichever end the remote sends first. `shift` writes `value >> shift`, which splits one value across two fields; each piece then gives `value_bits`, the width of the whole value.
 

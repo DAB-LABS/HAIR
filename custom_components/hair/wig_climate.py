@@ -25,7 +25,7 @@ vocabulary without touching the stored cell.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .wig_format import (
@@ -545,6 +545,74 @@ def _branches(
     return _Branches(matrix, cells)
 
 
+def layout_presets(matrix: ClimateMatrix | None) -> list[str]:
+    """A code layout's presets, main lattice first, or ``[]``.
+
+    A layout's preset is a field like any other: every state can be
+    built with every preset, so the thermostat offers them as HA preset
+    modes that apply to the current state, rather than as an extras
+    lattice reached from the matrix card. Empty when the matrix is not a
+    layout or the layout has one preset at most.
+    """
+    if matrix is None or not is_code_layout(matrix):
+        return []
+    presets = matrix.code_layout.axes.get("preset") or []
+    return list(presets) if len(presets) > 1 else []
+
+
+def layout_lattice(
+    matrix: ClimateMatrix, preset: str | None,
+) -> list[ClimateCell] | None:
+    """The cells of ``preset`` in a code layout: the main lattice for its
+    first preset, that preset's extras lattice otherwise, None when the
+    layout has no such preset."""
+    presets = layout_presets(matrix)
+    if not presets or preset is None or preset == presets[0]:
+        return matrix.cells
+    for extra in matrix.extras:
+        if extra.axis == "preset" and extra.key == preset:
+            return extra.cells
+    return None
+
+
+def layout_functions(matrix: ClimateMatrix | None) -> list[str]:
+    """A code layout's on/off functions (nanoe-X, ...), or ``[]``."""
+    if matrix is None or not is_code_layout(matrix):
+        return []
+    return list(matrix.code_layout.functions)
+
+
+def with_functions(
+    matrix: ClimateMatrix, cell: ClimateCell, lattice: str | None,
+    functions: dict[str, bool],
+) -> ClimateCell:
+    """``cell`` with its code rebuilt to carry the layout's functions.
+
+    A layout's lattice cells are built with every function off; a
+    function that is on changes the code, so the cell sent is built
+    again from its own state, its preset (``lattice``, None for the
+    main one) and the functions. ``cell`` itself when every function
+    is off, which is the code it already holds.
+    """
+    names = layout_functions(matrix)
+    if not names or not any(functions.get(n) for n in names):
+        return cell
+    from .code_layout import build
+
+    layout = matrix.code_layout
+    state: dict[str, Any] = {"mode": cell.mode, "power": "on"}
+    for axis, value in (("fan", cell.fan), ("swing", cell.swing),
+                        ("temp", cell.temp)):
+        if value is not None:
+            state[axis] = value
+    presets = layout.axes.get("preset")
+    if presets:
+        state["preset"] = lattice or presets[0]
+    for n in names:
+        state[n] = "on" if functions.get(n) else "off"
+    return replace(cell, pronto=build(layout, layout.complete(state)))
+
+
 def _sample_lattice(
     matrix: ClimateMatrix,
     cells: list[ClimateCell],
@@ -797,6 +865,7 @@ def resolve_cell(
     fan: str | None = None,
     swing: str | None = None,
     temp: float | None = None,
+    cells: list[ClimateCell] | None = None,
 ) -> ClimateCell | None:
     """The entity's lookup: the cell nearest the requested state.
 
@@ -807,8 +876,11 @@ def resolve_cell(
     branch. Returns None only when the mode subtree has no cells at
     all -- callers log and refuse, never KeyError (sparse matrices are
     corpus fact).
+
+    ``cells`` resolves against another lattice of the same matrix (a
+    code layout's preset, ``layout_lattice``) instead of the main one.
     """
-    branches = _branches(matrix)
+    branches = _branches(matrix, cells)
     if mode not in branches.by_mode:
         return None
     fans = branches.fans(mode)

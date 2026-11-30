@@ -344,6 +344,48 @@ def test_refusals(change, message):
     assert any(message in e for e in errors), errors
 
 
+# -- on/off functions ------------------------------------------------------
+
+
+def _with_function(**extra):
+    return one_frame([{"name": "ion", "at": "0.4", "bits": 1, "axis": "ionizer",
+                       "map": {"off": 0, "on": 1}}],
+                     functions=["ionizer"], **extra)
+
+
+def test_a_function_rides_on_every_state():
+    layout = ok(_with_function())
+    assert layout.functions == ["ionizer"]
+    assert layout.state_count() == 2 * 2
+    # Off unless the state says on, and it never becomes a lattice axis.
+    assert layout.complete({"mode": "heat"})["ionizer"] == "off"
+    assert "ionizer" not in layout.mode_axes("heat")
+    assert built(_with_function())[0][0] == 0b00010
+    assert built(_with_function(), {"mode": "cool", "ionizer": "on"})[0][0] == 0b10010
+    with pytest.raises(cl.StateError, match="ionizer 'maybe'"):
+        cl.build(layout, {"mode": "cool", "ionizer": "maybe"})
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda r: r.update(functions=["fan"]), "is a setting, not a function"),
+    (lambda r: r.update(functions=["Bad Name"]), "lowercase letters"),
+    (lambda r: r.update(functions=["ionizer", "ionizer"]), "distinct names"),
+    (lambda r: r.update(functions=["ionizer", "beep"]),
+     "functions.beep: no field encodes it"),
+    (lambda r: r["fields"][2].update(map={"on": 1}), "no value for off"),
+    (lambda r: r["fields"][2].update(map=None, linear={"scale": 1}),
+     "only the temperature is a number"),
+])
+def test_function_refusals(change, message):
+    raw = _with_function()
+    change(raw)
+    if raw["fields"][2].get("map") is None:
+        raw["fields"][2].pop("map", None)
+    layout, errors = parse(raw)
+    assert layout is None
+    assert any(message in e for e in errors), errors
+
+
 def test_unknown_states_are_refused_at_build():
     layout = ok(one_frame([{"name": "t", "at": "1.0", "bits": 8,
                             "axis": "temp", "linear": {"offset": 0}}]))
@@ -744,7 +786,10 @@ def test_a_real_remote_rebuilds_every_press():
     assert result.wig is not None, result.errors
     m = result.wig.climate
     assert len(m.code_layout.witnesses) == 21
-    assert len(m.cells) + sum(len(e.cells) for e in m.extras) == 4248
+    # nanoe-X is a function: it doubles the states, not the lattice.
+    assert m.code_layout.functions == ["nanoe_x"]
+    assert len(m.cells) == 2124 and not m.extras
+    assert m.code_layout.state_count() == 4248
     # A press the layout does not rebuild refuses the file, naming the bit.
     raw = json.loads(text)
     fields = raw["climate"]["code_layout"]["fields"]

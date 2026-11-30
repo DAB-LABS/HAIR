@@ -2,12 +2,12 @@
 
 A code layout describes an air-conditioner remote's message once, as a table of bit fields. HAIR builds the one IR code a state needs at the moment it sends it. It is the `climate.code_layout` block of a `hair-wig/6` wig; the format rules (hashing, versioning, device storage) are in [wig-format.md](wig-format.md#code-layout-hair-wig6). This page is the reference for writing one.
 
-An AC remote sends its whole state on every press: mode, temperature, fan, swing, power and presets, then usually a checksum. Every code it can send is the same message with a few fields changed. Written out code by code, a remote can run to megabytes. A layout stays a few kilobytes however many states it covers: a test layout with 3,145,728 states is under 20 KB.
+An AC remote sends its whole state on every press: mode, temperature, fan, swing, power, presets and on/off features, then usually a checksum. Every code it can send is the same message with a few fields changed. Written out code by code, a remote can run to megabytes. A layout stays a few kilobytes however many states it covers: a test layout with 3,145,728 states is under 20 KB.
 
 You write three things:
 
 - **The wire:** pulse timings and the frames, each with a constant background (its template).
-- **The settings:** the modes, fans, swings, temperatures and presets the remote offers.
+- **The settings:** the modes, fans, swings, temperatures and presets the remote offers, and its on/off functions.
 - **The fields:** where each setting goes in the message, how it is encoded, and the functions (checksums and the like) computed from other bits.
 
 Captured presses of the real remote ride along as **witnesses**. HAIR refuses the file unless the layout rebuilds every one pulse for pulse.
@@ -31,6 +31,7 @@ A layout is one JSON object:
 | --- | --- | --- |
 | `timing` | yes | Pulse lengths in microseconds (below) |
 | `axes` | yes | The settings and their display order |
+| `functions` | no | On/off features sent with every state, up to 16 (below) |
 | `frames` | yes | 1 to 8 frames, in transmit order |
 | `fields` | yes | Up to 256 fields |
 | `off` or `off_pronto` | one of them | The state power-off is built from, or a fixed Pronto off code |
@@ -68,8 +69,22 @@ A frame goes on the air as: its `lead` pairs, its header, one mark/space pair pe
 - `mode` and `temp` are required; `fan`, `swing` and `preset` are optional lists of names, up to 64 each.
 - `temp` is `{"min", "max", "step"}` or a list of temperatures (`[16, 18, 20]`), up to 257 values.
 - `power` is always there, with the values `on` and `off`.
-- The first `preset` is the main set of states. Each other preset is a separate set of states, offered in Home Assistant as a preset.
+- The first `preset` is the main set of states. Each other preset is a separate set of states, offered on the thermostat as a Home Assistant preset. Presets are exclusive: the unit is in one at a time. An independent on/off feature belongs in `functions` instead.
 - Names are used exactly as written: they are what Home Assistant shows and what fields map from.
+
+### `functions`
+
+```json
+"functions": ["nanoe_x"]
+```
+
+A function is an on/off feature the remote sends in every state, such as nanoe-X, an ionizer or the beep. It is independent of the settings and of other functions, so it is not a preset: a preset list would need one entry per combination.
+
+- Each name is lowercase letters, digits and `_`, starting with a letter, and is not a setting's name (`mode`, `fan`, `swing`, `temp`, `preset`, `power`).
+- Its values are `off` and `on`; a state that leaves it out is `off`. A field encodes it like a setting, with `axis` set to the function's name.
+- Home Assistant shows each one as a switch on the device, beside the thermostat. Turning it on or off sends the current state with the new value when the unit is on; while the unit is off, it waits for the next send.
+- A function doubles the states the layout builds, not the cells it lists: the thermostat's states are the same, and each is sent with the functions as they are.
+- Codes sent from HAIR's matrix card are built with every function off.
 
 ### Frames
 
@@ -147,7 +162,7 @@ A lookup table from each value of the setting to a number:
 {"name": "mode", "at": "5.4", "bits": 4, "axis": "mode", "map": {"cool": 3, "dry": 2, "fan_only": 6}}
 ```
 
-- `axis` is `mode`, `fan`, `swing`, `temp`, `preset` or `power`.
+- `axis` is `mode`, `fan`, `swing`, `temp`, `preset`, `power` or one of the `functions`.
 - The map must name every value of the setting, or give `else` for the rest. A flag is a map with an `else`:
 
 ```json
@@ -383,7 +398,7 @@ Add `"frame"` to read another frame: `{"frame": 0, "bytes": [0, 3]}`.
 
 ## Worked example: Panasonic S2403PU3H-1
 
-The whole remote: two frames, seven fields and a checksum for 4,248 states. All 21 presses of the physical remote rebuild from it. The file is `custom_components/hair/tests/code_layout_fixtures/panasonic216-captured.wig.json`.
+The whole remote: two frames, seven fields and a checksum for 4,248 states (2,124 thermostat states, each with nanoe-X off or on). All 21 presses of the physical remote rebuild from it. The file is `custom_components/hair/tests/code_layout_fixtures/panasonic216-captured.wig.json`.
 
 ```json
 {
@@ -395,9 +410,9 @@ The whole remote: two frames, seven fields and a checksum for 4,248 states. All 
     "mode": ["cool", "dry", "fan_only"],
     "fan": ["auto", "low", "medium_low", "medium", "medium_high", "high"],
     "swing": ["auto", "highest", "high", "middle", "low", "lowest"],
-    "temp": {"min": 16, "max": 30, "step": 0.5},
-    "preset": ["none", "nanoe_x"]
+    "temp": {"min": 16, "max": 30, "step": 0.5}
   },
+  "functions": ["nanoe_x"],
   "frames": [
     {"bits": 64, "template": "0220E00400000006"},
     {"bits": 152, "template": "0220E004000800800000000EE0000089000000"}
@@ -411,10 +426,10 @@ The whole remote: two frames, seven fields and a checksum for 4,248 states. All 
      "map": {"auto": 15, "highest": 1, "high": 2, "middle": 3, "low": 4, "lowest": 5}},
     {"name": "fan", "frame": 1, "at": "8.4", "bits": 4, "axis": "fan",
      "map": {"auto": 10, "low": 3, "medium_low": 4, "medium": 5, "medium_high": 6, "high": 7}},
-    {"name": "nanoe_x", "frame": 1, "at": "17.2", "bits": 1, "axis": "preset", "map": {"none": 0, "nanoe_x": 1}},
+    {"name": "nanoe_x", "frame": 1, "at": "17.2", "bits": 1, "axis": "nanoe_x", "map": {"off": 0, "on": 1}},
     {"name": "checksum", "frame": 1, "at": "18.0", "bits": 8, "fn": "sum", "over": [{"bytes": [0, 17]}]}
   ],
-  "off": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24, "preset": "nanoe_x"}
+  "off": {"mode": "cool", "fan": "auto", "swing": "high", "temp": 24, "nanoe_x": "on"}
 }
 ```
 
@@ -453,8 +468,9 @@ A layout is checked whole when it is read. It either builds every state its sett
 - A value an encoding can produce does not fit its field (checked before any `encode` step, so a step never hides an overflow).
 - A `map` leaves out a value of its setting and has no `else`, or names a value the setting does not have.
 - A `linear` encoding on anything but the temperature.
+- A function named like a setting, or two functions with one name.
 - A function reads its own bits, reads a function listed after it, or reads a copied frame (read the frame it copies).
-- A declared `fan`, `swing` or `preset` that no field encodes, or several modes and no field that encodes the mode.
+- A declared `fan`, `swing`, `preset` or function that no field encodes, or several modes and no field that encodes the mode.
 - `off` names a state the settings do not have, or there is no power field and no `off_pronto`.
 - A witness the layout does not rebuild.
 - The off code, or a mode's code, is not valid Pronto.
@@ -466,6 +482,7 @@ A layout is checked whole when it is read. It either builds every state its sett
 | Fields | 256 |
 | Bits per field | 32 |
 | Values per setting | 64 |
+| Functions | 16 |
 | Temperature values | 257 |
 | Witnesses | 64 |
 | `lead` / `end` pairs per frame | 8 |
