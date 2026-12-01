@@ -58,6 +58,28 @@ def _device_media(hair_store: Any, device_id: str) -> set[str]:
     return _kinds(device.commands) if device is not None else set()
 
 
+# The kind a split card's name carries (GH #339 follow-up). A saved name,
+# so the same in every language.
+KIND_SUFFIX = {MEDIUM_IR: " (IR)", MEDIUM_RF: " (RF)"}
+
+
+def label_kind_pair(ir_card: Any, rf_card: Any, base: str | None = None) -> bool:
+    """Name an infrared and a radio card that share one name: "Living Room
+    (IR)" and "Living Room (RF)". Only while both still carry the shared
+    name (``base`` when given): a card the user renamed breaks the match,
+    and then neither is touched. A name already ending in its kind is
+    left alone, so running it again changes nothing. True if it renamed.
+    """
+    a, b = ir_card.label or "", rf_card.label or ""
+    if not a or a != b or (base is not None and a != base):
+        return False
+    if a.endswith(KIND_SUFFIX[MEDIUM_IR]) or a.endswith(KIND_SUFFIX[MEDIUM_RF]):
+        return False
+    ir_card.label = a + KIND_SUFFIX[MEDIUM_IR]
+    rf_card.label = a + KIND_SUFFIX[MEDIUM_RF]
+    return True
+
+
 def _remote_media(hair_store: Any, remote_id: str) -> set[str]:
     """The kinds of code a HAIR Remote's triggers hold; empty if it is gone."""
     if hair_store.get_trigger_remote(remote_id) is None:
@@ -386,14 +408,43 @@ class SignalStore:
             if self.split_plucked_card(card, hair_store) is not None:
                 split += 1
         settled = sum(1 for d in self._devices.values() if d.settle_medium())
-        if split or settled:
+        labelled = self.label_plucked_pairs()
+        if split or settled or labelled:
             _LOGGER.info(
                 "Sniffer: %d plucked card(s) holding infrared and radio codes "
-                "split in two; %d card(s) of radio codes now say radio",
+                "split in two; %d card(s) of radio codes now say radio; "
+                "%d split pair(s) named by kind",
                 split,
                 settled,
+                labelled,
             )
-        return split + settled
+        return split + settled + labelled
+
+    def label_plucked_pairs(
+        self, store_integration: str | None = None, store_id: str | None = None
+    ) -> int:
+        """Name each pair of plucked cards that one store name split into,
+        "(IR)" and "(RF)", while both still carry that name (see
+        ``label_kind_pair``). Limited to one store when given. Returns how
+        many pairs it named.
+        """
+        groups: dict[tuple, dict[str, list[UnknownDevice]]] = {}
+        for d in self._devices.values():
+            if d.source != "plucked" or not d.store_id:
+                continue
+            if store_id is not None and (
+                d.store_integration != store_integration or d.store_id != store_id
+            ):
+                continue
+            key = (d.store_integration, d.store_id, d.store_subdevice or "")
+            kind = MEDIUM_RF if d.medium == MEDIUM_RF else MEDIUM_IR
+            groups.setdefault(key, {}).setdefault(kind, []).append(d)
+        named = 0
+        for kinds in groups.values():
+            ir, rf = kinds.get(MEDIUM_IR, []), kinds.get(MEDIUM_RF, [])
+            if len(ir) == 1 and len(rf) == 1 and label_kind_pair(ir[0], rf[0]):
+                named += 1
+        return named
 
     # -----------------------------------------------------------------
     # Sticky filing index (0.10.2)

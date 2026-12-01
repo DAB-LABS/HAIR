@@ -111,7 +111,7 @@ from .protocol_decode import (
     rebuild_reproduces,
     try_decode_identity,
 )
-from .signal_store import SignalStore
+from .signal_store import KIND_SUFFIX, SignalStore, label_kind_pair
 from .storage import HAIRStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -4491,6 +4491,10 @@ class SignalMonitor:
                 self._signal_store.index_signal(device, signal)
                 device.last_seen = now_iso
 
+            # A store name that now has a card of each kind says which is
+            # which: "Living Room (IR)" and "Living Room (RF)".
+            self._signal_store.label_plucked_pairs(integration, store_id)
+
             summary["remotes"] = len(touched)
             summary["device_ids"] = list(touched.values())
             self._signal_store.record_plucked_store(
@@ -4916,7 +4920,7 @@ class SignalMonitor:
                             d for d in self._signal_store.get_all_devices()
                             if d.source == "manual"
                             and (d.label or "").strip().casefold()
-                            == label.casefold()
+                            in (label.casefold(), (label + KIND_SUFFIX[kind]).casefold())
                             and (d.medium or MEDIUM_IR) == kind
                         ),
                         None,
@@ -5028,6 +5032,9 @@ class SignalMonitor:
                 imported += 1
             if not cards:
                 card_for(MEDIUM_IR)  # nothing valid: one empty remote, as before
+            if len(cards) == 2:
+                # Two remotes of one name say which is which.
+                label_kind_pair(cards[MEDIUM_IR], cards[MEDIUM_RF], base=label)
             for device in cards.values():
                 if device.id in created_ids:
                     self._signal_store.add_device(device)

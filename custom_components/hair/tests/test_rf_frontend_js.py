@@ -251,9 +251,11 @@ class TestTheSources:
         assert re.search(r"@media \(prefers-reduced-motion: reduce\) \{ \.remote-handle", monitor)
 
     def test_glyphs_only_where_the_ruling_puts_them(self):
-        for name in ("ir-device-list.ts", "ir-signal-monitor.ts"):
+        # The Plucker's remote cards joined them when one store name could
+        # split into an IR and an RF remote (the #342 follow-up).
+        for name in ("ir-device-list.ts", "ir-signal-monitor.ts", "ir-pluck.ts"):
             assert "renderProtoGlyph(" in _src(name), name
-        for name in ("ir-listen-chip.ts", "ir-clips.ts", "ir-pluck.ts", "ir-hardware-rows.ts"):
+        for name in ("ir-listen-chip.ts", "ir-clips.ts", "ir-hardware-rows.ts"):
             assert "renderProtoGlyph" not in _src(name), name
         glyph = _src("ir-proto-glyph.ts")
         assert 'PROTO_SOURCE = "#8b8f96"' in glyph and 'PROTO_SIGNAL = "#03a9f4"' in glyph

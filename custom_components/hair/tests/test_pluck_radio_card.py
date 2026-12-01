@@ -106,7 +106,10 @@ class TestAPluck:
         result = _result(await _import(fake_hass, BROADLINK_ID, "mixed"))
         cards = _cards(store, "mixed")
         assert sorted(cards) == [MEDIUM_IR, MEDIUM_RF]
-        assert cards[MEDIUM_IR].label == cards[MEDIUM_RF].label
+        # One name, told apart by kind (the follow-up's "(IR)" and "(RF)").
+        assert cards[MEDIUM_IR].label.removesuffix(" (IR)") == (
+            cards[MEDIUM_RF].label.removesuffix(" (RF)")
+        )
         assert [s.medium for s in cards[MEDIUM_IR].signals] == [MEDIUM_IR]
         assert [s.medium for s in cards[MEDIUM_RF].signals] == [MEDIUM_RF]
         assert result["remotes"] == 2
@@ -186,13 +189,13 @@ class TestOnLoad:
         store = self._store(fake_hass)
         card = self._add(store, "plucked", MEDIUM_IR, MEDIUM_RF, MEDIUM_RF)
         radio_ids = [s.id for s in card.signals[1:]]
-        assert store.settle_card_media() == 1
+        assert store.settle_card_media() == 2  # the split, and the pair named
         cards = _cards(store, "den")
         assert cards[MEDIUM_IR] is card  # the card keeps its id
         assert [s.medium for s in card.signals] == [MEDIUM_IR]
         half = cards[MEDIUM_RF]
         assert [s.id for s in half.signals] == radio_ids  # rows move as they are
-        assert (half.label, half.store_id, half.source) == ("Den", "s", "plucked")
+        assert (half.label, half.store_id, half.source) == ("Den (RF)", "s", "plucked")
         assert half.fingerprint == f"plucked:{half.id}"
         # The signal index files each radio row on its new card only.
         assert all(_filed_on(store, i) == {half.id} for i in radio_ids)
@@ -237,6 +240,7 @@ class TestOnLoad:
         heard = self._add(store, "sniffed", MEDIUM_RF)  # the Sniffer's own call
         user_mixed = self._add(store, "manual", MEDIUM_IR, MEDIUM_RF)
         empty = self._add(store, "plucked")
+        empty.store_subdevice = "attic"  # its own name, not a pair with `plucked`
         assert store.settle_card_media() == 2
         assert (plucked.medium, clipped.medium) == (MEDIUM_RF, MEDIUM_RF)
         assert (heard.medium, user_mixed.medium, empty.medium) == (MEDIUM_IR,) * 3

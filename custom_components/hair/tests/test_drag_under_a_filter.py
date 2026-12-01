@@ -293,9 +293,11 @@ class TestThePanel:
         assert "this._scheduleRemotesSave(devices.map((d) => d.id));" in attach
 
     def test_the_sniffer_clipper_and_plucker_keep_their_handles(self):
-        assert 'handle: ".remote-handle",' in _read("ir-signal-monitor.ts")
-        for name in ("ir-clips.ts", "ir-pluck.ts"):
-            assert 'handle: ".remote-grip",' in _read(name), name
+        # The Plucker's handle is the Sniffer's glyph-and-grip slot now
+        # (the #342 follow-up); the Clipper keeps its grip.
+        for name in ("ir-signal-monitor.ts", "ir-pluck.ts"):
+            assert 'handle: ".remote-handle",' in _read(name), name
+        assert 'handle: ".remote-grip",' in _read("ir-clips.ts")
 
     def test_the_grids_render_what_shows(self):
         """The drop reads the cards on screen, which are the filtered

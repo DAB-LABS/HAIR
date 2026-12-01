@@ -420,10 +420,10 @@ class TestTheClipper:
         assert result["imported"] == 2
         assert result["duplicates"] == 1
         # One remote per kind (GH #339): the infrared code and the radio
-        # code clip onto two remotes named "Keyfob".
+        # code clip onto two remotes, named "Keyfob" by kind.
         cards = monitor._signal_store.get_all_devices()
         assert sorted(c.medium for c in cards) == [MEDIUM_IR, MEDIUM_RF]
-        assert {c.label for c in cards} == {"Keyfob"}
+        assert sorted(c.label for c in cards) == ["Keyfob (IR)", "Keyfob (RF)"]
         assert len(result["device_ids"]) == 2
         card = next(c for c in cards if c.medium == MEDIUM_RF)
         radio = card.signals
