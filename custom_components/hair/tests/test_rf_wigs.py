@@ -17,6 +17,7 @@ import pytest
 
 from custom_components.hair import rf_frames
 from custom_components.hair.const import (
+    MEDIUM_IR,
     MEDIUM_RF,
     RF_GAP_ASSUMED,
     RF_GAP_FAMILY,
@@ -418,9 +419,15 @@ class TestTheClipper:
         )
         assert result["imported"] == 2
         assert result["duplicates"] == 1
-        radio = [s for s in monitor._signal_store.get_all_devices()[0].signals
-                 if s.medium == MEDIUM_RF]
-        assert len(radio) == 1
+        # One remote per kind (GH #339): the infrared code and the radio
+        # code clip onto two remotes named "Keyfob".
+        cards = monitor._signal_store.get_all_devices()
+        assert sorted(c.medium for c in cards) == [MEDIUM_IR, MEDIUM_RF]
+        assert {c.label for c in cards} == {"Keyfob"}
+        assert len(result["device_ids"]) == 2
+        card = next(c for c in cards if c.medium == MEDIUM_RF)
+        radio = card.signals
+        assert len(radio) == 1 and radio[0].medium == MEDIUM_RF
         row = radio[0]
         assert row.protocol == RF_PROTOCOL and row.code is None
         assert row.alias == "Button 1" and row.send_count == 3

@@ -2611,8 +2611,33 @@ class UnknownDevice:
         for i, sig in enumerate(self.signals):
             if sig.id == signal_id:
                 del self.signals[i]
+                self.settle_medium()
                 return True
         return False
+
+    def media(self) -> list[str]:
+        """The kinds of code this card's rows hold, infrared first."""
+        present = {getattr(s, "medium", MEDIUM_IR) or MEDIUM_IR for s in self.signals}
+        return [m for m in (MEDIUM_IR, MEDIUM_RF) if m in present]
+
+    def settle_medium(self) -> bool:
+        """Mark a plucked or clipped card radio when every code on it is
+        radio, and infrared otherwise (GH #339). Returns True if it changed.
+
+        The Sniffer marks the remotes it hears as it hears them, and a
+        heard remote is one kind. A plucked card is one kind by
+        construction (a store's infrared and radio codes land on two
+        cards), and a clipped card is filled by hand, so its kind is read
+        from its rows. A card the user filled with both kinds reads as
+        infrared. An empty card keeps what it has.
+        """
+        if self.source not in ("plucked", "manual") or not self.signals:
+            return False
+        want = MEDIUM_RF if self.media() == [MEDIUM_RF] else MEDIUM_IR
+        if self.medium == want:
+            return False
+        self.medium = want
+        return True
 
     def reorder_signals(self, signal_ids: list[str]) -> None:
         """Reorder ``self.signals`` to match the given id list.

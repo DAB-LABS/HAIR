@@ -114,7 +114,17 @@ async def async_setup_entry(
         _LOGGER.exception("Radio codes: the repair of assumed gaps failed")
         gaps_here = gaps_catalog = False
     repaired = repaired or gaps_here
-    if gaps_catalog:
+    # And the fourth: a plucked card holding infrared and radio codes is
+    # split into one card of each kind, and a plucked or clipped card of
+    # radio codes says radio, so Make a Device offers the right emitters
+    # (GH #339). Guarded the same way; nothing to do costs one walk and
+    # no save.
+    try:
+        cards_settled = signal_store.settle_card_media(store)
+    except Exception:
+        _LOGGER.exception("Sniffer: settling plucked and clipped cards failed")
+        cards_settled = 0
+    if gaps_catalog or cards_settled:
         await signal_store.async_save()
     if repaired:
         await store.async_save()
