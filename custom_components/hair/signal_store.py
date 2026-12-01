@@ -18,6 +18,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    MEDIUM_IR,
+    MEDIUM_RF,
     MIRROR_DEVICE_FP,
     SIGNAL_BUFFER_MAX_DEVICES,
     SIGNAL_EVICT_AGE_DAYS,
@@ -36,10 +38,31 @@ from .identity import (
     TIER_FINGERPRINT,
     SignalIdentity,
 )
-from .models import UnknownDevice, UnknownSignal
+from .models import UnknownDevice, UnknownSignal, is_group
 from .store_health import StoreHealth
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _kinds(rows: Any) -> set[str]:
+    return {
+        getattr(r, "medium", MEDIUM_IR) or MEDIUM_IR
+        for r in rows or []
+        if not is_group(r)
+    }
+
+
+def _device_media(hair_store: Any, device_id: str) -> set[str]:
+    """The kinds of code a HAIR Device holds; empty if it is gone."""
+    device = hair_store.get_device(device_id)
+    return _kinds(device.commands) if device is not None else set()
+
+
+def _remote_media(hair_store: Any, remote_id: str) -> set[str]:
+    """The kinds of code a HAIR Remote's triggers hold; empty if it is gone."""
+    if hair_store.get_trigger_remote(remote_id) is None:
+        return set()
+    return _kinds(hair_store.get_triggers_for_remote(remote_id))
 
 # Only sniffed signals are eviction-eligible. Manual (clipped) and plucked
 # remotes are user creations, never captured noise, so they are never
@@ -292,6 +315,85 @@ class SignalStore:
 
     def get_all_devices(self) -> list[UnknownDevice]:
         return list(self._devices.values())
+
+    def split_plucked_card(
+        self, card: UnknownDevice, hair_store: Any | None = None
+    ) -> UnknownDevice | None:
+        """Split a plucked card that holds both kinds into two (GH #339).
+
+        The infrared rows stay on the card, under its id, so everything
+        that names it keeps working. The radio rows move, ids and all, to
+        a new radio card with the same name and the same store keys; the
+        two cards' kinds tell them apart, and a re-pluck finds each by
+        sub-device and kind. A link to a Device or a Remote made from the
+        card follows the half that holds that Device's or Remote's codes:
+        radio only moves it, both kinds puts it on both halves, anything
+        else leaves it where it is. Returns the new radio card, or None
+        when there was nothing to split.
+        """
+        if card.source != "plucked" or card.media() != [MEDIUM_IR, MEDIUM_RF]:
+            return None
+        radio = [s for s in card.signals if (s.medium or MEDIUM_IR) == MEDIUM_RF]
+        half = UnknownDevice(
+            label=card.label,
+            source="plucked",
+            store_integration=card.store_integration,
+            store_id=card.store_id,
+            store_subdevice=card.store_subdevice,
+            vendor_entity_id=card.vendor_entity_id,
+            appliance=card.appliance,
+            first_seen=card.first_seen,
+            last_seen=card.last_seen,
+            hit_count=0,
+            medium=MEDIUM_RF,
+        )
+        half.fingerprint = f"plucked:{half.id}"
+        for row in radio:
+            self.forget_signal(row)
+        card.signals = [s for s in card.signals if s not in radio]
+        half.signals = radio
+        card.medium = MEDIUM_IR
+        self.add_device(half)
+        for row in radio:
+            self.index_signal(half, row)
+        for attr, lookup in (
+            ("promoted_to", _device_media),
+            ("promoted_to_remote", _remote_media),
+        ):
+            target = getattr(card, attr)
+            if not target or hair_store is None:
+                continue
+            media = lookup(hair_store, target)
+            if MEDIUM_RF in media:
+                setattr(half, attr, target)
+                if MEDIUM_IR not in media:
+                    setattr(card, attr, None)
+        return half
+
+    def settle_card_media(self, hair_store: Any | None = None) -> int:
+        """Bring plucked and clipped cards to one kind each (GH #339).
+
+        Before the fix a store's infrared and radio codes landed on one
+        plucked card that said nothing, so Make a Device offered infrared
+        emitters for radio codes. On load, a plucked card holding both
+        kinds is split into an infrared and a radio card, and a plucked or
+        clipped card of radio codes alone is marked radio. Running it
+        again changes nothing. Returns how many cards changed; the caller
+        saves when it is more than none.
+        """
+        split = 0
+        for card in list(self._devices.values()):
+            if self.split_plucked_card(card, hair_store) is not None:
+                split += 1
+        settled = sum(1 for d in self._devices.values() if d.settle_medium())
+        if split or settled:
+            _LOGGER.info(
+                "Sniffer: %d plucked card(s) holding infrared and radio codes "
+                "split in two; %d card(s) of radio codes now say radio",
+                split,
+                settled,
+            )
+        return split + settled
 
     # -----------------------------------------------------------------
     # Sticky filing index (0.10.2)

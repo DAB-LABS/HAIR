@@ -56,6 +56,7 @@ from .const import (
     LEGACY_ESPHOME_IR_EVENT,
     MAX_DITTO_COUNT,
     MAX_SEND_COUNT,
+    MEDIUM_IR,
     MEDIUM_RF,
     MIRROR_DEVICE_FP,
     MIRROR_DEVICE_LABEL,
@@ -4140,6 +4141,7 @@ class SignalMonitor:
             # same code lands on this row instead of minting a second.
             self._signal_store.index_signal(device, signal)
             device.last_seen = now_iso
+            device.settle_medium()  # GH #339
             await self._signal_store.async_save()
         return {"success": True, "signal": signal.to_dict()}
 
@@ -4246,6 +4248,7 @@ class SignalMonitor:
             device.signals.insert(0, signal)
             self._signal_store.index_signal(device, signal)
             device.last_seen = now_iso
+            device.settle_medium()  # GH #339
             await self._signal_store.async_save()
         return {"success": True, "signal": signal.to_dict()}
 
@@ -4325,24 +4328,40 @@ class SignalMonitor:
             "already_present": 0,
         }
         now_iso = datetime.now(UTC).isoformat()
-        touched: dict[str, str] = {}  # subdevice -> device id, first reached first
+        # (subdevice, kind) -> device id, first reached first. A store's
+        # infrared and radio codes under one name land on two cards, one
+        # of each kind (GH #339).
+        touched: dict[tuple[str, str], str] = {}
 
         async with self._lock:
-            # Existing remotes for THIS store, by subdevice. Built once
-            # rather than searched per code: a big Broadlink store is
-            # hundreds of codes across a handful of subdevices.
-            by_subdevice: dict[str, UnknownDevice] = {}
-            for device in self._signal_store.get_all_devices():
+            # Existing remotes for THIS store, by subdevice and kind. Built
+            # once rather than searched per code: a big Broadlink store is
+            # hundreds of codes across a handful of subdevices. A card left
+            # holding both kinds by an older pluck is split first, so a
+            # re-pluck lands on the same two cards.
+            by_key: dict[tuple[str, str], UnknownDevice] = {}
+            for device in list(self._signal_store.get_all_devices()):
                 if (
                     device.source == "plucked"
                     and device.store_integration == integration
                     and device.store_id == store_id
                 ):
-                    by_subdevice[device.store_subdevice or ""] = device
+                    half = self._signal_store.split_plucked_card(
+                        device, self._hair_store
+                    )
+                    device.settle_medium()
+                    for card in (device, half):
+                        if card is None:
+                            continue
+                        kind = MEDIUM_RF if card.medium == MEDIUM_RF else MEDIUM_IR
+                        by_key.setdefault((card.store_subdevice or "", kind), card)
 
-            def remote_for(code: Any) -> UnknownDevice:
-                """The plucked remote for a code's sub-device, made once."""
-                device = by_subdevice.get(code.subdevice)
+            def remote_for(code: Any, kind: str) -> UnknownDevice:
+                """The plucked remote for a code's sub-device and kind,
+                made once. Both of a sub-device's cards keep its name;
+                their kinds tell them apart."""
+                key = (code.subdevice or "", kind)
+                device = by_key.get(key)
                 if device is None:
                     device = UnknownDevice(
                         label=_plucked_remote_label(
@@ -4355,14 +4374,15 @@ class SignalMonitor:
                         first_seen=now_iso,
                         last_seen=now_iso,
                         hit_count=0,
+                        medium=kind,
                     )
                     # Synthetic fingerprint, same as every other plucked
                     # or clipped remote: live sniffed signals must never
                     # group into a remote that was never heard.
                     device.fingerprint = f"plucked:{device.id}"
                     self._signal_store.add_device(device)
-                    by_subdevice[code.subdevice] = device
-                touched.setdefault(code.subdevice, device.id)
+                    by_key[key] = device
+                touched.setdefault(key, device.id)
                 return device
 
             for code in codes:
@@ -4374,7 +4394,7 @@ class SignalMonitor:
                         # receipt, not a silent drop.
                         summary["rf_receipted"] += 1
                         continue
-                    device = remote_for(code)
+                    device = remote_for(code, MEDIUM_RF)
                     signal = UnknownSignal(
                         fingerprint=rf["fingerprint"],
                         byte_hash=rf["frame_hash"],
@@ -4425,7 +4445,7 @@ class SignalMonitor:
                     )
                     continue
 
-                device = remote_for(code)
+                device = remote_for(code, MEDIUM_IR)
 
                 frequency = (
                     round(result.frequency_khz * 1000)
@@ -4743,6 +4763,7 @@ class SignalMonitor:
             device.signals.append(signal)
             self._signal_store.index_signal(device, signal)
             device.last_seen = now_iso
+            device.settle_medium()  # GH #339: a clip of radio codes is a radio card
             await self._signal_store.async_save()
         return {"success": True, "signal": signal.to_dict()}
 
@@ -4879,31 +4900,46 @@ class SignalMonitor:
         skipped = 0
         duplicates = 0
         async with self._lock:
-            device = None
-            if merge_existing:
-                device = next(
-                    (
-                        d for d in self._signal_store.get_all_devices()
-                        if d.source == "manual"
-                        and (d.label or "").strip().casefold()
-                        == label.casefold()
-                    ),
-                    None,
-                )
-            created = device is None
-            if device is None:
-                device = UnknownDevice(
-                    label=label,
-                    source="manual",
-                    first_seen=now_iso,
-                    last_seen=now_iso,
-                    hit_count=0,
-                )
-                device.fingerprint = f"manual:{device.id}"
-            if source_wig is not None:
-                device.source_wig = dict(source_wig)
+            # One card per kind (GH #339): a file of infrared and radio
+            # codes clips onto two remotes of the same name, one of each
+            # kind, as a pluck does. A merge finds each by name and kind.
+            cards: dict[str, UnknownDevice] = {}
+            created_ids: set[str] = set()
+
+            def card_for(kind: str) -> UnknownDevice:
+                device = cards.get(kind)
+                if device is not None:
+                    return device
+                if merge_existing:
+                    device = next(
+                        (
+                            d for d in self._signal_store.get_all_devices()
+                            if d.source == "manual"
+                            and (d.label or "").strip().casefold()
+                            == label.casefold()
+                            and (d.medium or MEDIUM_IR) == kind
+                        ),
+                        None,
+                    )
+                if device is None:
+                    device = UnknownDevice(
+                        label=label,
+                        source="manual",
+                        first_seen=now_iso,
+                        last_seen=now_iso,
+                        hit_count=0,
+                        medium=kind,
+                    )
+                    device.fingerprint = f"manual:{device.id}"
+                    created_ids.add(device.id)
+                if source_wig is not None:
+                    device.source_wig = dict(source_wig)
+                cards[kind] = device
+                return device
+
             for entry in entries:
                 if entry.get("medium") == MEDIUM_RF:
+                    device = card_for(MEDIUM_RF)
                     outcome = self._import_radio_entry(device, entry, now_iso)
                     if outcome == "duplicate":
                         skipped += 1
@@ -4917,6 +4953,7 @@ class SignalMonitor:
                 if not result.valid:
                     skipped += 1
                     continue
+                device = card_for(MEDIUM_IR)
                 code = result.normalized
                 # THE LAST DOOR ON THE RAW WALK (GH #125). Every sibling
                 # mint door -- the Clipper paste, the Plucker place, the
@@ -4989,17 +5026,25 @@ class SignalMonitor:
                 device.signals.append(signal)
                 self._signal_store.index_signal(device, signal)
                 imported += 1
-            if created:
-                self._signal_store.add_device(device)
-            else:
-                device.last_seen = now_iso
+            if not cards:
+                card_for(MEDIUM_IR)  # nothing valid: one empty remote, as before
+            for device in cards.values():
+                if device.id in created_ids:
+                    self._signal_store.add_device(device)
+                else:
+                    device.last_seen = now_iso
+                device.settle_medium()
             await self._signal_store.async_save()
+        # The first remote the file reached answers for the import, as the
+        # one remote did; the other kind's remote, if any, is listed too.
+        first = next(iter(cards.values()))
         return {
-            "device": device.to_dict(),
+            "device": first.to_dict(),
+            "device_ids": [d.id for d in cards.values()],
             "imported": imported,
             "skipped": skipped,
             "duplicates": duplicates,
-            "merged": not created,
+            "merged": first.id not in created_ids,
         }
 
     def _import_radio_entry(

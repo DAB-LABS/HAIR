@@ -93,12 +93,15 @@ class TestTheImport:
         }})
         store = _wire(fake_hass, tmp_path)
         summary = _result(await _import(fake_hass, BROADLINK_ID, "mixed"))
-        assert (summary["remotes"], summary["signals"]) == (1, 2)
+        # One remote per kind (GH #339): the sub-device's infrared and
+        # radio codes land on two remotes of the same name.
+        assert (summary["remotes"], summary["signals"]) == (2, 2)
         radio = (summary["rf_imported"], summary["rf_rolling"], summary["rf_receipted"])
         assert radio == (1, 0, 0)
         assert summary["washed"] + summary["kept_raw"] == 1  # infrared only
-        (device,) = store.get_all_devices()
-        radio = next(s for s in device.signals if s.medium == "rf")
+        device = next(d for d in store.get_all_devices() if d.medium == "rf")
+        assert [s.medium for s in device.signals] == ["rf"]
+        radio = device.signals[0]
         assert radio.alias == "plug_off"
         assert radio.plucked_command_name == "plug_off"
         assert radio.source == "plucked"
