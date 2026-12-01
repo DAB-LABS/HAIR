@@ -58,7 +58,13 @@ import {
     healthPhrase,
     isEntityOnline,
 } from "./entity-health.js";
-import { healthDotStyles, ONLINE_VAR, pickerChipStyles } from "./ir-header-chip-styles.js";
+import {
+    goneChipStyles,
+    healthDotStyles,
+    ONLINE_VAR,
+    pickerChipStyles,
+} from "./ir-header-chip-styles.js";
+import { goneName } from "./receiver-scope.js";
 
 @customElement("ir-receiver-picker")
 export class IrReceiverPicker extends LitElement {
@@ -74,6 +80,11 @@ export class IrReceiverPicker extends LitElement {
 
     /** Disable all interactions. */
     @property({ type: Boolean }) public disabled = false;
+
+    /** Ids in `value` that Home Assistant no longer has (receiver
+     *  scope). Each is drawn as a gone chip after the listed receivers,
+     *  and its x takes it out of `value`. */
+    @property({ attribute: false }) public gone: string[] = [];
 
     /** List only this medium's receivers (a trigger's own medium, N18);
      *  null lists every receiver. Each chip names its medium either
@@ -128,12 +139,38 @@ export class IrReceiverPicker extends LitElement {
         return html`
             <label>${t("picker.receivers_label")}</label>
             <div class="chips">
-                ${this._listed().length === 0
+                ${this._listed().length === 0 && this._goneSelected().length === 0
                     ? html`<span class="no-receivers"
                           >${t("picker.no_receivers")}</span
                       >`
                     : this._listed().map((r) => this._renderChip(r))}
+                ${this._goneSelected().map((id) => this._renderGoneChip(id))}
             </div>
+        `;
+    }
+
+    /** The gone ids still selected, in `value`'s order. */
+    private _goneSelected(): string[] {
+        const gone = new Set(this.gone);
+        return this.value.filter((id) => gone.has(id));
+    }
+
+    private _renderGoneChip(id: string) {
+        const words = t("hdrchips.gone_title", { name: id });
+        const remove = t("picker.remove_receiver");
+        return html`
+            <span class="pchip rx gone" role="group" aria-label=${words} title=${words}>
+                <span class="gone-mark" aria-hidden="true"></span>
+                <span class="rx-name gone-name">${goneName(id)}</span>
+                <span class="gone-word">${t("hdrchips.gone")}</span>
+                <button
+                    class="gone-x"
+                    ?disabled=${this.disabled}
+                    title=${remove}
+                    aria-label="${remove}: ${id}"
+                    @click=${() => this._toggle(id)}
+                >×</button>
+            </span>
         `;
     }
 
@@ -220,7 +257,7 @@ export class IrReceiverPicker extends LitElement {
             color: var(--secondary-text-color);
             font-style: italic;
         }
-    `, healthDotStyles];
+    `, healthDotStyles, goneChipStyles];
 }
 
 declare global {

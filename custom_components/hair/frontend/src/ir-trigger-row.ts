@@ -55,6 +55,8 @@ import {
 import { actionChipStyles } from "./ir-action-chip-styles.js";
 import { bloomStyles } from "./ir-bloom-styles.js";
 import { mapActionStyles } from "./ir-map-action-styles.js";
+import { goneChipStyles } from "./ir-header-chip-styles.js";
+import { goneName } from "./receiver-scope.js";
 import { relTime, triggerRowStyles } from "./ir-trigger-row-styles.js";
 import "./ir-protocol-chip.js";
 import type {
@@ -246,9 +248,19 @@ export class IrTriggerRow extends LitElement {
     private _renderScope() {
         const ids = this.trigger.receiver_entity_ids ?? [];
         if (ids.length === 0) return nothing;
+        // A receiver Home Assistant no longer has is the gone chip, by
+        // its id: removed in the trigger's own dialog (receiver scope).
+        const gone = new Set(this.trigger.receiver_ids_gone ?? []);
         return html`<div class="trow-scope">
-            ${ids.map(
-                (id) => html`<span class="scope-chip">${this._friendly(id)}</span>`,
+            ${ids.map((id) =>
+                gone.has(id)
+                    ? html`<span
+                          class="scope-chip gone"
+                          title=${t("hdrchips.gone_title", { name: id })}
+                          ><span class="gone-name">${goneName(id)}</span>
+                          <span class="gone-word">${t("hdrchips.gone")}</span></span
+                      >`
+                    : html`<span class="scope-chip">${this._friendly(id)}</span>`,
             )}
         </div>`;
     }
@@ -405,6 +417,7 @@ export class IrTriggerRow extends LitElement {
         actionChipStyles,
         bloomStyles,
         mapActionStyles,
+        goneChipStyles,
         // The two-line row shape, shared with the matrix Remote's LAST
         // HEARD row (Track M, decision 8). Everything below is what
         // only a real trigger has.
@@ -566,6 +579,12 @@ export class IrTriggerRow extends LitElement {
                trigger is scoped to is the fact this chip exists to
                state, so it re-lays out and keeps the whole name rather
                than trimming it to fit. */
+            .scope-chip.gone {
+                display: inline-flex;
+                gap: 5px;
+                text-transform: none;
+                letter-spacing: 0;
+            }
             .scope-chip {
                 font-size: 10px;
                 text-transform: uppercase;

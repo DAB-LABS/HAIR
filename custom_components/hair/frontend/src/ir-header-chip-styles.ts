@@ -345,3 +345,74 @@ export const headerChipStyles = css`
     }
     ${healthDotStyles}
 `;
+
+/* A receiver in a scope that Home Assistant no longer has (receiver
+   scope). Grey, never ember: a dashed
+   dull-grey edge, no wash, the id in italics, the word "gone" on the
+   chip, and a slashed ring in the dot's slot, since there is nothing to
+   be online or offline. Its x removes it. Shared by the header chips,
+   the receiver picker and a trigger row's scope chip; no new colour. */
+export const goneChipStyles = css`
+    .gone {
+        border: 1px dashed ${DULL_VAR} !important;
+        background: none !important;
+        color: var(--secondary-text-color) !important;
+    }
+    .gone .gone-name {
+        font-style: italic;
+    }
+    .gone .gone-word {
+        font-size: 10.5px;
+        color: var(--secondary-text-color);
+        flex: none;
+    }
+    .gone-mark {
+        box-sizing: border-box;
+        width: 8px;
+        height: 8px;
+        flex: none;
+        position: relative;
+        border: 1.3px solid ${DULL_VAR};
+        border-radius: 50%;
+    }
+    .gone-mark::after {
+        content: "";
+        position: absolute;
+        left: 2.1px;
+        top: -1px;
+        width: 1.3px;
+        height: 8px;
+        background: ${DULL_VAR};
+        transform: rotate(45deg);
+    }
+    .gone-x {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        margin: 0 -4px 0 0;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: none;
+        color: var(--secondary-text-color);
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        flex: none;
+    }
+    .gone-x:hover:not(:disabled) {
+        background: color-mix(in srgb, ${DULL_VAR} 22%, transparent);
+        color: var(--primary-text-color);
+    }
+    .gone-x:focus-visible {
+        outline: 2px solid #4dabf7;
+        outline-offset: 1px;
+    }
+    .gone-x:disabled {
+        cursor: default;
+        opacity: 0.55;
+    }
+`;

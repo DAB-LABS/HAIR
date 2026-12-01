@@ -204,7 +204,8 @@ class TestOnePickerChip:
         text = _read(name)
         assert chip in text
         assert "static styles = [pickerChipStyles, css`" in text
-        assert "`, healthDotStyles];" in text
+        # The receiver picker adds the gone chip's styles after these.
+        assert "`, healthDotStyles" in text
         # Their own copies are gone, and with them the old picked green.
         assert "rgba(79, 158, 90" not in text
         assert ".em {" not in text and ".rx {" not in text

@@ -455,6 +455,7 @@ export class IrTriggerDialog extends LitElement {
                                       .api=${this.api}
                                       .hass=${this.hass}
                                       .value=${this._receiverIds}
+                                      .gone=${this.trigger?.receiver_ids_gone ?? []}
                                       .medium=${triggerMedium(this.trigger, this.protocol)}
                                       ?disabled=${this._busy}
                                       @receivers-changed=${(e: CustomEvent) => {

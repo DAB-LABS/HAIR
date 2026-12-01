@@ -55,6 +55,7 @@ import type { PinResult } from "./api.js";
 import { BROADSNIFF_URL } from "./types.js";
 import type { CaptureReceiverRow, HardwareFacts, Medium } from "./types.js";
 import { listsInKind, rowsKind, soleKind } from "./media-kind.js";
+import { goneInScope, goneName, scopeState, withoutReceiver } from "./receiver-scope.js";
 import { receiverIdMedium } from "./receiver-medium.js";
 import { PROTO_SIGNAL, PROTO_SOURCE, protoGlyphStyles, renderProtoGlyph } from "./ir-proto-glyph.js";
 import { badgeCaptureState, captureSignature, cardCaptureState, type BadgeCapture } from "./ir-listen-state.js";
@@ -360,6 +361,10 @@ export class IrDeviceList extends LitElement {
     // Add Popups signpost 2, Track 5 follow-up: the expand view's
     // own receiver-scope picker (owner bench request 2026-08-14).
     @state() private _remoteReceiversBusy = false;
+    /** A gone receiver's x that would leave a Remote's scope empty,
+     *  and so widen it to every receiver: asked first (receiver scope). */
+    @state() private _confirmWidenScope: { remote: TriggerRemoteInfo; id: string } | null =
+        null;
     // Track 1 item 6: the Remote settings dialog target. Universal --
     // Remotes never had a settings dialog before this item, so unlike
     // the Device gear there's no prior gating logic to generalize.
@@ -1584,7 +1589,7 @@ export class IrDeviceList extends LitElement {
         // receiver of the other kind it is still scoped to, so that one
         // can be turned off (media-kind.ts).
         const kind = soleKind(remote.media);
-        return this._receivers
+        const rows: HeaderChipRow[] = this._receivers
             .filter((r) =>
                 listsInKind(
                     r.entity_id,
@@ -1599,6 +1604,71 @@ export class IrDeviceList extends LitElement {
             on: remote.receiver_scope.includes(r.entity_id),
             online: isEntityOnline(this.hass?.states, r.entity_id),
         }));
+        // Every id in the scope is drawn, so none is left out silently.
+        // One Home Assistant no longer has is a gone chip; one it still
+        // has but HAIR doesn't list (disabled, say) shows by its id, with
+        // its health.
+        const listed = new Set(rows.map((r) => r.id));
+        const gone = new Set(goneInScope(remote.receiver_scope, remote.receiver_scope_gone));
+        for (const id of remote.receiver_scope) {
+            if (listed.has(id)) continue;
+            rows.push(
+                gone.has(id)
+                    ? { id, name: goneName(id), title: id, on: true, gone: true }
+                    : { id, name: id, on: true, online: isEntityOnline(this.hass?.states, id) },
+            );
+        }
+        return rows;
+    }
+
+    /** A gone chip's x. Removing the last receiver in the scope leaves
+     *  it empty, which hears through every receiver, so that one asks
+     *  first; any other is removed at once. */
+    private _onRemoveGoneReceiver(remote: TriggerRemoteInfo, id: string): void {
+        const { next, widens } = withoutReceiver(remote.receiver_scope, id);
+        if (widens) {
+            this._confirmWidenScope = { remote, id };
+            return;
+        }
+        void this._setRemoteScope(remote, next);
+    }
+
+    private _renderWidenScopeConfirm() {
+        const pending = this._confirmWidenScope;
+        if (!pending) return nothing;
+        return html`<ir-confirm-dialog
+            title=${t("devlist.scope_widen_title")}
+            message=${t("devlist.scope_widen_message")}
+            confirmLabel=${t("devlist.scope_widen_confirm")}
+            @confirmed=${() => {
+                this._confirmWidenScope = null;
+                void this._setRemoteScope(
+                    pending.remote,
+                    withoutReceiver(pending.remote.receiver_scope, pending.id).next,
+                );
+            }}
+            @closed=${() => (this._confirmWidenScope = null)}
+        ></ir-confirm-dialog>`;
+    }
+
+    /** What the card says under the Receivers row about gone receivers:
+     *  a line while some are gone, the warning while all are. */
+    private _renderScopeNote(remote: TriggerRemoteInfo) {
+        const state = scopeState(remote.receiver_scope, remote.receiver_scope_gone);
+        if (state !== "some_gone") return nothing;
+        const many = goneInScope(remote.receiver_scope, remote.receiver_scope_gone).length > 1;
+        return html`<p class="scope-note">
+            ${t(many ? "devlist.scope_gone_many" : "devlist.scope_gone_one")}
+        </p>`;
+    }
+
+    private _renderScopeAlert(remote: TriggerRemoteInfo) {
+        if (scopeState(remote.receiver_scope, remote.receiver_scope_gone) !== "all_gone") {
+            return nothing;
+        }
+        return html`<ha-alert class="scope-alert" alert-type="warning"
+            >${t("devlist.scope_all_gone")}</ha-alert
+        >`;
     }
 
     /** Rows for a Remote detail's Pin: group -- candidates are
@@ -1651,13 +1721,14 @@ export class IrDeviceList extends LitElement {
         remote: TriggerRemoteInfo,
         e: CustomEvent<{ value: string[] }>,
     ): Promise<void> {
+        await this._setRemoteScope(remote, e.detail.value);
+    }
+
+    private async _setRemoteScope(remote: TriggerRemoteInfo, scope: string[]): Promise<void> {
         if (!this.api) return;
         this._remoteReceiversBusy = true;
         try {
-            await this.api.setTriggerRemoteReceiverScope(
-                remote.id,
-                e.detail.value,
-            );
+            await this.api.setTriggerRemoteReceiverScope(remote.id, scope);
             this.dispatchEvent(
                 new CustomEvent("remote-receivers-changed", {
                     bubbles: true,
@@ -2907,11 +2978,17 @@ export class IrDeviceList extends LitElement {
                                                   .labelWidth=${REMOTE_HDR_LABEL_W}
                                                   .rows=${this._receiverRows(remote)}
                                                   .tone=${GREEN_PEAK}
+                                                  emptyText=${t("hdrchips.every_receiver")}
+                                                  removeLabel=${t("hdrchips.remove_from_remote")}
                                                   ?disabled=${this._remoteReceiversBusy}
                                                   @chips-changed=${(
                                                       ev: CustomEvent<{ value: string[] }>,
                                                   ) => this._onRemoteReceiversChanged(remote, ev)}
+                                                  @chip-remove=${(
+                                                      ev: CustomEvent<{ id: string }>,
+                                                  ) => this._onRemoveGoneReceiver(remote, ev.detail.id)}
                                               ></ir-header-chip-group>
+                                              ${this._renderScopeNote(remote)}
                                               ${PINNING_UI_ENABLED
                                                   ? html`
                                                         <ir-header-chip-group
@@ -2943,6 +3020,7 @@ export class IrDeviceList extends LitElement {
                                               </button>
                                           </div>
                                       </section>
+                                      ${this._renderScopeAlert(remote)}
                                       ${remote.matrix
                                           ? html`
                                                 <ir-matrix-card
@@ -3208,6 +3286,7 @@ export class IrDeviceList extends LitElement {
 
             ${this._renderDropSupersede()}
             ${this._renderRemoteTypeConfirm()}
+            ${this._renderWidenScopeConfirm()}
             ${this._toast
                 ? html`<div class="toast" role="status">${this._toast}</div>`
                 : nothing}
@@ -4028,6 +4107,20 @@ export class IrDeviceList extends LitElement {
             gap: 11px;
             flex: 1;
             min-width: 0;
+        }
+        /* Receiver scope: the line under the Receivers row while some
+           receivers in it are gone, lined up with the chips column
+           (REMOTE_HDR_LABEL_W plus the row's 12px gap), and the warning
+           under the header while all are. */
+        .rdetail-top .scope-note {
+            margin: -4px 0 0 92px;
+            font-size: 11.5px;
+            line-height: 1.45;
+            color: var(--secondary-text-color);
+        }
+        .scope-alert {
+            display: block;
+            margin: 0 0 12px;
         }
         /* THE ANCHORING (owner: "right now it seems to move"), and it is
            structural rather than a pixel offset that happened to look

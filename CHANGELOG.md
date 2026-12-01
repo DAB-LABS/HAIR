@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A SmartIR climate file written in Fahrenheit imports as Fahrenheit. A 61 to 86 °F file used to import as 61 to 86 °C, so a Fahrenheit install showed it as 142 to 187 °F. HAIR follows the file's `temperatureUnit` when it has one, and otherwise reads a lowest temperature of 50 or above as Fahrenheit, since no air conditioner is set that warm in Celsius. The import receipt says when it read the range. Reported by @pbarrette (#336).
+- A Remote that listens through a receiver Home Assistant renamed follows the new name, and so does a HAIR Triggers row scoped to it. A receiver that is gone altogether (a swapped board, a proxy re-created on an upgrade) now shows on the Remote as a grey "gone" chip with an x to remove it, with a line saying what it means, and a warning when every receiver the Remote listens through is gone. Removing the last one asks first, since a Remote with no receivers listens through every receiver. It used to keep the old id and stop firing with nothing on screen to say why.
 
 ## [1.5.0] - 2026-11-28 -- Fresh Part
 
