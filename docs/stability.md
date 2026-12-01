@@ -20,7 +20,7 @@ Patch releases (1.0.1) fix things. Minor releases (1.1.0) add things. Anything o
 | Device class | `button` |
 | Event types | `single_press` (shown as Pressed), `long_press_start` (Held), `long_press_end` (Released) |
 
-The icons (a button for the Button, a signal for the Signal) come from HAIR's `icons.json` and are not part of this promise; you can set your own on either entity.
+The icons (a pressing hand for the Button, signal bars for the Signal) come from HAIR's `icons.json` and are not part of this promise; you can set your own on either entity.
 
 Its event data, which is also the entity's state attributes after each event:
 

@@ -615,8 +615,8 @@ class TestTheIcons:
     def test_the_pair_has_its_own_icons_by_translation_key(self):
         icons = json.loads((COMPONENT / "icons.json").read_text(encoding="utf-8"))
         events = icons["entity"]["event"]
-        assert events["signal"] == {"default": "mdi:signal-variant"}
-        assert events["button"] == {"default": "mdi:button-pointer"}
+        assert events["signal"] == {"default": "mdi:signal"}
+        assert events["button"] == {"default": "mdi:gesture-tap"}
 
     def test_the_keys_are_the_entities_translation_keys(self):
         icons = json.loads((COMPONENT / "icons.json").read_text(encoding="utf-8"))

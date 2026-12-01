@@ -2,10 +2,10 @@
   "entity": {
     "event": {
       "signal": {
-        "default": "mdi:signal-variant"
+        "default": "mdi:signal"
       },
       "button": {
-        "default": "mdi:button-pointer"
+        "default": "mdi:gesture-tap"
       }
     }
   }

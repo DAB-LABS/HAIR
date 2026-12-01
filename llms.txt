@@ -603,8 +603,8 @@ Key components:
   heard_live on Released. The Signal entity (hair_trigger_<id>, "{name} -
   Signal", translation key "signal") is the older trigger entity, unchanged in
   id and events (ir_command_received, instant, labelled Heard); both are
-  visible on the Remote's device, with icons from icons.json (mdi:button-pointer,
-  mdi:signal-variant; not promised). The orphan sweep removes a trigger row whose
+  visible on the Remote's device, with icons from icons.json (mdi:gesture-tap,
+  mdi:signal; not promised). The orphan sweep removes a trigger row whose
   suffix is not one HAIR makes ("" or "_button"). hold_tracker.py decides the Button's events from timing
   alone, per trigger id across receivers: held once on the air for
   max(500 ms, 4 x the first capture or its repeat period), over after a release
