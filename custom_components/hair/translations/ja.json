@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "最後に押されたボタン"
+            },
+            "button": {
+                "name": "{name} - ボタン",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "押した",
+                            "long_press_start": "長押し",
+                            "long_press_end": "離した"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - 信号",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "受信"
+                        }
+                    }
+                }
             }
         }
     }

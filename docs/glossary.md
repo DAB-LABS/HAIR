@@ -357,6 +357,18 @@ steps about three times a second, through the trigger and through any Device
 the Remote is pinned to. A quick double press counts twice when the remote's
 own frames mark the second press as new, as NEC, JVC and RC5/RC6 remotes do.
 
+**Signal and Button.** Every trigger gives its button two entities on the
+Remote. The **Signal** ("Power - Signal") is the code as it arrives: its event,
+shown as **Heard**, fires the moment the code is heard, with the code, the
+protocol and the count. The **Button** ("Power - Button") is the press: Home
+Assistant's own button events, shown as **Pressed** for a press that was not
+held, **Held** once a button has been down for about half a second, and
+**Released** when a held button comes up, with the Remote, the button and the
+room. Home Assistant's Button pressed, Button held, Button hold ended and
+Button is being held use the Button. A code that is long on its own, like an
+air conditioner's, needs four times its own length before it counts as held,
+so a handset that sends its message two or three times never reads as a hold.
+
 **Pin / PINNED.** Pin a Remote to a Device and pressing the handset sends the
 matching command out that Device's emitters; HAIR works out which button
 matches which command. Open the **PIN** row on a Remote's header or the

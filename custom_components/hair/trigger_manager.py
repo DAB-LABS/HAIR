@@ -16,6 +16,7 @@ trigger-global under tiered identity -- see the dedup comment in
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import time
 from collections.abc import Callable
@@ -36,12 +37,16 @@ from homeassistant.helpers import (
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
+    BUTTON_EVENT_PRESSED,
+    BUTTON_EVENT_RELEASED,
+    DITTO_INTER_FRAME_MAX_S,
     EVENT_TRIGGER_FIRED,
     MATRIX_STATE_DEDUP_WINDOW_S,
     MULTI_RECEIVER_DEDUP_WINDOW_S,
     TRIGGER_FIRE_DEDUP_WINDOW_S,
     TRIGGER_HIT_RESET_WINDOW_S,
 )
+from .hold_tracker import HoldTracker, Sample
 from .models import IRTrigger, copy_rf_signal, is_rf
 from .pin_retransmit import (
     CELL_TARGET_PREFIX,
@@ -156,6 +161,22 @@ class TriggerManager:
         # Callback for event entity platform to register its trigger handler.
         self._entity_fire_callback: Callable[[str, dict[str, Any]], None] | None = None
 
+        # Held buttons (phase 1): the Button entities' Pressed, Held and
+        # Released, decided by hold_tracker from timing alone. It only
+        # reads: it is fed beside the fire window below, never instead
+        # of it, and nothing it does reaches a fire.
+        self._button_callback: Callable[[str, str, dict[str, Any]], None] | None = None
+        # min hits on the Button entity's Pressed: the Nth tap fires it.
+        self._button_hits: dict[str, _HitState] = {}
+        self._holds = HoldTracker(
+            emit=self._emit_button,
+            call_later=self._hold_call_later,
+            now=time.monotonic,
+        )
+        # The triggers the last capture on each receiver matched, and
+        # when, so that receiver's NEC dittos can continue their press.
+        self._last_hold_match: dict[str, tuple[list[str], float]] = {}
+
     def _is_multi_frame_file_row(self, trigger: Any) -> bool:
         """Does this trigger hold a file-sourced code of several frames?
 
@@ -181,6 +202,113 @@ class TriggerManager:
         """
         self._entity_fire_callback = callback
 
+    def register_button_callback(
+        self, callback: Callable[[str, str, dict[str, Any]], None]
+    ) -> None:
+        """Register the Button entities' callback: (trigger_id, event_type,
+        event_data)."""
+        self._button_callback = callback
+
+    def _hold_call_later(self, delay: float, fn: Callable[[], None]) -> Any:
+        return self._hass.loop.call_later(delay, fn)
+
+    def _emit_button(
+        self, trigger_id: str, event_type: str, info: dict[str, Any] | None = None
+    ) -> None:
+        """One Pressed, Held or Released from the hold tracker, to the
+        trigger's Button entity, with the fields docs/stability.md lists.
+
+        min hits gates Pressed only: it fires on the Nth press inside
+        the trigger's hit window, as the Signal entity's fire does.
+        Held and Released are never gated, and do not count as hits.
+        """
+        callback = self._button_callback
+        if callback is None:
+            return
+        try:
+            trigger = self._store.get_trigger(trigger_id)
+            if trigger is None or not trigger.enabled:
+                return
+            if event_type == BUTTON_EVENT_PRESSED and trigger.min_hits > 1:
+                state = self._button_hits.setdefault(trigger_id, _HitState())
+                if state.increment(time.monotonic()) < trigger.min_hits:
+                    return
+                state.reset()
+            callback(
+                trigger_id, event_type,
+                self._button_data(trigger, event_type, info or {}),
+            )
+        except Exception:
+            _LOGGER.debug(
+                "Button event %s for trigger %s failed", event_type, trigger_id,
+                exc_info=True,
+            )
+
+    def _button_data(
+        self, trigger: IRTrigger, event_type: str, info: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The Button entity's event data (docs/stability.md, promised)."""
+        remote_id = trigger.trigger_remote_id
+        remote = self._store.get_trigger_remote(remote_id) if remote_id else None
+        if remote is None:
+            remote_id = None
+            remote_name = self._store.get_trigger_drawer_name()
+        else:
+            remote_name = remote.name
+        receiver = info.get("receiver")
+        area_id, area_name = self.resolve_receiver_area(receiver)
+        data: dict[str, Any] = {
+            "trigger_id": trigger.id,
+            "button": trigger.name,
+            "remote_id": remote_id,
+            "remote_name": remote_name,
+            "receiver_entity_id": receiver,
+            "receiver_area_id": area_id,
+            "receiver_area_name": area_name,
+        }
+        if event_type in (BUTTON_EVENT_PRESSED, BUTTON_EVENT_RELEASED):
+            data["duration_s"] = info.get("duration_s")
+        if event_type == BUTTON_EVENT_RELEASED:
+            data["heard_live"] = bool(info.get("heard_live"))
+        return data
+
+    def _observe_hold(
+        self, trigger_id: str, sample: Sample, *, new_press: bool = False
+    ) -> None:
+        """Hand one capture to the hold tracker; never raises."""
+        try:
+            self._holds.observe(trigger_id, sample, new_press=new_press)
+        except Exception:
+            _LOGGER.debug(
+                "Hold tracking failed for trigger %s", trigger_id, exc_info=True
+            )
+
+    def on_ditto(self, receiver_entity_id: str | None, sample: Sample) -> None:
+        """An NEC ditto on this receiver, not an echo's (the caller asks
+        only while the receiver's last main frame was the handset's).
+
+        It continues the press of the triggers that receiver's last
+        capture matched, while the dittos keep coming. It reaches
+        nothing but the hold tracker.
+        """
+        key = receiver_entity_id or "__legacy__"
+        last = self._last_hold_match.get(key)
+        if last is None:
+            return
+        trigger_ids, at = last
+        if sample.at - at > DITTO_INTER_FRAME_MAX_S:
+            self._last_hold_match.pop(key, None)
+            return
+        self._last_hold_match[key] = (trigger_ids, sample.at)
+        sample = dataclasses.replace(sample, receiver=receiver_entity_id)
+        for trigger_id in trigger_ids:
+            self._observe_hold(trigger_id, sample)
+
+    def forget_hold(self, trigger_id: str) -> None:
+        """A trigger went away: drop its open press without a word."""
+        with contextlib.suppress(Exception):
+            self._holds.forget(trigger_id)
+
     def on_signal_captured(
         self,
         fingerprint: str,
@@ -194,6 +322,7 @@ class TriggerManager:
         decode_covers: bool | None = None,
         *,
         press_cue: PressCue | None = None,
+        hold_sample: Sample | None = None,
     ) -> list[str]:
         """Process an incoming signal against all enabled triggers.
 
@@ -222,6 +351,11 @@ class TriggerManager:
         reaching a second receiver. It does not open the wider window of
         a file-sourced multi-frame row. Without a cue nothing changes.
 
+        ``hold_sample`` is the capture's timing for the Button entities
+        (hold_tracker). Every capture that matches a trigger in scope
+        is handed over before the fire window, so a capture the window
+        suppresses still continues its press. Nothing else reads it.
+
         Returns the list of trigger IDs that fired (for caller awareness).
         """
         now = time.monotonic()
@@ -249,9 +383,14 @@ class TriggerManager:
             norm_fp, decode_covers,
         )
         if not triggers:
+            if hold_sample is not None:
+                # A capture of another button: this receiver's dittos
+                # now belong to it, not to the last matched press.
+                self._last_hold_match.pop(receiver_entity_id or "__legacy__", None)
             return []
 
         fired_ids: list[str] = []
+        hold_ids: list[str] = []
         # Resolve the receiver's area lazily -- only if a trigger actually
         # fires -- so the registry chain isn't walked on every capture.
         area_resolved = False
@@ -261,6 +400,19 @@ class TriggerManager:
         for trigger in triggers:
             if not self._receiver_scope_matches(trigger, receiver_entity_id):
                 continue
+
+            # Held buttons: before the fire window, so every capture of
+            # the press counts toward it, and min hits never applies.
+            if hold_sample is not None:
+                hold_ids.append(trigger.id)
+                self._observe_hold(
+                    trigger.id,
+                    dataclasses.replace(hold_sample, receiver=receiver_entity_id),
+                    new_press=(
+                        press_cue is not None
+                        and not self._is_multi_frame_file_row(trigger)
+                    ),
+                )
 
             # Fire dedup: within the window, a repeat capture of the same
             # press for this trigger is skipped entirely -- no hit
@@ -446,6 +598,12 @@ class TriggerManager:
                         ", ".join(obs.other_observers),
                     )
 
+        if hold_sample is not None:
+            key = receiver_entity_id or "__legacy__"
+            if hold_ids:
+                self._last_hold_match[key] = (hold_ids, hold_sample.at)
+            else:
+                self._last_hold_match.pop(key, None)
         return fired_ids
 
     def _effective_receiver_scope(self, trigger: IRTrigger) -> list[str]:
@@ -781,6 +939,7 @@ class TriggerManager:
         """Stop dispatching retransmits (config entry unload)."""
         if self._retransmit is not None:
             self._retransmit.shutdown()
+        self._holds.shutdown()
 
     # -----------------------------------------------------------------
     # Rewire (edit/snap of a bound signal or command)

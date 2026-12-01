@@ -377,6 +377,41 @@ PRESS_CUE_LEADER_PROTOCOLS = frozenset({"JVC"})
 # first frame back, which is what happens today.
 PRESS_CUE_TTL_S = 600.0
 
+# HELD BUTTONS (phase 1). Each trigger has a Button entity beside it
+# whose events are Home Assistant's standard button types, so its
+# Button pressed, Button held, Hold ended and Is being held work on any
+# remote HAIR hears. hold_tracker.py decides them from timing alone,
+# never from the protocol, and only reads captures.
+#
+# A press is HELD once its signal has been on the air for
+# HOLD_MIN_S, or for HOLD_FIRST_FACTOR times its first capture when
+# that is longer: an air conditioner message of about 300 ms that the
+# handset sends two or three times must never read as a hold, and no TV
+# or radio remote's first capture comes near 125 ms.
+HOLD_MIN_S = 0.5
+HOLD_FIRST_FACTOR = 4.0
+# A press is OVER when nothing has arrived for the release gap:
+# HOLD_RELEASE_FACTOR times the press's median gap between frames,
+# never under HOLD_RELEASE_MIN_S (Wi-Fi jitter: a 50 ms train arrives
+# 7 to 119 ms apart through an ESPHome proxy) and never over
+# HOLD_RELEASE_MAX_S. 2.5 periods: one dropped frame keeps the press.
+HOLD_RELEASE_MIN_S = 0.25
+HOLD_RELEASE_FACTOR = 2.5
+HOLD_RELEASE_MAX_S = 1.0
+# And at least this many times the code's own length (the first capture,
+# or its repeat period): an air conditioner handset that sends its
+# 300 ms message again after a 100 ms pause sends one press.
+HOLD_UNIT_PAUSE_FACTOR = 1.5
+# Home Assistant ends a hold after 30 s (button.const.HOLD_TIMEOUT);
+# HAIR says Released at the same moment, so the two agree.
+HOLD_TIMEOUT_S = 30.0
+# The Button entity's event types: Home Assistant's standard ones, shown
+# as "Pressed", "Held" and "Released" by the translations.
+BUTTON_EVENT_PRESSED = "single_press"
+BUTTON_EVENT_HELD = "long_press_start"
+BUTTON_EVENT_RELEASED = "long_press_end"
+BUTTON_EVENT_TYPES = (BUTTON_EVENT_PRESSED, BUTTON_EVENT_HELD, BUTTON_EVENT_RELEASED)
+
 # Pronto S/L classification threshold (in Pronto timing units).
 # Timing words below this are "short" (S), above are "long" (L).
 # Real-world IR remotes cluster around ~0x20 (short) and ~0x40 (long)

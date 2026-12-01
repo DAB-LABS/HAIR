@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "Laatst ingedrukt"
+            },
+            "button": {
+                "name": "{name} - Knop",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "Ingedrukt",
+                            "long_press_start": "Ingedrukt gehouden",
+                            "long_press_end": "Losgelaten"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - Signaal",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "Ontvangen"
+                        }
+                    }
+                }
             }
         }
     }

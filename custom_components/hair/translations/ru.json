@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "Последнее нажатие"
+            },
+            "button": {
+                "name": "{name} - Кнопка",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "Нажата",
+                            "long_press_start": "Удерживается",
+                            "long_press_end": "Отпущена"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - Сигнал",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "Принят"
+                        }
+                    }
+                }
             }
         }
     }

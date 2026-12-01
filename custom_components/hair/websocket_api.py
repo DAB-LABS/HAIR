@@ -4672,6 +4672,10 @@ async def ws_update_trigger(
     entity = entities.get(trigger.id)
     if entity is not None:
         entity.update_trigger(trigger)
+    # And its Button entity, whose name carries the trigger's.
+    button = data.get("_trigger_button_entities", {}).get(trigger.id)
+    if button is not None:
+        button.update_trigger(trigger)
     # A rename renames the button's "Last pressed" event type.
     from .event import sync_remote_entities
 
