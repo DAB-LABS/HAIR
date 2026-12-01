@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every remote button now has a pair of entities: a **Signal**, the code as it arrives, for working on the IR or RF code itself, and a **Button**, the press, to automate to. The Button, "Power - Button" for example, works the way a traditional button does: Home Assistant's own Button pressed, Button held (with a repeat interval while it stays down), Button hold ended and Button is being held all work on it, for IR and RF remotes alike. Its events show as Pressed, Held and Released, and each one says which Remote and button it was and which receiver and room heard it; Released also says how long the button was down. It brings more controllability in a button, a traditional button sense, to make automation much easier.
+- How soon a hold is told depends on the receiver. On HAIR's ESPHome configs, NEC, RC5 and RC6 remotes are told about half a second into the hold. Remotes that repeat with shorter pauses, such as Samsung, Sony and most RF keyfobs, are told when the button is let go. Receiver timing has the details.
+
+### Changed
+
+- The entity HAIR made for each button until now is the pair's Signal, and is shown as "{button} - Signal", "Power - Signal" for example, with its event shown as Heard. Only the name it shows changed: it keeps its entity id, its `ir_command_received` event and every field, and it still fires the moment a code is heard, so nothing you have built changes. A name you gave it yourself is kept.
+
 ### Fixed
 
 - A SmartIR climate file written in Fahrenheit imports as Fahrenheit. A 61 to 86 °F file used to import as 61 to 86 °C, so a Fahrenheit install showed it as 142 to 187 °F. HAIR follows the file's `temperatureUnit` when it has one, and otherwise reads a lowest temperature of 50 or above as Fahrenheit, since no air conditioner is set that warm in Celsius. The import receipt says when it read the range. Reported by @pbarrette (#336).

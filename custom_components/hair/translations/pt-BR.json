@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "Último botão pressionado"
+            },
+            "button": {
+                "name": "{name} - Botão",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "Pressionado",
+                            "long_press_start": "Segurado",
+                            "long_press_end": "Solto"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - Sinal",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "Recebido"
+                        }
+                    }
+                }
             }
         }
     }

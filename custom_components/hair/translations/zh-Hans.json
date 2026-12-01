@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "最近按下"
+            },
+            "button": {
+                "name": "{name} - 按钮",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "按下",
+                            "long_press_start": "按住",
+                            "long_press_end": "松开"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - 信号",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "已接收"
+                        }
+                    }
+                }
             }
         }
     }

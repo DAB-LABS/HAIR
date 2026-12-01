@@ -38,6 +38,28 @@
         "event": {
             "last_pressed": {
                 "name": "Ultima pressione"
+            },
+            "button": {
+                "name": "{name} - Pulsante",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "single_press": "Premuto",
+                            "long_press_start": "Tenuto premuto",
+                            "long_press_end": "Rilasciato"
+                        }
+                    }
+                }
+            },
+            "signal": {
+                "name": "{name} - Segnale",
+                "state_attributes": {
+                    "event_type": {
+                        "state": {
+                            "ir_command_received": "Ricevuto"
+                        }
+                    }
+                }
             }
         }
     }
