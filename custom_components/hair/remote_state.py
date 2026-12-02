@@ -105,8 +105,9 @@ REMOTE_TRACKED_KEYS: dict[str, frozenset[str]] = {
     DeviceType.FAN: _POWER
     | {"speed_up", "speed_down", "oscillate", "speed_cycle"}
     | {f"speed_{i}" for i in range(1, 11)},
-    DeviceType.LIGHT: frozenset({"turn_on", "turn_off"}),
-    DeviceType.SWITCH: frozenset({"turn_on", "turn_off"}),
+    # Power Toggle as Fan and Media Player track it (GH #344).
+    DeviceType.LIGHT: _POWER,
+    DeviceType.SWITCH: _POWER,
     DeviceType.SCREEN: frozenset({"open_cover", "close_cover", "stop_cover"}),
 }
 
