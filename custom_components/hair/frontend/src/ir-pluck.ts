@@ -38,6 +38,7 @@ import {
     type PluckGhost,
 } from "./pluck-ghosts.js";
 import { mediaFor, unknownKind } from "./media-kind.js";
+import { protoGlyphStyles, protoLabel, renderProtoGlyph } from "./ir-proto-glyph.js";
 import type { Medium } from "./types.js";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp } from "./localize.js";
@@ -295,7 +296,7 @@ export class IrPluck extends LitElement {
 
     private _attachRemotesSortable(container: HTMLElement): void {
         this._remotesSortable = Sortable.create(container, {
-            handle: ".remote-grip",
+            handle: ".remote-handle",
             animation: 150,
             ghostClass: "sortable-ghost",
             onEnd: (e) => {
@@ -1534,12 +1535,20 @@ export class IrPluck extends LitElement {
                                       @blur=${() => void this._commitRename(d.id)}
                                       @click=${(e: Event) => e.stopPropagation()}
                                   />`
-                                : html`<ha-svg-icon
-                                          class="remote-grip"
-                                          .path=${ICON_GRIP}
+                                : html`<button
+                                          class="remote-handle"
+                                          aria-label=${t("sniffer.drag_handle", {
+                                              medium: protoLabel(unknownKind(d.medium)),
+                                              name: d.label ?? t("pluck.blaster_fallback"),
+                                          })}
                                           title=${t("devdetail.drag")}
                                           @click=${(e: Event) => e.stopPropagation()}
-                                      ></ha-svg-icon>
+                                      >
+                                          <span class="handle-glyph"
+                                              >${renderProtoGlyph(unknownKind(d.medium), 18)}</span
+                                          >
+                                          <ha-svg-icon class="remote-grip" .path=${ICON_GRIP}></ha-svg-icon>
+                                      </button>
                                       <span
                                           class="protocol"
                                           title=${t("cmdrow.rename")}
@@ -2005,7 +2014,7 @@ export class IrPluck extends LitElement {
         `;
     }
 
-    static styles = [actionChipStyles, popoverStyles, trashButtonStyles, editButtonStyles, ghostTileStyles, bottomToastStyles, css`
+    static styles = [actionChipStyles, popoverStyles, trashButtonStyles, editButtonStyles, ghostTileStyles, bottomToastStyles, protoGlyphStyles, css`
         /* GHOSTS (1.5.0). The tile is ghost-tile-styles.ts, the Devices
            page add tile's own sheet; these rules only lay it out as a
            row the width of the list, and set two things of the
@@ -2381,19 +2390,75 @@ export class IrPluck extends LitElement {
             gap: 8px;
             flex-wrap: wrap;
         }
-        .remote-grip {
-            --mdc-icon-size: 18px;
-            color: #455a64;
+        /* Remote drag handle, as the Sniffer's (GH #339 follow-up): the
+           remote's IR or RF glyph sits in the slot left of the name and
+           swaps to the grip while the pointer is over it, or it has focus.
+           The glyph is grey at rest, dot and lines both, as the Sniffer
+           draws its own; the grip is the Plucker's slate. The slot never
+           changes width, so the name never shifts. On touch there is no
+           hover: the glyph stays. */
+        .remote-handle {
+            position: relative;
+            flex: none;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            border: none;
+            background: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             cursor: grab;
-            flex-shrink: 0;
-            opacity: 0.85;
+            border-radius: 4px;
+        }
+        .remote-handle:active {
+            cursor: grabbing;
+        }
+        .remote-handle:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 1px;
+        }
+        .remote-handle .handle-glyph .hair-proto {
+            --hair-proto-source: var(--secondary-text-color);
+            --hair-proto-signal: var(--secondary-text-color);
+        }
+        .remote-handle .handle-glyph,
+        .remote-handle .remote-grip {
+            position: absolute;
+            inset: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             transition: opacity 120ms ease;
         }
-        .remote-grip:hover {
-            opacity: 1;
+        .remote-handle .remote-grip {
+            --mdc-icon-size: 18px;
+            color: #455a64;
+            opacity: 0;
         }
-        .remote-grip:active {
-            cursor: grabbing;
+        @media (hover: hover) {
+            .remote-handle:hover .handle-glyph,
+            .remote-handle:focus-visible .handle-glyph {
+                opacity: 0;
+            }
+            .remote-handle:hover .remote-grip,
+            .remote-handle:focus-visible .remote-grip {
+                opacity: 1;
+            }
+        }
+        @media (hover: none) {
+            .remote-handle:focus-visible .handle-glyph {
+                opacity: 0;
+            }
+            .remote-handle:focus-visible .remote-grip {
+                opacity: 1;
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .remote-handle .handle-glyph,
+            .remote-handle .remote-grip {
+                transition: none;
+            }
         }
         .signal-grip {
             --mdc-icon-size: 16px;
