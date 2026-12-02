@@ -395,12 +395,20 @@ class TestTheWindow:
         assert expected_press_state(frozenset(keys)) == expected
 
     def test_a_key_the_remotes_type_cannot_track_opens_nothing(self, rig_for):
-        """A switch Remote tracks on and off only, so its button mapped
-        to a Power toggle is no power press."""
+        """A switch Remote tracks power only, so its button mapped to
+        Volume Up is no power press."""
+        rig = rig_for(_remote(DeviceType.SWITCH))
+        rig.monitor.start()
+        rig.press("t-vol")
+        assert rig.monitor._windows == {}
+
+    def test_a_switch_remotes_power_toggle_is_a_power_press(self, rig_for):
+        """Light and Switch Remotes track Power Toggle as Fan and Media
+        Player ones do (GH #344), so the press opens the window."""
         rig = rig_for(_remote(DeviceType.SWITCH))
         rig.monitor.start()
         rig.press("t-tog")
-        assert rig.monitor._windows == {}
+        assert "remote:rem-1" in rig.monitor._windows
 
 
 class TestKeepingInStep:

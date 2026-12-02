@@ -417,7 +417,13 @@ def test_the_action_list_offers_only_what_the_entity_tracks():
         "turn_on", "turn_off", "power_toggle", "volume_up", "volume_down",
         "mute", "play", "pause", "stop",
     ]
-    assert [o["key"] for o in remote_action_options("light")] == ["turn_on", "turn_off"]
+    # Power Toggle as Fan and Media Player have it (GH #344).
+    assert [o["key"] for o in remote_action_options("light")] == [
+        "turn_on", "turn_off", "power_toggle",
+    ]
+    assert [o["key"] for o in remote_action_options("switch")] == [
+        "turn_on", "turn_off", "power_toggle",
+    ]
     assert remote_action_options("ac") == []
     assert remote_action_options(None) == []
 
@@ -1075,7 +1081,9 @@ async def test_the_list_payload_carries_the_type(fake_hass):
     assert row["device_type"] == "light"
     assert row["command_mapping"] == {"turn_on": "t1"}
     assert row["state_entity_id"] == "light.rem1_state"
-    assert [o["key"] for o in row["action_options"]] == ["turn_on", "turn_off"]
+    assert [o["key"] for o in row["action_options"]] == [
+        "turn_on", "turn_off", "power_toggle",
+    ]
 
 
 def test_every_handler_that_changes_a_remote_still_syncs_state():

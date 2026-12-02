@@ -169,6 +169,10 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
     DeviceType.LIGHT: [
         ("turn_on", "On"),
         ("turn_off", "Off"),
+        # One button that switches the light both ways (GH #344). The
+        # entity already sends it for on and off, and only when the
+        # light is not already where it is wanted.
+        ("power_toggle", "Power Toggle"),
         ("brightness_up", "Brightness Up"),
         ("brightness_down", "Brightness Down"),
         ("color_temp_warmer", "Color Temp Warmer"),
@@ -177,6 +181,7 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
     DeviceType.SWITCH: [
         ("turn_on", "On"),
         ("turn_off", "Off"),
+        ("power_toggle", "Power Toggle"),
     ],
     DeviceType.SCREEN: [
         ("open_cover", "Open"),

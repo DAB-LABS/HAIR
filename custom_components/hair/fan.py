@@ -451,6 +451,19 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         if speeds is not None:
             await self._cycle_turn_on(percentage, speeds)
             return
+        speed_steps = self._mapped_speed_steps(self._entity_config.command_mapping)
+        if speed_steps and not self._has_mapped(_POWER_ON_KEYS):
+            # No power key, so a speed code is what turns this fan on
+            # (GH #343): the speed asked for, else the last one, else
+            # the lowest. Sending nothing left the fan off with a
+            # speed only HAIR believed in.
+            target = percentage or self._percentage
+            step = (
+                percentage_to_ordered_list_item(speed_steps, target)
+                if target else speed_steps[0]
+            )
+            await self._send_speed_step(speed_steps, step)
+            return
         # A toggle sent to a fan already believed on would turn it off
         # (GH #229 point 1); a discrete turn_on always sends.
         if not self._toggle_already_there(_POWER_ON_KEYS, True):
@@ -488,26 +501,39 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
                 await self.async_turn_off()
                 return
             step = percentage_to_ordered_list_item(speed_steps, percentage)
-            await self._send(step)
-            self._percentage = ordered_list_item_to_percentage(speed_steps, step)
-            self.async_write_ha_state()
+            await self._send_speed_step(speed_steps, step)
             return
 
         target = percentage
         current = self._percentage or 0
         # Step toward target using speed_up / speed_down.
         delta = target - current
+        sent = False
         if delta > 0:
             steps = max(1, delta // 25)
             for _ in range(steps):
                 if not await self._send("speed_up"):
                     break
+                sent = True
         elif delta < 0:
             steps = max(1, abs(delta) // 25)
             for _ in range(steps):
                 if not await self._send("speed_down"):
                     break
+                sent = True
+        # A speed press runs the fan (GH #343). A step down to 0 says
+        # nothing about power, so it leaves on/off as it was.
+        if sent and target > 0:
+            self._is_on = True
         self._percentage = target
+        self.async_write_ha_state()
+
+    async def _send_speed_step(self, speed_steps: list[str], step: str) -> None:
+        """Send one ``speed_N`` code and show its speed, and the fan on
+        when the code went out: a speed code runs the fan (GH #343)."""
+        if await self._send(step):
+            self._is_on = True
+        self._percentage = ordered_list_item_to_percentage(speed_steps, step)
         self.async_write_ha_state()
 
     async def async_oscillate(self, oscillating: bool) -> None:
