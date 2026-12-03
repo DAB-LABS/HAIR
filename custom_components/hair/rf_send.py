@@ -429,7 +429,7 @@ async def async_transmit(hass: Any, plan: RadioSend) -> RadioSend:
                 await asyncio.wait_for(
                     gated_send(
                         hass, entity_id, command, async_send_command,
-                        air_s=per_call_air, medium="rf",
+                        air_s=per_call_air, medium="rf", burst=plan,
                     ),
                     timeout=ASSIGN_SERVICE_TIMEOUT_S,
                 )

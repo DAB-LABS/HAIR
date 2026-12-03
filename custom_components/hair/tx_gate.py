@@ -8,11 +8,18 @@ decodes as nothing, fails the echo claim, and falls into the Sniffer
 as a junk row (owner bench, 2026-07-18).
 
 The gate is a single process-wide choke point wrapped around every
-HAIR-originated send. Consecutive sends on the SAME emitter pass
-straight through -- the device queues its own back-to-back bursts and
-SEND_REPEAT_GAP already paces whole-frame repeats. When the emitter
-CHANGES, the gate holds off until the previous send has stopped
-occupying the air.
+HAIR-originated send. On the infrared gate, consecutive sends on the
+SAME emitter pass straight through -- SEND_REPEAT_GAP and the spaced
+send already pace whole-frame repeats. When the emitter CHANGES, the
+gate holds off until the previous send has stopped occupying the air.
+
+On the radio gate, a send on the SAME transmitter also waits out the
+previous send's planned air time, when one was planned (GH #347). Two
+devices on one transmitter, called together, put two bursts a few
+milliseconds apart; the service call returns before the first burst is
+done, and a transmitter that retunes or restarts for the second cuts
+the first short. A send's own repeats are one burst, so they never wait
+on each other, and a send with no planned air time passes as before.
 
 The ack does NOT mean the air is clear. A service call returns when
 the blaster accepted the bytes, not when it finished radiating them,
@@ -52,9 +59,15 @@ class _Medium:
     rule above applies unchanged.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hold_same_emitter: bool = False) -> None:
         self.lock = asyncio.Lock()
+        # Radio only: a send on the transmitter that sent last waits out
+        # that send's planned air time too (GH #347).
+        self.hold_same_emitter = hold_same_emitter
         self.last_emitter: str | None = None
+        # The burst the last send belonged to: a send's own repeats share
+        # one, and never wait on each other.
+        self.last_burst: object | None = None
         self.last_ack: float = 0.0
         # Planned air time of the last send, in seconds. Zero for every
         # caller that does not know (which is every caller on the old
@@ -65,11 +78,22 @@ class _Medium:
         # (my hold is still good) from "somebody else keyed up".
         self.ack_seq: int = 0
 
-    def hold_for(self, emitter_id: str) -> float:
+    def hold_for(self, emitter_id: str, burst: object | None = None) -> float:
         """Seconds still owed before ``emitter_id`` may key up, or 0."""
-        if self.last_emitter is None or self.last_emitter == emitter_id:
+        if self.last_emitter is None:
             return 0.0
-        quiet = max(EMITTER_STAGGER_GAP_S, self.last_air)
+        if self.last_emitter == emitter_id:
+            if (
+                not self.hold_same_emitter
+                or self.last_air <= 0
+                or (burst is not None and burst is self.last_burst)
+            ):
+                return 0.0
+            # Only the air matters on the same transmitter: the stagger
+            # constant is for two emitters keying up over each other.
+            quiet = self.last_air
+        else:
+            quiet = max(EMITTER_STAGGER_GAP_S, self.last_air)
         return max(0.0, quiet - (time.monotonic() - self.last_ack))
 
 
@@ -79,7 +103,7 @@ _media: dict[str, _Medium] = {}
 def _gate(medium: str) -> _Medium:
     gate = _media.get(medium)
     if gate is None:
-        gate = _media[medium] = _Medium()
+        gate = _media[medium] = _Medium(hold_same_emitter=medium == "rf")
     return gate
 
 
@@ -90,6 +114,7 @@ async def gated_send(
     sender: Callable[[Any, str, Any], Awaitable[None]],
     air_s: float = 0.0,
     medium: str = "ir",
+    burst: object | None = None,
 ) -> None:
     """Send ``ir_cmd`` via ``sender``, staggering emitter changes.
 
@@ -105,12 +130,16 @@ async def gated_send(
 
     ``medium`` picks the gate: ``"ir"`` (the default, every infrared
     caller) or ``"rf"``.
+
+    ``burst`` names the send a call belongs to, when one send takes
+    several calls: calls of one burst never wait on each other on the
+    same transmitter. None, the default, is a send of its own.
     """
     gate = _gate(medium)
     # Wait outside the lock: a hold that can now run to a second and a
     # half must not block a same-emitter send that owes nothing.
     seen = gate.ack_seq
-    wait = gate.hold_for(emitter_id)
+    wait = gate.hold_for(emitter_id, burst)
     if wait > 0:
         await asyncio.sleep(wait)
     async with gate.lock:
@@ -119,7 +148,7 @@ async def gated_send(
         # slept is still the right one, and sleeping it again would
         # double every stagger on the quiet path.
         if gate.ack_seq != seen:
-            wait = gate.hold_for(emitter_id)
+            wait = gate.hold_for(emitter_id, burst)
             if wait > 0:
                 await asyncio.sleep(wait)
         try:
@@ -130,6 +159,7 @@ async def gated_send(
             gate.last_emitter = emitter_id
             gate.last_ack = time.monotonic()
             gate.last_air = max(0.0, float(air_s or 0.0))
+            gate.last_burst = burst
             gate.ack_seq += 1
 
 

@@ -32,8 +32,9 @@ def _recording_sender(log: list[str]):
 
 @pytest.mark.asyncio
 async def test_same_emitter_passes_without_stagger():
-    """Back-to-back sends on ONE emitter never sleep -- the device queues
-    its own bursts and SEND_REPEAT_GAP paces whole-frame repeats."""
+    """Back-to-back infrared sends on ONE emitter never sleep: SEND_REPEAT_GAP
+    and the spaced send pace whole-frame repeats. (The radio gate holds a
+    same-transmitter send for planned air; test_tx_gate_same_transmitter.)"""
     sent: list[str] = []
     sleeps: list[float] = []
 
