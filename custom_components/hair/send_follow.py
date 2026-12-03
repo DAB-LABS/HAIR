@@ -43,12 +43,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from .send_signal import DeviceSent
+from .send_signal import ORIGIN_AFTER_OFF, ORIGIN_ENTITY, DeviceSent
 
 TURN_ON = "turn_on"
 TURN_OFF = "turn_off"
 POWER_TOGGLE = "power_toggle"
 SPEED_CYCLE = "speed_cycle"
+
+
+def follows(sent: DeviceSent) -> bool:
+    """Should an entity follow this send?
+
+    Not its own (``ORIGIN_ENTITY``): its setter already wrote the state.
+    Not an after-off second press (``ORIGIN_AFTER_OFF``): the entity
+    wrote off after the first, and a toggle sent twice must stay off.
+    """
+    return sent.origin not in (ORIGIN_ENTITY, ORIGIN_AFTER_OFF)
 
 
 def mapped_keys(device: Any, sent: DeviceSent) -> frozenset[str]:

@@ -19,7 +19,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .const import DOMAIN, DeviceType
 from .models import COVER_DEVICE_CLASSES, EntityConfig, IRDevice
 from .remote_state import RemoteStateMixin, register_remote_platform
-from .send_follow import mapped_keys, one_of
+from .send_follow import follows, mapped_keys, one_of
 from .send_signal import ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
 
 _LOGGER = logging.getLogger(__name__)
@@ -191,7 +191,7 @@ class HAIRCoverEntity(RestoreEntity, CoverEntity):
         open or closed, as this entity's own setters land. ``stop_cover``
         moves nothing, and a command mapped to both open and close is a
         contradiction that moves nothing either."""
-        if sent.device_id != self._device.id or sent.origin == ORIGIN_ENTITY:
+        if sent.device_id != self._device.id or not follows(sent):
             return
         keys = mapped_keys(self._device, sent)
         if keys:

@@ -17,6 +17,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from . import pluck
 from .command_templates import get_action_options, get_templates_for_device_type
 from .const import (
+    AFTER_OFF_GAP_MS_MAX,
+    AFTER_OFF_GAP_MS_MIN,
     DEFAULT_CARRIER_FREQUENCY,
     DOMAIN,
     EVENT_SIGNAL_UPDATED,
@@ -69,6 +71,7 @@ from .models import (
     is_on_off_entity,
     is_rf,
     max_power_settle_s,
+    valid_after_off_gap_ms,
     valid_fan_speed_steps,
 )
 from .paste_medium import MEDIUM_EITHER, medium_of, timings_guess
@@ -417,6 +420,11 @@ async def _device_full(
     full["power_is_toggle"] = device_toggles_power(device)
     full["command_count"] = len(device.commands)
     full["ha_device_id"] = _ha_device_id(hass, device)
+    # The after-off command's picked name no longer resolves, so the
+    # device's own Off goes out instead; the settings dialog says so.
+    from .after_off import picked_command_gone
+
+    full["after_off_command_gone"] = picked_command_gone(device)
     # The matrix summary rides the full payload (owner ruling
     # 2026-07-28) so the device page renders its state-matrix card
     # without a second round trip. Loading goes through the manager's
@@ -968,6 +976,12 @@ def _cover_device_class_error(msg: dict[str, Any]) -> str | None:
     # GH #323: a matrix device with its own "on" code sends it before a
     # state when the unit is believed off.
     vol.Optional("wake_with_on"): bool,
+    # The after-off command (after_off.py): a second command after Off.
+    # The command is a name on this device, or None for the device's own
+    # Off; both are checked in the handler before anything is written.
+    vol.Optional("after_off"): bool,
+    vol.Optional("after_off_command"): vol.Any(str, None),
+    vol.Optional("after_off_gap_ms"): int,
 })
 @websocket_api.async_response
 async def ws_update_device(
@@ -1025,6 +1039,26 @@ async def ws_update_device(
             "invalid_format",
             "speed_cycle_turn_on must be one of "
             + ", ".join(SPEED_CYCLE_TURN_ON_CHOICES),
+        )
+        return
+
+    if "after_off_gap_ms" in msg and not valid_after_off_gap_ms(
+        msg["after_off_gap_ms"]
+    ):
+        connection.send_error(
+            msg["id"],
+            "invalid_format",
+            f"after_off_gap_ms must be from {AFTER_OFF_GAP_MS_MIN} to "
+            f"{AFTER_OFF_GAP_MS_MAX}",
+        )
+        return
+    if msg.get("after_off_command") and (
+        device.get_command_by_name(msg["after_off_command"]) is None
+    ):
+        connection.send_error(
+            msg["id"],
+            "invalid_format",
+            "after_off_command must be one of this device's commands",
         )
         return
 
@@ -1146,6 +1180,16 @@ async def ws_update_device(
         config.cover_device_class = msg["cover_device_class"]
     if "wake_with_on" in msg:
         config.wake_with_on = msg["wake_with_on"]
+    if "after_off" in msg:
+        config.after_off = msg["after_off"]
+    if "after_off_command" in msg:
+        # Stored by the command's own spelling, so the rename cascade's
+        # casefold match and the settings picker agree.
+        picked = msg["after_off_command"]
+        command = device.get_command_by_name(picked) if picked else None
+        config.after_off_command = command.name if command is not None else None
+    if "after_off_gap_ms" in msg:
+        config.after_off_gap_ms = msg["after_off_gap_ms"]
 
     await manager.async_update_device(device)
     connection.send_result(msg["id"], await _device_full(hass, device))

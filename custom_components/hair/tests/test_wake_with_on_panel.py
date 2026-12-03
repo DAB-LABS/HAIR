@@ -2,9 +2,10 @@
 source, so it runs without the frontend toolchain.
 
 The tick shows only for a matrix whose file has an "on" code, and not
-while "This device has one Power button" is ticked. The card is two
-groups, "How the unit turns on" and "Power state", for a matrix device;
-any other device shows the source alone, as before.
+while "This device has one Power button" is ticked. A matrix device's
+card opens with "How the unit turns on"; every device then has "How the
+unit turns off" (the after-off command, test_after_off_panel.py) and
+"Power state".
 """
 from __future__ import annotations
 

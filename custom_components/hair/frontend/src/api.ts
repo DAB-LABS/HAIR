@@ -187,6 +187,11 @@ export class HairApi {
             cover_device_class: CoverDeviceClass | null;
             // GH #323: send the file's "on" before a state from off.
             wake_with_on: boolean;
+            // The after-off command. A null command is the device's own
+            // Off; the gap is whole milliseconds, 200 to 5000.
+            after_off: boolean;
+            after_off_command: string | null;
+            after_off_gap_ms: number;
         }>,
     ): Promise<IRDevice> {
         return this.hass.connection.sendMessagePromise<IRDevice>({

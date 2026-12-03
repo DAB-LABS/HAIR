@@ -73,6 +73,7 @@ import {
     coverClassShown,
 } from "./cover-class.js";
 import { renderCoverClassField } from "./ir-cover-class-field.js";
+import { afterOffGapMsForSave, afterOffGapShown } from "./after-off-settings.js";
 import {
     MAX_SPEED_STEPS,
     MIN_SPEED_STEPS,
@@ -178,6 +179,11 @@ export class IrDeviceSettingsDialog extends LitElement {
     // GH #323: a matrix with its own "on" code sends it before a state
     // from off. Absent in the stored config reads as ticked.
     @state() private _wakeWithOn = true;
+    // The after-off command: on, the picked command ("" is the device's
+    // own Off) and the gap in seconds, as typed.
+    @state() private _afterOff = false;
+    @state() private _afterOffCommand = "";
+    @state() private _afterOffGap = "1";
     @state() private _modes: Record<string, PinMode> = {};
     @state() private _busy = false;
     @state() private _error: string | null = null;
@@ -192,6 +198,14 @@ export class IrDeviceSettingsDialog extends LitElement {
     firstUpdated(): void {
         this._powerToggles = this.device.power_toggles === true;
         this._wakeWithOn = this.device.entity_config?.wake_with_on !== false;
+        const afterOff = this.device.entity_config;
+        this._afterOff = afterOff?.after_off === true;
+        // A picked command that is gone reads as the device's Off, which
+        // is what goes out; the line under the picker says so.
+        this._afterOffCommand = this.device.after_off_command_gone
+            ? ""
+            : (afterOff?.after_off_command ?? "");
+        this._afterOffGap = afterOffGapShown(afterOff?.after_off_gap_ms);
         this._modes = Object.fromEntries(
             this._pinningRemotes().map((r) => [r.id, pinModeOf(r, this.device.id)]),
         );
@@ -380,6 +394,11 @@ export class IrDeviceSettingsDialog extends LitElement {
         }
         if (this.device.matrix?.has_on) {
             patch.wake_with_on = this._wakeWithOn;
+        }
+        if (sections.includes("power")) {
+            patch.after_off = this._afterOff;
+            patch.after_off_command = this._afterOffCommand || null;
+            patch.after_off_gap_ms = afterOffGapMsForSave(this._afterOffGap);
         }
         if (sections.includes("climate")) {
             patch.temperature_sensor_entity_id = this._temperatureChoice || null;
@@ -610,17 +629,104 @@ export class IrDeviceSettingsDialog extends LitElement {
                                 `
                               : ""}
                       </section>
-                      <h4 class="power-group-head power-group-divided">
-                          ${t("devsettings.power_group_state")}
-                      </h4>
                   `
                 : ""}
+            ${this._renderAfterOff()}
+            <h4 class="power-group-head power-group-divided">
+                ${t("devsettings.power_group_state")}
+            </h4>
             <ir-power-source-section
                 .hass=${this.hass}
                 .source=${this.device}
                 .busy=${this._busy}
                 @power-source-change=${() => this.requestUpdate()}
             ></ir-power-source-section>
+        `;
+    }
+
+    /** How the unit turns off: the after-off command. A Device's
+     * setting, so it is never greyed for a pinned Remote; presses a
+     * pinned Remote relays are sent once, as heard, and the line under
+     * the checkbox says so. */
+    private _renderAfterOff() {
+        const pinned = this._pinningRemotes().length > 0;
+        const gone =
+            this.device.after_off_command_gone === true && this._afterOffCommand === "";
+        return html`
+            <section class="settings-section section-power power-group after-off-group">
+                <h4 class="power-group-head">
+                    ${t("devsettings.power_group_turns_off")}
+                </h4>
+                <label class="check-row">
+                    <input
+                        type="checkbox"
+                        class="after-off"
+                        .checked=${this._afterOff}
+                        @change=${(e: Event) =>
+                            (this._afterOff = (e.target as HTMLInputElement).checked)}
+                        ?disabled=${this._busy}
+                    />
+                    <span>${t("devsettings.after_off_label")}</span>
+                </label>
+                <p class="section-explainer">${t("devsettings.after_off_help")}</p>
+                ${pinned
+                    ? html`<p class="section-explainer after-off-pinned">
+                          ${t("devsettings.after_off_pinned")}
+                      </p>`
+                    : ""}
+                ${this._afterOff
+                    ? html`
+                          <div class="field">
+                              <label>${t("devsettings.after_off_command")}</label>
+                              <div class="select-wrap">
+                                  <select
+                                      class="after-off-command"
+                                      .value=${this._afterOffCommand}
+                                      @change=${(e: Event) =>
+                                          (this._afterOffCommand = (
+                                              e.target as HTMLSelectElement
+                                          ).value)}
+                                      ?disabled=${this._busy}
+                                  >
+                                      <option value="" ?selected=${this._afterOffCommand === ""}>
+                                          ${t("devsettings.after_off_default")}
+                                      </option>
+                                      ${this.device.commands.map(
+                                          (c) => html`<option
+                                              value=${c.name}
+                                              ?selected=${this._afterOffCommand === c.name}
+                                          >
+                                              ${c.name}
+                                          </option>`,
+                                      )}
+                                  </select>
+                                  <span class="select-chevron" aria-hidden="true"></span>
+                              </div>
+                          </div>
+                          ${gone
+                              ? html`<p class="section-explainer after-off-gone">
+                                    ${t("devsettings.after_off_gone")}
+                                </p>`
+                              : ""}
+                          <div class="field">
+                              <label>${t("devsettings.after_off_gap")}</label>
+                              <input
+                                  type="number"
+                                  class="after-off-gap"
+                                  min="0.2"
+                                  max="5"
+                                  step="0.1"
+                                  .value=${this._afterOffGap}
+                                  @input=${(e: Event) =>
+                                      (this._afterOffGap = (
+                                          e.target as HTMLInputElement
+                                      ).value)}
+                                  ?disabled=${this._busy}
+                              />
+                          </div>
+                      `
+                    : ""}
+            </section>
         `;
     }
 

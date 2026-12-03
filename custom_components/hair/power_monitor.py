@@ -118,7 +118,7 @@ from .remote_state import (
     remote_power_eligible,
 )
 from .send_follow import keys_for_trigger
-from .send_signal import ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
+from .send_signal import ORIGIN_AFTER_OFF, ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
 from .storage import HAIRStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -507,6 +507,10 @@ class PowerMonitor:
     @callback
     def _on_device_sent(self, sent: DeviceSent) -> None:
         """Open a window for a landed send to a watched device."""
+        if sent.origin == ORIGIN_AFTER_OFF:
+            # The after-off command's second press: the first send's
+            # window, and the "off" it expects, stand.
+            return
         device_id = sent.device_id
         if device_id not in self._unsub:
             # No sensor, so nothing to hold back.

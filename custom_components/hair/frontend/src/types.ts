@@ -867,6 +867,12 @@ export interface EntityConfig {
     // GH #323: a matrix AC with its own "on" code sends it before a
     // state from off. Absent means on; the backend writes it only off.
     wake_with_on?: boolean;
+    // The after-off command: a second command after Off, for a unit
+    // that asks to confirm. Each is absent while it is the default
+    // (off; the device's own Off; 1000 ms).
+    after_off?: boolean;
+    after_off_command?: string | null;
+    after_off_gap_ms?: number;
 }
 
 /** Where a fan whose speed cycle has no off lands when turned on. */
@@ -1123,6 +1129,8 @@ export interface IRDevice {
     // pins treat a heard power press. Both on full payloads only.
     power_toggles?: boolean;
     power_is_toggle?: boolean;
+    // The after-off command's picked name is gone; Off goes out instead.
+    after_off_command_gone?: boolean;
     // Exit-to-entity (exit-to-entity-link.md): the HA device-registry
     // id this IR device resolves to, null when it has no registry
     // entry (no entities yet). The detail header's go-to-HA glyph

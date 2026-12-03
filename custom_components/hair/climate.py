@@ -44,11 +44,12 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from .after_off import async_after_off
 from .const import DOMAIN, TOGGLE_POWER_ON_GAP_S, CommandSource, DeviceType
 from .matrix_store import SIGNAL_MATRIX_CHANGED
 from .models import IRDevice
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
-from .send_follow import mapped_keys, toggle_already_there, toggles_power
+from .send_follow import follows, mapped_keys, toggle_already_there, toggles_power
 from .send_signal import (
     ORIGIN_ENTITY,
     SIGNAL_DEVICE_SENT,
@@ -553,7 +554,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         """Follow a landed send from anywhere in HAIR."""
         if sent.device_id != self._device.id:
             return
-        if sent.origin == ORIGIN_ENTITY:
+        if not follows(sent):
             # This entity's own service call. Its setter has already
             # written the state it intended, with the exact cell in
             # hand; re-deriving it here would write state twice and let
@@ -1669,12 +1670,16 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         if self._toggle_power:
             # Only when the unit is believed on: off while off would turn
             # it on (GH #183).
+            sent = False
             if self._hvac_mode != HVACMode.OFF:
-                await self._async_send_power_code("off")
+                sent = await self._async_send_power_code("off")
             self._capture_active_mode()
             self._hvac_mode = HVACMode.OFF
             self.async_write_ha_state()
+            if sent:
+                await self._after_off(resend=self._async_resend_power_off)
             return
+        sent = False
         if self._matrix is None:
             _LOGGER.warning(
                 "Climate matrix for %s is not loaded; nothing sent",
@@ -1687,9 +1692,35 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                 power="off", origin=ORIGIN_ENTITY,
             )
             self._matrix_cell = name
+            sent = True
         self._capture_active_mode()
         self._hvac_mode = HVACMode.OFF
         self.async_write_ha_state()
+        if sent:
+            await self._after_off(resend=self._async_resend_off_cell)
+
+    async def _async_resend_off_cell(self, origin: str) -> bool:
+        """The matrix's Off again, for the after-off command: the device
+        has no Off command row, its Off is the file's off code."""
+        if self._matrix is None:
+            return False
+        await self._manager.async_send_matrix_cell(
+            self._device.id, state_display_name("off"), self._matrix.off,
+            power="off", origin=origin,
+        )
+        return True
+
+    async def _async_resend_power_off(self, origin: str) -> bool:
+        """A toggle unit's one power code again, for the after-off
+        command (GH #183's code, sent to reach off)."""
+        m = self._matrix
+        if m is None:
+            return False
+        await self._manager.async_send_matrix_cell(
+            self._device.id, state_display_name("off"), m.on or m.off,
+            power="off", origin=origin,
+        )
+        return True
 
     def _first_matrix_hvac_mode(self) -> HVACMode:
         """The on-state to display after a bare power-on.
@@ -1723,11 +1754,14 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             self.async_write_ha_state()
             return
         if hvac_mode == HVACMode.OFF:
+            sent = False
             if not self._toggle_already_there(("turn_off", "power_toggle"), False):
-                await self._send("turn_off", "power_toggle")
+                sent = await self._send("turn_off", "power_toggle")
             self._capture_active_mode()
             self._hvac_mode = HVACMode.OFF
             self.async_write_ha_state()
+            if sent:
+                await self._after_off()
             return
 
         feature = HVAC_MODE_TO_FEATURE.get(hvac_mode)
@@ -1954,11 +1988,14 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         if self._matrix_mode:
             await self._async_matrix_off()
             return
+        sent = False
         if not self._toggle_already_there(("turn_off", "power_toggle"), False):
-            await self._send("turn_off", "power_toggle")
+            sent = await self._send("turn_off", "power_toggle")
         self._capture_active_mode()
         self._hvac_mode = HVACMode.OFF
         self.async_write_ha_state()
+        if sent:
+            await self._after_off()
 
     def _toggle_already_there(self, keys: tuple[str, ...], want_on: bool) -> bool:
         """Preset mode: would the power press for ``keys`` toggle the unit
@@ -1997,6 +2034,12 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         self._unsubscribe_sensors()
         self._subscribe_sensors()
         self.async_write_ha_state()
+
+    async def _after_off(self, **kwargs: Any) -> None:
+        """The after-off command, once this entity's own Off went out
+        (``after_off.async_after_off``). A typed Remote's entity
+        overrides it to send nothing (``RemoteStateMixin``)."""
+        await async_after_off(self._manager, self._device, **kwargs)
 
     async def _send(self, *feature_keys: str) -> bool:
         mapping = self._device.entity_config.command_mapping
