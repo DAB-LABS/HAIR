@@ -157,6 +157,10 @@ const TRAY_UP =
 const TRAY_DOWN =
     "M2 12H4V17H20V12H22V17C22 18.11 21.11 19 20 19H4C2.9 19 2 18.11 2 17V12M12 15L17.55 9.54L16.13 8.13L13 11.25V2H11V11.25L7.88 8.13L6.46 9.55L12 15Z";
 
+/** The mark at the end of a row that opens somewhere (@mdi/js 7.4.47
+ *  chevron-right). */
+const CHEVRON_RIGHT = "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z";
+
 type SplitGroup = "emitters" | "receivers";
 
 /** Where a row's link goes: the card to open and the row inside it. */
@@ -654,8 +658,23 @@ export class IrMirror extends LitElement {
      *  is not a link. */
     private _commandLink(sig: UnknownSignal, deviceSend: string | null): RowLink | null {
         if (!deviceSend) return null;
+        // A group or a sequence sent from a Device puts its own name in
+        // front ("Grouped signal: Candles / Off", "On + Flicker: Candles
+        // / On"), so the label is tried whole and after each ": ".
+        const labels = [deviceSend];
+        for (let i = deviceSend.indexOf(": "); i >= 0; i = deviceSend.indexOf(": ", i + 2)) {
+            labels.push(deviceSend.slice(i + 2));
+        }
+        for (const label of labels) {
+            const link = this._linkFor(sig, label);
+            if (link) return link;
+        }
+        return null;
+    }
+
+    private _linkFor(sig: UnknownSignal, label: string): RowLink | null {
         const hit = (sig.assigned_to ?? []).find(
-            (a) => `${a.device_name} / ${a.command_name}` === deviceSend,
+            (a) => `${a.device_name} / ${a.command_name}` === label,
         );
         if (hit) {
             return {
@@ -670,7 +689,7 @@ export class IrMirror extends LitElement {
         // The Device's name is the label up to its first " / "; a
         // longer name that itself holds " / " is matched whole.
         const named = this._hairDevices.filter(
-            (d) => deviceSend === d.name || deviceSend.startsWith(`${d.name} / `),
+            (d) => label === d.name || label.startsWith(`${d.name} / `),
         );
         if (named.length === 0) return null;
         // The longest name wins, so "A / B" beats "A" for "A / B / On".
@@ -1541,7 +1560,7 @@ export class IrMirror extends LitElement {
                               e.preventDefault();
                               this._navigate(link);
                           }}
-                          >${inner}</a
+                          >${inner}<svg class="go" viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${CHEVRON_RIGHT} />`}</svg></a
                       >`
                     : html`<div class="mrow-link">${inner}</div>`}
                     <span class="mrow-btns">
@@ -2010,6 +2029,17 @@ export class IrMirror extends LitElement {
             .chip.split.on {
                 --split-fg: var(--tone);
             }
+            /* Off is off at a glance: a grey dot,
+               no green edge, and a hover that only brightens the grey.
+               An on pill keeps the shared green hover. */
+            .chip.split:not(.on) .dot {
+                background: color-mix(in srgb, var(--secondary-text-color) 55%, transparent);
+            }
+            .chip.split.filter:not(.on):hover:not(:disabled) {
+                border-color: color-mix(in srgb, var(--secondary-text-color) 70%, transparent);
+                color: var(--primary-text-color);
+                --split-fg: var(--primary-text-color);
+            }
             .split-body {
                 display: inline-flex;
                 align-items: center;
@@ -2178,9 +2208,26 @@ export class IrMirror extends LitElement {
                             background 400ms ease;
             }
             /* Only a row that goes somewhere answers the pointer, so a
-               row with nowhere to go reads as plain, not broken. */
+               row with nowhere to go reads as plain, not broken: the
+               link's card lifts its edge and lights its chevron on
+               hover; a plain row does nothing at all. */
             .mrow.linked:hover {
                 background: var(--secondary-background-color);
+                border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color));
+            }
+            /* The chevron at the end of a link, faint at rest, so a
+               link reads as one before the pointer reaches it. */
+            .mrow-link .go {
+                flex: none;
+                width: 18px;
+                height: 18px;
+                margin-left: -4px;
+                fill: color-mix(in srgb, var(--secondary-text-color) 55%, transparent);
+                transition: fill 140ms ease, transform 140ms ease;
+            }
+            .mrow.linked:hover .go {
+                fill: var(--primary-color);
+                transform: translateX(2px);
             }
             /* The silver bloom a send makes while you watch: the WHOLE
                card glows and fades (owner bench note -- the old left-edge
@@ -2440,6 +2487,11 @@ export class IrMirror extends LitElement {
                 }
                 .mrow-hint {
                     grid-column: 2 / -1;
+                }
+                /* No column for it in the phone grid; the dotted name
+                   still marks the link. */
+                .mrow-link .go {
+                    display: none;
                 }
                 .mrow-btns {
                     grid-area: btns;

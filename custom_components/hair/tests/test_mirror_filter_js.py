@@ -364,11 +364,30 @@ class TestSourcePins:
 
     def test_a_send_links_to_its_device_when_the_command_is_not_known(self):
         src = _src("ir-mirror.ts")
-        body = src[src.index("    private _commandLink("):src.index("    /** One heard row:")]
+        body = src[src.index("    private _linkFor("):src.index("    /** One heard row:")]
         assert "focus: hit.command_id," in body
         assert "focus: null," in body
         assert 'if (best.length !== 1) return null; // two Devices share the name' in body
         assert "this._focusRowId = e.detail.focus ?? FOCUS_CARD;" in _src("ha-panel-ir-devices.ts")
+
+    def test_an_off_pill_looks_off_and_its_hover_stays_grey(self):
+        src = _src("ir-mirror.ts")
+        dot = src[src.index(".chip.split:not(.on) .dot {"):]
+        assert "secondary-text-color" in dot[: dot.index("}")]
+        hover = src[src.index(".chip.split.filter:not(.on):hover:not(:disabled) {"):]
+        hover = hover[: hover.index("}")]
+        assert "--tone" not in hover and "secondary-text-color" in hover
+
+    def test_a_link_shows_a_chevron_and_a_plain_row_does_not(self):
+        src = _src("ir-mirror.ts")
+        assert '>${inner}<svg class="go"' in src
+        assert '<div class="mrow-link">${inner}</div>' in src
+        assert ".mrow.linked:hover .go {" in src
+
+    def test_a_group_or_sequence_send_links_to_its_device(self):
+        src = _src("ir-mirror.ts")
+        body = src[src.index("    private _commandLink("):src.index("    private _linkFor(")]
+        assert 'deviceSend.indexOf(": ")' in body
 
     def test_the_glyph_greys_are_custom_properties(self):
         src = _src("ir-mirror.ts")

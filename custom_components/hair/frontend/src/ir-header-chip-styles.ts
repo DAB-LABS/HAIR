@@ -432,7 +432,7 @@ export const SPLIT_CHECK = "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21
 export const splitCaretStyles = css`
     /* The caret half of the split chip: the chip's own colours,
        behind a thin divider. Visibly just the arrow plus 2px each
-       side (owner bench, 2026-10-21); the ::before below is the
+       side, as the bench asked; the ::before below is the
        24 by 24px hit area a thumb needs. */
     .caret-btn {
         position: relative;
