@@ -73,7 +73,12 @@ import {
     coverClassShown,
 } from "./cover-class.js";
 import { renderCoverClassField } from "./ir-cover-class-field.js";
-import { afterOffGapMsForSave, afterOffGapShown } from "./after-off-settings.js";
+import {
+    AFTER_OFF_GAP_DEFAULT_MS,
+    afterOffGapChoices,
+    secondsLabel,
+    sentenceParts,
+} from "./after-off-settings.js";
 import {
     MAX_SPEED_STEPS,
     MIN_SPEED_STEPS,
@@ -180,10 +185,10 @@ export class IrDeviceSettingsDialog extends LitElement {
     // from off. Absent in the stored config reads as ticked.
     @state() private _wakeWithOn = true;
     // The after-off command: on, the picked command ("" is the device's
-    // own Off) and the gap in seconds, as typed.
+    // own Off) and the wait in milliseconds, one of the dropdown's.
     @state() private _afterOff = false;
     @state() private _afterOffCommand = "";
-    @state() private _afterOffGap = "1";
+    @state() private _afterOffGapMs = AFTER_OFF_GAP_DEFAULT_MS;
     @state() private _modes: Record<string, PinMode> = {};
     @state() private _busy = false;
     @state() private _error: string | null = null;
@@ -205,7 +210,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._afterOffCommand = this.device.after_off_command_gone
             ? ""
             : (afterOff?.after_off_command ?? "");
-        this._afterOffGap = afterOffGapShown(afterOff?.after_off_gap_ms);
+        this._afterOffGapMs = afterOff?.after_off_gap_ms ?? AFTER_OFF_GAP_DEFAULT_MS;
         this._modes = Object.fromEntries(
             this._pinningRemotes().map((r) => [r.id, pinModeOf(r, this.device.id)]),
         );
@@ -398,7 +403,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         if (sections.includes("power")) {
             patch.after_off = this._afterOff;
             patch.after_off_command = this._afterOffCommand || null;
-            patch.after_off_gap_ms = afterOffGapMsForSave(this._afterOffGap);
+            patch.after_off_gap_ms = this._afterOffGapMs;
         }
         if (sections.includes("climate")) {
             patch.temperature_sensor_entity_id = this._temperatureChoice || null;
@@ -644,20 +649,27 @@ export class IrDeviceSettingsDialog extends LitElement {
         `;
     }
 
-    /** How the unit turns off: the after-off command. A Device's
-     * setting, so it is never greyed for a pinned Remote; presses a
-     * pinned Remote relays are sent once, as heard, and the line under
-     * the checkbox says so. */
+    /** How the unit turns off: the after-off command, as one sentence
+     * in line with its checkbox, "Send [command] [seconds] seconds after
+     * Off". The sentence is one translated template, so each locale puts
+     * the two dropdowns where its grammar wants them; they are greyed
+     * while the box is unticked. A Device's setting, so it is never
+     * greyed for a pinned Remote; presses a pinned Remote relays are sent
+     * once, as heard, and the line under it says so. */
     private _renderAfterOff() {
         const pinned = this._pinningRemotes().length > 0;
         const gone =
             this.device.after_off_command_gone === true && this._afterOffCommand === "";
+        const slots: Record<string, unknown> = {
+            command: this._renderAfterOffCommand(),
+            seconds: this._renderAfterOffGap(),
+        };
         return html`
             <section class="settings-section section-power power-group after-off-group">
                 <h4 class="power-group-head">
                     ${t("devsettings.power_group_turns_off")}
                 </h4>
-                <label class="check-row">
+                <label class="check-row after-off-row">
                     <input
                         type="checkbox"
                         class="after-off"
@@ -666,7 +678,13 @@ export class IrDeviceSettingsDialog extends LitElement {
                             (this._afterOff = (e.target as HTMLInputElement).checked)}
                         ?disabled=${this._busy}
                     />
-                    <span>${t("devsettings.after_off_label")}</span>
+                    <span class="after-off-sentence">
+                        ${sentenceParts(t("devsettings.after_off_sentence")).map((part) =>
+                            "slot" in part
+                                ? (slots[part.slot] ?? "")
+                                : html`<span>${part.text}</span>`,
+                        )}
+                    </span>
                 </label>
                 <p class="section-explainer">${t("devsettings.after_off_help")}</p>
                 ${pinned
@@ -674,60 +692,66 @@ export class IrDeviceSettingsDialog extends LitElement {
                           ${t("devsettings.after_off_pinned")}
                       </p>`
                     : ""}
-                ${this._afterOff
-                    ? html`
-                          <div class="field">
-                              <label>${t("devsettings.after_off_command")}</label>
-                              <div class="select-wrap">
-                                  <select
-                                      class="after-off-command"
-                                      .value=${this._afterOffCommand}
-                                      @change=${(e: Event) =>
-                                          (this._afterOffCommand = (
-                                              e.target as HTMLSelectElement
-                                          ).value)}
-                                      ?disabled=${this._busy}
-                                  >
-                                      <option value="" ?selected=${this._afterOffCommand === ""}>
-                                          ${t("devsettings.after_off_default")}
-                                      </option>
-                                      ${this.device.commands.map(
-                                          (c) => html`<option
-                                              value=${c.name}
-                                              ?selected=${this._afterOffCommand === c.name}
-                                          >
-                                              ${c.name}
-                                          </option>`,
-                                      )}
-                                  </select>
-                                  <span class="select-chevron" aria-hidden="true"></span>
-                              </div>
-                          </div>
-                          ${gone
-                              ? html`<p class="section-explainer after-off-gone">
-                                    ${t("devsettings.after_off_gone")}
-                                </p>`
-                              : ""}
-                          <div class="field">
-                              <label>${t("devsettings.after_off_gap")}</label>
-                              <input
-                                  type="number"
-                                  class="after-off-gap"
-                                  min="0.2"
-                                  max="5"
-                                  step="0.1"
-                                  .value=${this._afterOffGap}
-                                  @input=${(e: Event) =>
-                                      (this._afterOffGap = (
-                                          e.target as HTMLInputElement
-                                      ).value)}
-                                  ?disabled=${this._busy}
-                              />
-                          </div>
-                      `
+                ${gone
+                    ? html`<p class="section-explainer after-off-gone">
+                          ${t("devsettings.after_off_gone")}
+                      </p>`
                     : ""}
             </section>
         `;
+    }
+
+    /** The sentence's first dropdown: the device's own Off first and by
+     * default, then every command by name. */
+    private _renderAfterOffCommand() {
+        return html`<span class="select-wrap after-off-select">
+            <select
+                class="after-off-command"
+                .value=${this._afterOffCommand}
+                @change=${(e: Event) =>
+                    (this._afterOffCommand = (e.target as HTMLSelectElement).value)}
+                ?disabled=${this._busy || !this._afterOff}
+            >
+                <option value="" ?selected=${this._afterOffCommand === ""}>
+                    ${t("devsettings.after_off_default")}
+                </option>
+                ${this.device.commands.map(
+                    (c) => html`<option
+                        value=${c.name}
+                        ?selected=${this._afterOffCommand === c.name}
+                    >
+                        ${c.name}
+                    </option>`,
+                )}
+            </select>
+            <span class="select-chevron" aria-hidden="true"></span>
+        </span>`;
+    }
+
+    /** The sentence's second dropdown: the wait, in seconds. */
+    private _renderAfterOffGap() {
+        const stored = this.device.entity_config?.after_off_gap_ms;
+        return html`<span class="select-wrap after-off-select">
+            <select
+                class="after-off-gap"
+                .value=${String(this._afterOffGapMs)}
+                @change=${(e: Event) =>
+                    (this._afterOffGapMs = Number(
+                        (e.target as HTMLSelectElement).value,
+                    ))}
+                ?disabled=${this._busy || !this._afterOff}
+            >
+                ${afterOffGapChoices(stored).map(
+                    (ms) => html`<option
+                        value=${String(ms)}
+                        ?selected=${this._afterOffGapMs === ms}
+                    >
+                        ${secondsLabel(ms)}
+                    </option>`,
+                )}
+            </select>
+            <span class="select-chevron" aria-hidden="true"></span>
+        </span>`;
     }
 
     /**
@@ -1051,6 +1075,32 @@ export class IrDeviceSettingsDialog extends LitElement {
             ha-alert {
                 display: block;
                 margin: 8px 0;
+            }
+            /* The after-off sentence: words and two dropdowns in line
+             * with the checkbox, wrapping on a narrow dialog. The box
+             * stays by the first line when it wraps. */
+            /* Two classes, to win over the card's shared .check-row,
+             * which centres its box and comes later in the styles. */
+            .check-row.after-off-row {
+                align-items: flex-start;
+            }
+            .check-row.after-off-row > input {
+                margin-top: 11px;
+            }
+            .after-off-sentence {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 6px 8px;
+                min-width: 0;
+            }
+            .after-off-select {
+                display: inline-block;
+                max-width: 100%;
+            }
+            .after-off-select select {
+                width: auto;
+                max-width: 100%;
             }
             /* Destructive alone on the left, constructive pair on the
              * right, with a growing spacer between (punch list item
