@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Fan can run forward and in reverse. Map Direction Forward and Direction Reverse, or one Direction Toggle, or a reverse code for each speed (Speed 1 (Reverse) and so on) for a remote whose speed buttons carry their direction, such as a Summer/Winter ceiling fan remote. The fan card then shows Home Assistant's direction control, a speed goes out in the direction the fan runs, and a direction or reverse speed pressed on the handset moves the card too. A typed Fan Remote follows direction the same way. Names like "Winter Fan Speed 3", "Summer Mode" and "Reverse" map by themselves on a Fan. Thanks @exactmike (#349).
+
 ## [1.6.0] - 2026-12-02 -- Press and Hold
 
 ### Added

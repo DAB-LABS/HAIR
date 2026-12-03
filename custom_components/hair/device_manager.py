@@ -97,6 +97,23 @@ AUTO_MAP_RULES: dict[str, str] = {
     "speed 9": "speed_9",
     "speed 10": "speed_10",
     "oscillate": "oscillate",
+    # Fan direction (GH #349): the action labels themselves, so every
+    # locale's rendering of them maps too (vocabulary.py). A bare
+    # "Forward" or "Reverse" is a media button here; on a fan it is
+    # read by ``_FAN_NAMES`` below.
+    "direction forward": "direction_forward",
+    "direction reverse": "direction_reverse",
+    "direction toggle": "direction_toggle",
+    "speed 1 (reverse)": "speed_1_reverse",
+    "speed 2 (reverse)": "speed_2_reverse",
+    "speed 3 (reverse)": "speed_3_reverse",
+    "speed 4 (reverse)": "speed_4_reverse",
+    "speed 5 (reverse)": "speed_5_reverse",
+    "speed 6 (reverse)": "speed_6_reverse",
+    "speed 7 (reverse)": "speed_7_reverse",
+    "speed 8 (reverse)": "speed_8_reverse",
+    "speed 9 (reverse)": "speed_9_reverse",
+    "speed 10 (reverse)": "speed_10_reverse",
     "swing toggle": "swing_toggle",
     "timer": "timer",
     # Light
@@ -183,12 +200,56 @@ _SCREEN_NAMES: dict[str, str] = {
 }
 
 
+# Names that mean direction only on a fan (GH #349). The shared table
+# leaves "Forward" and "Reverse" out, because on a media player they are
+# transport buttons. A bare "Reverse" is the one button that reverses;
+# the Mode switch on a Summer/Winter remote sends an absolute code.
+_FAN_NAMES: dict[str, str] = {
+    "reverse": "direction_toggle",
+    "forward": "direction_forward",
+    "forward mode": "direction_forward",
+    "reverse mode": "direction_reverse",
+    "summer mode": "direction_forward",
+    "winter mode": "direction_reverse",
+}
+
+# A fan speed that names its direction: "Winter Fan Speed 3", "Summer
+# Speed 2", "Speed 4 Reverse". Summer and forward are the plain speed;
+# winter and reverse are its reverse twin. English only: the localized
+# table reads whole labels, not patterns.
+_FAN_DIRECTION_SPEED_PATTERN = re.compile(
+    r"(?:(?P<before>summer|winter|forward|reverse)\s+)?(?:fan\s+)?speed\s*:?\s*"
+    r"(?P<n>\d{1,2})(?:\s+\(?(?P<after>summer|winter|forward|reverse)\)?)?",
+    re.IGNORECASE,
+)
+_REVERSE_WORDS = frozenset({"winter", "reverse"})
+
+
+def _fan_feature(name: str) -> str | None:
+    """A fan-only name's action key, or None (GH #349)."""
+    folded = name.casefold().strip()
+    own = _FAN_NAMES.get(folded)
+    if own is not None:
+        return own
+    match = _FAN_DIRECTION_SPEED_PATTERN.fullmatch(folded)
+    if match is None:
+        return None
+    words = [w for w in (match["before"], match["after"]) if w]
+    number = int(match["n"])
+    if len(words) != 1 or not 1 <= number <= 10:
+        return None
+    suffix = "_reverse" if words[0] in _REVERSE_WORDS else ""
+    return f"speed_{number}{suffix}"
+
+
 def auto_map_feature(name: str, device_type: str | None) -> str | None:
     """The action key a command or button NAME maps to, or None.
 
     The one lookup behind auto-map: the English rules, then the
     localized synonyms every shipped locale adds (vocabulary.py), then,
-    on an air conditioner, the "Temp 24" pattern. On a screen, the few
+    on an air conditioner, the "Temp 24" pattern. On a fan, the names
+    and the "Winter Fan Speed 3" pattern that mean direction there
+    first (``_fan_feature``, GH #349). On a screen, the few
     keys that belong to another type's action are translated to the
     cover's own (``_SCREEN_ACTIONS``, ``_SCREEN_NAMES``). Pure, so a
     Device's commands (``DeviceManager._auto_map_command``) and a typed
@@ -198,6 +259,10 @@ def auto_map_feature(name: str, device_type: str | None) -> str | None:
     folded = name.casefold()
     if device_type == DeviceType.SCREEN:
         own = _SCREEN_NAMES.get(folded.strip())
+        if own is not None:
+            return own
+    if device_type == DeviceType.FAN:
+        own = _fan_feature(name)
         if own is not None:
             return own
     feature = AUTO_MAP_RULES.get(folded)

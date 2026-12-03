@@ -346,6 +346,11 @@ _stub("homeassistant.components.fan", {
     # 2026-08-23). Same strings real HA uses.
     "ATTR_PERCENTAGE": "percentage",
     "ATTR_OSCILLATING": "oscillating",
+    # Fan direction (GH #349): fan.py restores and reports it. Same
+    # strings real HA uses.
+    "ATTR_DIRECTION": "direction",
+    "DIRECTION_FORWARD": "forward",
+    "DIRECTION_REVERSE": "reverse",
 })
 
 # --- homeassistant.util.percentage ---

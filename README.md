@@ -382,7 +382,7 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 
 Every device also gets a `remote` entity for arbitrary Pronto codes and a `button` entity for each learned command.
 
-A fan with one button that steps through its speeds gets speed control once that button is mapped to Speed Cycle and the fan's settings say how many speeds it has; HAIR presses it as many times as it takes, and since it counts presses rather than reading the fan, turning the fan off and on lines the count up again. A handset pinned to the fan in the same room should use **Track only** (see [Set up triggers](#set-up-triggers)): the fan hears the press itself, HAIR sends nothing and still counts the step.
+A fan with one button that steps through its speeds gets speed control once that button is mapped to Speed Cycle and the fan's settings say how many speeds it has; HAIR presses it as many times as it takes, and since it counts presses rather than reading the fan, turning the fan off and on lines the count up again. A handset pinned to the fan in the same room should use **Track only** (see [Set up triggers](#set-up-triggers)): the fan hears the press itself, HAIR sends nothing and still counts the step. A ceiling fan that runs in reverse gets Home Assistant's direction control once Direction Forward and Direction Reverse, a Direction Toggle, or reverse speeds (Speed 1 (Reverse) and so on) are mapped.
 
 ### ESPHome hardware
 

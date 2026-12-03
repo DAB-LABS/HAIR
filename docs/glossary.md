@@ -277,6 +277,14 @@ times as it takes to reach the speed you pick. HAIR keeps its own count of
 presses, so a press the fan misses puts it a step out; turning the fan off and
 on lines the count up again.
 
+**Fan direction.** Forward and reverse, for a ceiling fan. A remote with one
+reverse button maps it to Direction Toggle; one with a code each way (a
+Summer/Winter switch, say) maps Direction Forward and Direction Reverse; one
+whose speed buttons carry their direction maps each reverse speed to Speed 1
+(Reverse) and so on. The fan card then has a direction control. HAIR sends a
+speed in the direction the fan runs, and while it runs a direction change sends
+the current speed the other way when that code is mapped.
+
 **Hidden.** A remote in the Sniffer you have put out of the way with the eye
 at the bottom-right corner of its row. It keeps a "hidden" badge, comes back
 with Show hidden, and the open eye restores it. Hiding is not deleting: a
