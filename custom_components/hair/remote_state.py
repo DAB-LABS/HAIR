@@ -104,7 +104,11 @@ REMOTE_TRACKED_KEYS: dict[str, frozenset[str]] = {
     | {"volume_up", "volume_down", "mute", "play", "pause", "stop"},
     DeviceType.FAN: _POWER
     | {"speed_up", "speed_down", "oscillate", "speed_cycle"}
-    | {f"speed_{i}" for i in range(1, 11)},
+    | {f"speed_{i}" for i in range(1, 11)}
+    # Direction (GH #349): tracked from the first version, by the fan's
+    # own rules, as everything else on this list is.
+    | {"direction_forward", "direction_reverse", "direction_toggle"}
+    | {f"speed_{i}_reverse" for i in range(1, 11)},
     # Power Toggle as Fan and Media Player track it (GH #344).
     DeviceType.LIGHT: _POWER,
     DeviceType.SWITCH: _POWER,

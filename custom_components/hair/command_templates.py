@@ -155,6 +155,11 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("speed_down", "Speed Down"),
         ("speed_cycle", "Speed Cycle"),
         ("oscillate", "Oscillate"),
+        # Direction (GH #349): an absolute code each way, or one button
+        # that reverses. Flat, as every other fan action is.
+        ("direction_forward", "Direction Forward"),
+        ("direction_reverse", "Direction Reverse"),
+        ("direction_toggle", "Direction Toggle"),
         ("speed_1", "Speed 1"),
         ("speed_2", "Speed 2"),
         ("speed_3", "Speed 3"),
@@ -165,6 +170,18 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("speed_8", "Speed 8"),
         ("speed_9", "Speed 9"),
         ("speed_10", "Speed 10"),
+        # A remote whose every speed code carries its direction sends
+        # these to run the fan in reverse (GH #349).
+        ("speed_1_reverse", "Speed 1 (Reverse)"),
+        ("speed_2_reverse", "Speed 2 (Reverse)"),
+        ("speed_3_reverse", "Speed 3 (Reverse)"),
+        ("speed_4_reverse", "Speed 4 (Reverse)"),
+        ("speed_5_reverse", "Speed 5 (Reverse)"),
+        ("speed_6_reverse", "Speed 6 (Reverse)"),
+        ("speed_7_reverse", "Speed 7 (Reverse)"),
+        ("speed_8_reverse", "Speed 8 (Reverse)"),
+        ("speed_9_reverse", "Speed 9 (Reverse)"),
+        ("speed_10_reverse", "Speed 10 (Reverse)"),
     ],
     DeviceType.LIGHT: [
         ("turn_on", "On"),

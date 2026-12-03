@@ -130,6 +130,19 @@ NEW = {
 }
 
 # Considered and left out: no key, or more than one button.
+# Fan direction (GH #349): the new action labels, so every locale's
+# rendering of them maps too.
+DIRECTION_349 = {
+    "direction forward": "direction_forward",
+    "direction reverse": "direction_reverse",
+    "direction toggle": "direction_toggle",
+    **{f"speed {i} (reverse)": f"speed_{i}_reverse" for i in range(1, 11)},
+}
+
+# Left out of the shared table, but read on a fan, where they can only
+# mean direction (GH #349). On every other type they still map nothing.
+FAN_ONLY = {"forward": "direction_forward", "reverse": "direction_toggle"}
+
 LEFT_OUT = [
     "exit", "enter", "home", "setup", "info", "channel prev",
     "previous channel", "input hdmi 1", "input tv", "input select",
@@ -165,8 +178,9 @@ class TestTable:
             assert AUTO_MAP_RULES[name] == key, name
 
     def test_the_table_is_exactly_the_old_one_plus_the_new_names(self):
-        assert AUTO_MAP_RULES == {**PINNED_BEFORE, **NEW}
+        assert AUTO_MAP_RULES == {**PINNED_BEFORE, **NEW, **DIRECTION_349}
         assert not set(NEW) & set(PINNED_BEFORE)
+        assert not set(DIRECTION_349) & (set(NEW) | set(PINNED_BEFORE))
 
     def test_every_new_key_is_an_action_some_type_offers(self):
         for name, key in NEW.items():
@@ -188,6 +202,9 @@ class TestNewNames:
     @pytest.mark.parametrize("name", LEFT_OUT)
     def test_left_out_names_stay_unmapped(self, name):
         for device_type in ALL_TYPES:
+            if device_type == DeviceType.FAN and name in FAN_ONLY:
+                assert auto_map_feature(name, device_type) == FAN_ONLY[name]
+                continue
             assert auto_map_feature(name, device_type) is None, name
 
     def test_a_bare_speed_stays_unmapped(self):

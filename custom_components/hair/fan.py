@@ -8,8 +8,11 @@ import time
 from typing import Any
 
 from homeassistant.components.fan import (
+    ATTR_DIRECTION,
     ATTR_OSCILLATING,
     ATTR_PERCENTAGE,
+    DIRECTION_FORWARD,
+    DIRECTION_REVERSE,
     FanEntity,
     FanEntityFeature,
 )
@@ -42,6 +45,16 @@ _LOGGER = logging.getLogger(__name__)
 
 SPEED_COUNT = 10
 SPEED_KEYS = [f"speed_{i}" for i in range(1, SPEED_COUNT + 1)]
+# Fan direction (GH #349). A reverse speed is its forward twin's key with
+# REVERSE_SUFFIX: a remote whose every speed code carries its direction.
+# The absolute codes and the toggle serve a remote with a Mode switch or
+# one reverse button.
+REVERSE_SUFFIX = "_reverse"
+REVERSE_SPEED_KEYS = [f"{key}{REVERSE_SUFFIX}" for key in SPEED_KEYS]
+DIRECTION_FORWARD_KEY = "direction_forward"
+DIRECTION_REVERSE_KEY = "direction_reverse"
+DIRECTION_TOGGLE_KEY = "direction_toggle"
+DIRECTION_KEYS = (DIRECTION_FORWARD_KEY, DIRECTION_REVERSE_KEY, DIRECTION_TOGGLE_KEY)
 
 # Fan speed cycle (GH Discussion #201): the pause between two separate
 # presses of the cycle button, so the fan reads two presses rather than
@@ -50,6 +63,10 @@ SPEED_KEYS = [f"speed_{i}" for i in range(1, SPEED_COUNT + 1)]
 SPEED_CYCLE_PRESS_GAP_S = 0.5
 _POWER_ON_KEYS = ("turn_on", "power_toggle")
 _POWER_OFF_KEYS = ("turn_off", "power_toggle")
+
+
+def _flipped(direction: str) -> str:
+    return DIRECTION_REVERSE if direction == DIRECTION_FORWARD else DIRECTION_FORWARD
 
 
 def cycle_presses(position: int, target: int, length: int) -> int:
@@ -133,6 +150,9 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         self._is_on = False
         self._percentage: int | None = None
         self._oscillating: bool = False
+        # GH #349. Forward until something says otherwise: a fan that
+        # gains direction later starts here, as most fans ship.
+        self._direction: str = DIRECTION_FORWARD
         # Speed cycle (GH Discussion #201). ``_cycle_pos`` is HAIR's own
         # count of where the fan is: 0 = off when off is in the cycle,
         # else 0 = speed 1. It is derived from on/off and the
@@ -173,6 +193,8 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             features |= FanEntityFeature.SET_SPEED
         if "oscillate" in mapping:
             features |= FanEntityFeature.OSCILLATE
+        if self._has_direction(mapping):
+            features |= FanEntityFeature.DIRECTION
         return features
 
     @property
@@ -188,15 +210,31 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
     def _mapped_speed_steps(mapping: dict[str, str]) -> list[str]:
         return [key for key in SPEED_KEYS if key in mapping]
 
+    @staticmethod
+    def _mapped_reverse_steps(mapping: dict[str, str]) -> list[str]:
+        return [key for key in REVERSE_SPEED_KEYS if mapping.get(key)]
+
+    def _has_direction(self, mapping: dict[str, str]) -> bool:
+        """Is direction offered? Only when a direction action or a
+        reverse speed is mapped: nothing changes for any other fan."""
+        return any(mapping.get(key) for key in DIRECTION_KEYS) or bool(
+            self._mapped_reverse_steps(mapping)
+        )
+
     # --- Speed cycle: the count -------------------------------------
 
     def _cycle_speeds(self) -> int | None:
         """N, the number of speeds, when the cycle drives the speed:
         ``speed_cycle`` mapped, ``fan_speed_steps`` set, and no
-        discrete ``speed_N`` key mapped (those win). Else None."""
+        discrete ``speed_N`` or ``speed_N_reverse`` key mapped (those
+        win). Else None."""
         config = self._entity_config
         mapping = config.command_mapping
-        if not mapping.get(SPEED_CYCLE) or self._mapped_speed_steps(mapping):
+        if (
+            not mapping.get(SPEED_CYCLE)
+            or self._mapped_speed_steps(mapping)
+            or self._mapped_reverse_steps(mapping)
+        ):
             return None
         return config.fan_speed_steps
 
@@ -304,6 +342,12 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
     def oscillating(self) -> bool:
         return self._oscillating
 
+    @property
+    def current_direction(self) -> str | None:
+        if not self._has_direction(self._entity_config.command_mapping):
+            return None
+        return self._direction
+
     async def async_added_to_hass(self) -> None:
         await self._async_restore_state()
         self._power_verdict_unsub = async_dispatcher_connect(
@@ -367,6 +411,11 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         if oscillating is not None:
             self._oscillating = bool(oscillating)
 
+        # GH #349. Anything but the two words keeps forward.
+        direction = last_state.attributes.get(ATTR_DIRECTION)
+        if direction in (DIRECTION_FORWARD, DIRECTION_REVERSE):
+            self._direction = direction
+
         # The speed cycle's count rides the percentage.
         self._cycle_pos = self._derive_cycle_pos()
 
@@ -415,7 +464,7 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
 
         Shared by a Device's sends and a typed Remote's presses.
         """
-        before = (self._is_on, self._percentage, self._oscillating)
+        before = (self._is_on, self._percentage, self._oscillating, self._direction)
         moved = False
         power = power_after(keys, self._is_on)
         if power is not None:
@@ -426,10 +475,33 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
                 self._cycle_rezero()
         mapping = self._entity_config.command_mapping
         steps = self._mapped_speed_steps(mapping)
+        reverse_steps = self._mapped_reverse_steps(mapping)
         speed = one_of(keys, *steps) if steps else None
+        reverse = one_of(keys, *reverse_steps) if reverse_steps else None
+        if speed is not None and reverse is not None:
+            # One code cannot run the fan both ways: nothing moves.
+            speed = reverse = None
         if speed is not None and power is not False:
             self._percentage = ordered_list_item_to_percentage(steps, speed)
             self._is_on = True
+            # A plain speed says forward only where reverse speeds exist
+            # (GH #349); on any other fan it says nothing about direction.
+            if reverse_steps:
+                self._direction = DIRECTION_FORWARD
+        if reverse is not None and power is not False:
+            forward_twin = reverse.removesuffix(REVERSE_SUFFIX)
+            if forward_twin in steps:
+                self._percentage = ordered_list_item_to_percentage(steps, forward_twin)
+            self._is_on = True
+            self._direction = DIRECTION_REVERSE
+        direction = one_of(keys, DIRECTION_FORWARD_KEY, DIRECTION_REVERSE_KEY)
+        if direction is not None:
+            self._direction = (
+                DIRECTION_FORWARD if direction == DIRECTION_FORWARD_KEY
+                else DIRECTION_REVERSE
+            )
+        elif DIRECTION_TOGGLE_KEY in keys:
+            self._direction = _flipped(self._direction)
         step = one_of(keys, "speed_up", "speed_down")
         if step is not None:
             delta = 25 if step == "speed_up" else -25
@@ -438,7 +510,8 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             self._oscillating = not self._oscillating
         if power is not False:
             moved = self._follow_cycle(keys)
-        if moved or (self._is_on, self._percentage, self._oscillating) != before:
+        after = (self._is_on, self._percentage, self._oscillating, self._direction)
+        if moved or after != before:
             self.async_write_ha_state()
 
     async def async_turn_on(
@@ -529,12 +602,94 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         self.async_write_ha_state()
 
     async def _send_speed_step(self, speed_steps: list[str], step: str) -> None:
-        """Send one ``speed_N`` code and show its speed, and the fan on
-        when the code went out: a speed code runs the fan (GH #343)."""
-        if await self._send(step):
+        """Send one speed in the direction the fan runs, and show its
+        speed, and the fan on when the code went out: a speed code runs
+        the fan (GH #343). The direction's own code when it is mapped,
+        else the plain one (GH #349)."""
+        key = self._speed_key(step, self._direction)
+        if await self._send(key):
             self._is_on = True
+            self._note_speed_direction(key)
         self._percentage = ordered_list_item_to_percentage(speed_steps, step)
         self.async_write_ha_state()
+
+    def _speed_key(self, step: str, direction: str) -> str:
+        """The key that sends ``step`` (a ``speed_N``) in ``direction``:
+        its reverse twin when reversing and the twin is mapped, else
+        the plain key."""
+        if direction == DIRECTION_REVERSE:
+            twin = f"{step}{REVERSE_SUFFIX}"
+            if self._entity_config.command_mapping.get(twin):
+                return twin
+        return step
+
+    def _note_speed_direction(self, key: str) -> None:
+        """What a speed code that went out says about direction, as
+        ``_apply_keys`` reads one heard: a reverse speed is reverse, and
+        a plain one is forward where reverse speeds exist."""
+        if key.endswith(REVERSE_SUFFIX):
+            self._direction = DIRECTION_REVERSE
+        elif self._mapped_reverse_steps(self._entity_config.command_mapping):
+            self._direction = DIRECTION_FORWARD
+
+    def _current_step(self, speed_steps: list[str]) -> str:
+        """The speed the fan runs at, as #343's turn-on reads it: the
+        last one, else the lowest."""
+        if self._percentage:
+            return percentage_to_ordered_list_item(speed_steps, self._percentage)
+        return speed_steps[0]
+
+    async def async_set_direction(self, direction: str) -> None:
+        """Run the fan the other way (GH #349).
+
+        In order: while the fan runs and its speeds carry direction, the
+        current speed's code in the new direction, which sets both for
+        certain; else the absolute code for the direction (a Mode
+        switch), which keeps the speed; else the toggle, only when the
+        direction differs from what HAIR believes; else, with reverse
+        speeds and nothing to send, the direction is kept for the next
+        speed or turn-on. A speed cycle's count is never touched.
+        """
+        if direction not in (DIRECTION_FORWARD, DIRECTION_REVERSE):
+            return
+        mapping = self._entity_config.command_mapping
+        steps = self._mapped_speed_steps(mapping)
+        reverse_steps = self._mapped_reverse_steps(mapping)
+        if self._is_on and steps and reverse_steps:
+            step = self._current_step(steps)
+            key = self._speed_key(step, direction)
+            if direction == DIRECTION_FORWARD or key != step:
+                if await self._send(key):
+                    self._direction = direction
+                    self._percentage = ordered_list_item_to_percentage(steps, step)
+                self.async_write_ha_state()
+                return
+        absolute = (
+            DIRECTION_FORWARD_KEY if direction == DIRECTION_FORWARD
+            else DIRECTION_REVERSE_KEY
+        )
+        if mapping.get(absolute):
+            if await self._send(absolute):
+                self._direction = direction
+            self.async_write_ha_state()
+            return
+        if mapping.get(DIRECTION_TOGGLE_KEY):
+            # The toggle_already_there rule, for direction: a toggle sent
+            # to a fan already running that way would reverse it.
+            if direction != self._direction and await self._send(DIRECTION_TOGGLE_KEY):
+                self._direction = direction
+            self.async_write_ha_state()
+            return
+        if reverse_steps:
+            self._direction = direction
+            self.async_write_ha_state()
+            return
+        # A typed Remote's entity has no device; its mapping offers no
+        # direction without a key, so this is a Device's fan in practice.
+        _LOGGER.warning(
+            "No mapped IR command on %s to set direction %s",
+            getattr(self._device, "name", None) or self.entity_id, direction,
+        )
 
     async def async_oscillate(self, oscillating: bool) -> None:
         await self._send("oscillate")
