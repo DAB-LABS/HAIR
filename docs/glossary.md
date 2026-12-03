@@ -166,6 +166,12 @@ state, which follows what HAIR sends, and the two are never synced.
 Any trigger you do not give to a named Remote lives here, and it is the only
 Remote whose triggers can be scoped to particular receivers.
 
+**Gone.** A grey dashed chip on a Remote, or on a HAIR Triggers row, for a
+receiver it listens through that Home Assistant no longer has (a swapped
+board, a proxy re-created on an upgrade). The x removes it. A receiver that was
+only renamed is followed and never shows as gone. Removing the last one asks
+first, because a Remote with no receivers listens through every receiver.
+
 **Add tile.** The dashed tile at the end of each grid on the Devices tab. Click
 it to start a Device or Remote from scratch, or drop a code file on it (a wig,
 a SmartIR file, a Flipper `.ir`, a LIRC conf, a Girr export) so the add dialog

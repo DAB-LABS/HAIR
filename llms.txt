@@ -42,7 +42,12 @@ Key components:
   receiver's row). Radio codes send
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro
   or an ESPHome radio transmitter. HAIR never sends a rolling code: a KeeLoq or
-  Somfy RTS code is kept but cannot become a device command. The sniffed catalog is capped (200 signals per
+  Somfy RTS code is kept but cannot become a device command. Since 1.6.0 the
+  radio transmit gate (tx_gate.py) holds a send on the transmitter that sent
+  last until that send's planned air time has passed, measured from its ack, so
+  two devices on one transmitter called together no longer overlap on the air; a
+  send's own repeats never wait on each other, and the infrared gate is
+  unchanged. The sniffed catalog is capped (200 signals per
   remote, 20,000 total, oldest evicted first) so a noisy receiver cannot grow the
   store without bound.
 - Clipper: a manual-entry surface (a third panel tab) for building virtual remotes by
@@ -89,7 +94,13 @@ Key components:
   in place to Appliance and Command fields and becomes a remote with its first code
   (a failed command creates nothing); and a disabled ghost, with its reason, for a
   store that can't be read, one with nothing in it, or an appliance with only radio
-  codes. There is no separate add step. A Blasters (Pluckable) section on the
+  codes. There is no separate add step. Since 1.6.0 a plucked or clipped remote
+  is one kind: a store name holding both infrared and radio codes plucks as two
+  remotes, named "<name> (IR)" and "<name> (RF)" while both keep the shared name,
+  each card shows its IR or RF glyph, and a radio remote's Make a Device and Make
+  a Remote offer radio transmitters and receivers. Cards plucked before are split
+  once on load, and a Device or Remote made from one follows the half that holds
+  its codes. A Blasters (Pluckable) section on the
   Devices page appears only when a compatible blaster is configured. Requires HA
   2026.6+, where the infrared platform exports InfraredEmitterEntity. Plucked
   signals share the same catalog as sniffed and clipped ones, distinguished by the
@@ -633,12 +644,17 @@ Key components:
   receiver_area_id and receiver_area_name, resolved from the entity/device/area
   registry chain at fire time (so area renames and device moves need no migration).
   A trigger can carry a receiver_entity_ids scope list (empty = any receiver,
-  backward compatible); scoped triggers fire only when a listed receiver observes
+  backward compatible), as a named Remote carries receiver_scope; scoped triggers fire only when a listed receiver observes
   the signal, and legacy ESPHome-bridge captures (receiver_entity_id=None) match
   only unscoped triggers. Multiple triggers per signal fingerprint are legal (one
   per room). A single press observed by several receivers fires each matching
   trigger once (per-trigger dedup over a sliding window) and counts as one hit
-  toward min_hits.
+  toward min_hits. Since 1.6.0 (receiver_scope.py) a renamed receiver is followed
+  in every scope, and a scope id Home Assistant no longer has shows on the Remote
+  card, and on a HAIR Triggers row, as a dashed grey "gone" chip with an x to
+  remove it, a line under the row, and a warning when every receiver is gone;
+  removing the last asks first, since an empty scope listens through every
+  receiver ("Every receiver"). Nothing guesses a replacement receiver.
   Tiered signal identity (v0.5.8): every "is this the same signal?" decision --
   trigger matching, the known-command matcher, Sniffer row dedup, repeat
   suppression, the Assign dot -- uses one tiered rule: decoded protocol identity
