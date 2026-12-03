@@ -57,12 +57,14 @@ import {
     filterRows,
     initialState,
     isTicked,
+    mediaOff,
     notHeardEnabled,
     pickAll,
     pickNone,
     pillCount,
     tick,
     toggleGroup,
+    toggleMedium,
     type FilterState,
     type GroupState,
 } from "./mirror-filter.js";
@@ -80,6 +82,13 @@ import {
 import { HairApi } from "./api.js";
 import { sendRefusal, substitutedHz } from "./rf-errors.js";
 import { protoLabel, renderProtoGlyph, protoGlyphStyles } from "./ir-proto-glyph.js";
+import { filterGlyphStyles } from "./filter-glyph-styles.js";
+import {
+    browserStorage,
+    loadMediaShow,
+    saveMediaShow,
+    type MediaShow,
+} from "./media-filter.js";
 import { bandNumber } from "./ir-listen-state.js";
 import { bandLabel } from "./rf-band.js";
 import type { Medium } from "./types.js";
@@ -105,6 +114,7 @@ import {
 } from "./types.js";
 import type {
     AssignResult,
+    DeviceSummary,
     IRTrigger,
     MirrorHeardRow,
     ReceiverInfo,
@@ -153,8 +163,9 @@ type SplitGroup = "emitters" | "receivers";
 interface RowLink {
     /** A HAIR Device, a Remote, or the HAIR Triggers drawer. */
     id: string;
-    /** The command or trigger to bring into view. */
-    focus: string;
+    /** The command or trigger to bring into view, or null to open the
+     *  card alone. */
+    focus: string | null;
     label: string;
 }
 
@@ -208,11 +219,15 @@ export class IrMirror extends LitElement {
     @state() private _hasReceivers = true;
     /** Emitters, Receivers, Not heard, IR / RF and search
      *  (mirror-filter.ts). Lives only while the tab is open. */
-    @state() private _fs: FilterState = initialState();
+    @state() private _fs: FilterState = initialState(
+        loadMediaShow(browserStorage(), "mirror"),
+    );
     /** Which split pill's list is showing. */
     @state() private _menuOpen: SplitGroup | null = null;
     /** The heard rows (hair/mirror/heard). */
     @state() private _heard: MirrorHeardRow[] = [];
+    /** HAIR's Devices, so a send can link to the Device that made it. */
+    @state() private _hairDevices: DeviceSummary[] = [];
     @state() private _bloomIds = new Set<string>();
     // Sequence-numbered fire tracker (ir-bloom-styles.ts, Track B bloom
     // extraction) -- replaces the bare setTimeout+Set pair below, which
@@ -281,14 +296,16 @@ export class IrMirror extends LitElement {
     private async _load(): Promise<void> {
         this._loading = true;
         try {
-            const [summaries, triggers, status, heard] = await Promise.all([
+            const [summaries, triggers, status, heard, hairDevices] = await Promise.all([
                 this.api.getUnknownDevices({ source: "echo", min_hits: 0 }),
                 this.api.listTriggers(),
                 this.api.getSnifferStatus(),
                 this.api.getMirrorHeard().catch(() => [] as MirrorHeardRow[]),
+                this.api.listDevices().catch(() => [] as DeviceSummary[]),
             ]);
             this._triggers = triggers;
             this._heard = heard;
+            this._hairDevices = hairDevices;
             this._hasReceivers = status.has_receivers;
             const mirror = summaries.find(
                 (d) => d.fingerprint === MIRROR_DEVICE_FP,
@@ -629,28 +646,41 @@ export class IrMirror extends LitElement {
         };
     }
 
-    /** A HAIR Device's send links to the command it sent: the row's
-     *  assignment whose "<device> / <command>" is the send's own label,
-     *  else its only assignment on that device. Anything else is not a
-     *  link (an integration or automation send, a test, an unknown). */
+    /** A HAIR Device's send links to where it came from: the command
+     *  it sent when the row's assignments name it ("<device> /
+     *  <command>", the send's own label), else that Device's card when
+     *  the Device still exists (a climate state, or a command renamed
+     *  since). A send no HAIR Device made, or one whose Device is gone,
+     *  is not a link. */
     private _commandLink(sig: UnknownSignal, deviceSend: string | null): RowLink | null {
         if (!deviceSend) return null;
-        const assigned = sig.assigned_to ?? [];
-        const exact = assigned.find(
+        const hit = (sig.assigned_to ?? []).find(
             (a) => `${a.device_name} / ${a.command_name}` === deviceSend,
         );
-        const slash = deviceSend.indexOf(" / ");
-        const deviceName = slash >= 0 ? deviceSend.slice(0, slash) : deviceSend;
-        const onDevice = assigned.filter((a) => a.device_name === deviceName);
-        const hit = exact ?? (onDevice.length === 1 ? onDevice[0] : null);
-        if (!hit) return null;
+        if (hit) {
+            return {
+                id: hit.device_id,
+                focus: hit.command_id,
+                label: t("mirror.open_command", {
+                    command: hit.command_name,
+                    device: hit.device_name,
+                }),
+            };
+        }
+        // The Device's name is the label up to its first " / "; a
+        // longer name that itself holds " / " is matched whole.
+        const named = this._hairDevices.filter(
+            (d) => deviceSend === d.name || deviceSend.startsWith(`${d.name} / `),
+        );
+        if (named.length === 0) return null;
+        // The longest name wins, so "A / B" beats "A" for "A / B / On".
+        const longest = Math.max(...named.map((d) => d.name.length));
+        const best = named.filter((d) => d.name.length === longest);
+        if (best.length !== 1) return null; // two Devices share the name
         return {
-            id: hit.device_id,
-            focus: hit.command_id,
-            label: t("mirror.open_command", {
-                command: hit.command_name,
-                device: hit.device_name,
-            }),
+            id: best[0].id,
+            focus: null,
+            label: t("mirror.open_device", { device: best[0].name }),
         };
     }
 
@@ -1032,7 +1062,11 @@ export class IrMirror extends LitElement {
                                 ? html`<div class="no-match">
                                       ${t("mirror.both_off")}
                                   </div>`
-                                : filtered.length === 0
+                                : mediaOff(this._fs)
+                                  ? html`<div class="no-match">
+                                        ${t("mirror.media_off")}
+                                    </div>`
+                                  : filtered.length === 0
                                   ? html`<div class="no-match">
                                         ${t("mirror.no_match")}
                                     </div>`
@@ -1224,27 +1258,37 @@ export class IrMirror extends LitElement {
                           </button>
                       `
                     : ""}
-                ${rows.some((r) => r.medium === "rf")
-                    ? html`<span class="medium-glyphs">
-                          ${(["ir", "rf"] as Medium[]).map(
-                              (m) => html`<button
-                                  class="medium-glyph ${this._fs.medium === m ? "on" : ""}"
-                                  aria-pressed=${this._fs.medium === m ? "true" : "false"}
-                                  title=${t(m === "rf" ? "sniffer.filter.radio" : "sniffer.filter.infrared")}
-                                  aria-label=${t(m === "rf" ? "sniffer.filter.radio" : "sniffer.filter.infrared")}
-                                  @click=${() =>
-                                      (this._fs = {
-                                          ...this._fs,
-                                          medium: this._fs.medium === m ? null : m,
-                                      })}
-                              >
-                                  ${renderProtoGlyph(m, 18)}
-                              </button>`,
-                          )}
-                      </span>`
-                    : ""}
+                ${this._renderMediaGlyphs()}
             </div>
         `;
+    }
+
+    /** The IR and RF filter glyphs at the far right: the other tabs'
+     * own control and look (filterGlyphStyles), each glyph its own on
+     * and off, both on to start, remembered in this browser like the
+     * Sniffer's. */
+    private _renderMediaGlyphs() {
+        const glyphs: { kind: keyof MediaShow; label: string; medium: Medium }[] = [
+            { kind: "ir", label: t("sniffer.filter.infrared"), medium: "ir" },
+            { kind: "rf", label: t("sniffer.filter.radio"), medium: "rf" },
+        ];
+        const show = this._fs.media;
+        return html`<div class="show-glyphs" role="group" aria-label=${t("sniffer.filter.label")}>
+            ${glyphs.map(
+                (g) => html`<button
+                    class="show-glyph ${show[g.kind] ? "on" : ""}"
+                    aria-pressed=${show[g.kind] ? "true" : "false"}
+                    aria-label=${g.label}
+                    title=${g.label}
+                    @click=${() => {
+                        this._fs = toggleMedium(this._fs, g.kind);
+                        saveMediaShow(browserStorage(), "mirror", this._fs.media);
+                    }}
+                >
+                    ${renderProtoGlyph(g.medium, 18)}
+                </button>`,
+            )}
+        </div>`;
     }
 
     /** One split pill: the body turns its group on and off, the caret
@@ -1486,7 +1530,7 @@ export class IrMirror extends LitElement {
         `;
         const link = r.link;
         return html`
-            <div class="mrow kind-${r.kind} ${bloom ? "bloom" : ""}">
+            <div class="mrow kind-${r.kind} ${link ? "linked" : ""} ${bloom ? "bloom" : ""}">
                 ${link
                     ? html`<a
                           class="mrow-link"
@@ -1758,6 +1802,7 @@ export class IrMirror extends LitElement {
         splitCaretStyles,
         actionChipStyles,
         protoGlyphStyles,
+        filterGlyphStyles,
         trashButtonStyles,
         editButtonStyles,
         bloomStyles,
@@ -2079,38 +2124,13 @@ export class IrMirror extends LitElement {
                 font-size: 11.5px;
                 flex: none;
             }
-            /* IR / RF at the far right of the row: the glyphs alone,
-               each a toggle; picking one dims the other. */
-            .medium-glyphs {
+            /* IR / RF at the far right of the row: the other tabs'
+               glyphs (filterGlyphStyles), pushed to the end. */
+            .show-glyphs {
                 margin-left: auto;
                 display: inline-flex;
-                gap: 4px;
-            }
-            .medium-glyph {
-                display: inline-flex;
                 align-items: center;
-                justify-content: center;
-                width: 30px;
-                height: 26px;
-                padding: 0;
-                border: 1px solid transparent;
-                border-radius: 14px;
-                background: none;
-                cursor: pointer;
-            }
-            .medium-glyph:hover {
-                border-color: var(--divider-color);
-            }
-            .medium-glyph.on {
-                border-color: #2e7d32;
-                background: color-mix(in srgb, #2e7d32 14%, transparent);
-            }
-            .medium-glyphs:has(.on) .medium-glyph:not(.on) {
-                opacity: 0.45;
-            }
-            .medium-glyph:focus-visible {
-                outline: 2px solid #4dabf7;
-                outline-offset: 1px;
+                gap: 2px;
             }
             /* Search is the shared .chip-search (headerChipStyles), the
                chips' own height and rounding, so the row reads as one
@@ -2157,7 +2177,9 @@ export class IrMirror extends LitElement {
                 transition: box-shadow 300ms ease, border-color 300ms ease,
                             background 400ms ease;
             }
-            .mrow:hover {
+            /* Only a row that goes somewhere answers the pointer, so a
+               row with nowhere to go reads as plain, not broken. */
+            .mrow.linked:hover {
                 background: var(--secondary-background-color);
             }
             /* The silver bloom a send makes while you watch: the WHOLE
@@ -2196,9 +2218,21 @@ export class IrMirror extends LitElement {
             a.mrow-link {
                 cursor: pointer;
             }
+            /* A link reads as one at rest: its name carries a faint
+               dotted underline, solid on hover. */
+            a.mrow-link .name {
+                /* Room under the text for the line: the name clips its
+                   overflow, which would cut it off on a row whose title
+                   holds no pill to make the line taller. */
+                padding-bottom: 4px;
+                margin-bottom: -4px;
+                text-decoration: underline dotted;
+                text-decoration-color: color-mix(in srgb, var(--secondary-text-color) 70%, transparent);
+                text-underline-offset: 3px;
+            }
             a.mrow-link:hover .name {
-                text-decoration: underline;
-                text-underline-offset: 2px;
+                text-decoration-style: solid;
+                text-decoration-color: currentColor;
             }
             a.mrow-link:focus-visible {
                 outline: 2px solid #4dabf7;

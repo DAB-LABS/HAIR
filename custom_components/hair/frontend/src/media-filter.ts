@@ -15,16 +15,17 @@ export interface MediaShow {
 export const MEDIA_SHOW_DEFAULT: MediaShow = { ir: true, rf: true };
 
 /** The homepage's two sections, each with its own pair of glyphs that
- *  filters the cards below it, and the Sniffer's remote list, whose IR
- *  and RF glyphs are remembered the same way (its hidden eye is not). */
+ *  filters the cards below it, and the Sniffer's remote list and the
+ *  Mirror's rows, whose IR and RF glyphs are remembered the same way
+ *  (the Sniffer's hidden eye is not). */
 export type HomeSection = "devices" | "remotes";
-export type MediaSection = HomeSection | "sniffer";
+export type MediaSection = HomeSection | "sniffer" | "mirror";
 
 /** The key a browser keeps one section's choice under. Each section is
  *  its own pair of toggles. */
 export function mediaShowKey(section: MediaSection): string {
-    return section === "sniffer"
-        ? "hair.sniffer.media_show"
+    return section === "sniffer" || section === "mirror"
+        ? `hair.${section}.media_show`
         : `hair.homepage.media_show.${section}`;
 }
 

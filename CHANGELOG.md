@@ -11,11 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A Fan can run forward and in reverse. Map Direction Forward and Direction Reverse, or one Direction Toggle, or a reverse code for each speed (Speed 1 (Reverse) and so on) for a remote whose speed buttons carry their direction, such as a Summer/Winter ceiling fan remote. The fan card then shows Home Assistant's direction control, a speed goes out in the direction the fan runs, and a direction or reverse speed pressed on the handset moves the card too. A typed Fan Remote follows direction the same way. Names like "Winter Fan Speed 3", "Summer Mode" and "Reverse" map by themselves on a Fan. Thanks @exactmike (#349).
 - The Mirror shows what your house hears as well as what it sends. Every button on a Remote or in HAIR Triggers that has been pressed gets a row, "heard 12 times, 2m ago, in Office" for example, with the count, the time and the receivers the Sniffer keeps for it, mixed with the sends, newest first. A small glyph stack at the left of each row tells the two apart: the IR or RF glyph over an up arrow for a send, over a down arrow for a press heard. A heard row has the same Assign, Test, Trigger, Edit and Delete as any other row. Delete clears it from the Sniffer too, and it comes back on the next press.
-- A Mirror row opens where it lives: a heard button opens its Remote with the button in view, and a send from a HAIR Device opens the device at that command.
+- A Mirror row opens where it lives: a heard button opens its Remote with the button in view, and a send from a HAIR Device opens the device at that command, or the device itself when the command is not known.
 
 ### Changed
 
-- The Mirror's filters are now Emitters and Receivers. Each pill turns its rows on or off, and its arrow opens a list to tick the ones you want, with All and None. Sends follow Emitters, heard buttons follow Receivers. Not heard narrows to sends no receiver heard, and the IR and RF glyphs at the right of the row show one kind only.
+- The Mirror's filters are now Emitters and Receivers. Each pill turns its rows on or off, and its arrow opens a list to tick the ones you want, with All and None. Sends follow Emitters, heard buttons follow Receivers. Not heard narrows to sends no receiver heard, and the IR and RF glyphs at the right of the row turn each kind on and off, as on the other tabs.
 
 ## [1.6.0] - 2026-12-02 -- Press and Hold
 

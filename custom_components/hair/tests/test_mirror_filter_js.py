@@ -96,16 +96,43 @@ out.notHeardEmittersOff = {
 };
 out.notHeardE1 = ids(S({ notHeard: true, emitters: f.tick(base.emitters, "E2", E) }));
 out.notHeardSearch = ids(S({ notHeard: true, search: "lamp" }));
-out.notHeardIr = ids(S({ notHeard: true, medium: "ir" }));
-out.notHeardRf = ids(S({ notHeard: true, medium: "rf" }));
+const IR_ONLY = { ir: true, rf: false };
+const RF_ONLY = { ir: false, rf: true };
+const NO_MEDIA = { ir: false, rf: false };
+out.notHeardIr = ids(S({ notHeard: true, media: IR_ONLY }));
+out.notHeardRf = ids(S({ notHeard: true, media: RF_ONLY }));
 
 // Search, IR / RF, with the ticks.
 out.searchTv = ids(S({ search: "tv" }));
 out.searchTvCase = ids(S({ search: "  TV " }));
 out.searchTvOnlyE2 = ids(S({ search: "tv", emitters: em }));
-out.rf = ids(S({ medium: "rf" }));
-out.rfOnlyR2 = ids(S({ medium: "rf", receivers: rc }));
-out.irNoneReceivers = ids(S({ medium: "ir", receivers: f.pickNone(base.receivers) }));
+out.rf = ids(S({ media: RF_ONLY }));
+out.rfOnlyR2 = ids(S({ media: RF_ONLY, receivers: rc }));
+out.irNoneReceivers = ids(S({ media: IR_ONLY, receivers: f.pickNone(base.receivers) }));
+
+// The IR / RF glyphs, the other tabs' way: each its own on and off.
+out.mediaStart = base.media;
+const irOff = f.toggleMedium(base, "ir");
+out.irOff = { media: irOff.media, rows: ids(irOff), off: f.mediaOff(irOff) };
+const irBack = f.toggleMedium(irOff, "ir");
+out.irBack = { media: irBack.media, rows: ids(irBack) };
+const rfOff = f.toggleMedium(base, "rf");
+out.rfOff = ids(rfOff);
+const noMedia = f.toggleMedium(rfOff, "ir");
+out.noMedia = {
+    media: noMedia.media, rows: ids(noMedia),
+    off: f.mediaOff(noMedia), offBase: f.mediaOff(base),
+};
+out.noMediaSearch = ids(S({ media: NO_MEDIA, search: "tv" }));
+out.noMediaNotHeard = ids(S({ media: NO_MEDIA, notHeard: true }));
+out.rfOffSearch = ids(S({ media: IR_ONLY, search: "gate" }));
+out.irOffSearch = ids(S({ media: RF_ONLY, search: "gate" }));
+out.rfOffPills = ids(S({ media: IR_ONLY, emitters: em, receivers: rc }));
+out.irOffNotHeard = ids(S({ media: RF_ONLY, notHeard: true }));
+out.stored = f.initialState({ ir: false, rf: true }).media;
+// Off, then the pills off and on: the glyphs keep their state.
+const pillsCycled = { ...irOff, emitters: f.toggleGroup(f.toggleGroup(irOff.emitters)) };
+out.pillsKeepMedia = pillsCycled.media;
 
 // A member that is gone from the list no longer counts as picked.
 out.stale = f.pillCount({ on: true, picks: ["E1", "GONE"] }, E);
@@ -223,6 +250,50 @@ class TestNotHeard:
         assert res["notHeardRf"] == []
 
 
+class TestTheMediaGlyphs:
+    """Each glyph its own on and off, as on the other tabs."""
+
+    def test_both_on_to_start(self, res):
+        assert res["mediaStart"] == {"ir": True, "rf": True}
+
+    def test_ir_off_hides_ir_rows_and_on_brings_them_back(self, res):
+        assert res["irOff"]["media"] == {"ir": False, "rf": True}
+        assert res["irOff"]["rows"] == ["s-e2", "h-r2"]
+        assert res["irOff"]["off"] is False
+        assert res["irBack"]["media"] == {"ir": True, "rf": True}
+        assert res["irBack"]["rows"] == SENT + HEARD
+
+    def test_rf_off_hides_rf_rows(self, res):
+        assert res["rfOff"] == ["s-e1", "s-both", "s-nh", "h-r1", "h-old"]
+
+    def test_both_off_shows_nothing_and_says_so(self, res):
+        r = res["noMedia"]
+        assert r["media"] == {"ir": False, "rf": False}
+        assert r["rows"] == []
+        assert r["off"] is True and r["offBase"] is False
+
+    def test_both_off_with_search_and_not_heard(self, res):
+        assert res["noMediaSearch"] == []
+        assert res["noMediaNotHeard"] == []
+
+    def test_one_off_with_search(self, res):
+        assert res["rfOffSearch"] == []
+        assert res["irOffSearch"] == ["s-e2", "h-r2"]
+
+    def test_one_off_with_the_pills(self, res):
+        # Emitters E1 only, Receivers R2 only, RF off.
+        assert res["rfOffPills"] == ["s-e1", "s-both"]
+
+    def test_one_off_with_not_heard(self, res):
+        assert res["irOffNotHeard"] == []
+
+    def test_the_stored_choice_starts_the_state(self, res):
+        assert res["stored"] == {"ir": False, "rf": True}
+
+    def test_the_pills_leave_the_glyphs_alone(self, res):
+        assert res["pillsKeepMedia"] == {"ir": False, "rf": True}
+
+
 class TestSearchAndMedium:
     def test_search_matches_sent_and_heard(self, res):
         assert res["searchTv"] == ["s-e1", "h-r1", "h-old"]
@@ -272,6 +343,32 @@ class TestSourcePins:
         assert "splitCaretStyles" in mirror and "splitCaretStyles" in capture
         assert ".caret-btn {" not in capture
         assert "export const splitCaretStyles" in _src("ir-header-chip-styles.ts")
+
+    def test_the_media_glyphs_are_the_other_tabs_control(self):
+        src = _src("ir-mirror.ts")
+        assert "filterGlyphStyles," in src
+        assert 'class="show-glyph ${show[g.kind] ? "on" : ""}"' in src
+        assert 'saveMediaShow(browserStorage(), "mirror", this._fs.media);' in src
+        assert ".medium-glyph" not in src
+        assert 'return section === "sniffer" || section === "mirror"' in _src("media-filter.ts")
+
+    def test_both_media_off_says_so_in_one_line(self):
+        src = _src("ir-mirror.ts")
+        assert '${t("mirror.media_off")}' in src
+
+    def test_a_row_with_nowhere_to_go_does_not_answer_the_pointer(self):
+        src = _src("ir-mirror.ts")
+        assert ".mrow.linked:hover {" in src
+        assert "\n            .mrow:hover {" not in src
+        assert "text-decoration: underline dotted;" in src
+
+    def test_a_send_links_to_its_device_when_the_command_is_not_known(self):
+        src = _src("ir-mirror.ts")
+        body = src[src.index("    private _commandLink("):src.index("    /** One heard row:")]
+        assert "focus: hit.command_id," in body
+        assert "focus: null," in body
+        assert 'if (best.length !== 1) return null; // two Devices share the name' in body
+        assert "this._focusRowId = e.detail.focus ?? FOCUS_CARD;" in _src("ha-panel-ir-devices.ts")
 
     def test_the_glyph_greys_are_custom_properties(self):
         src = _src("ir-mirror.ts")

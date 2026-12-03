@@ -119,6 +119,9 @@ import { EMBER_VAR, GOLD_VAR, GREY_VAR, ONLINE_VAR, PICKED_VAR } from "./ir-head
  * storage-assigned uuids).
  */
 const TRIGGER_DRAWER_ID = "__hair_triggers_drawer__";
+/** ``focusRowId`` asking for the open card itself, no row in it (a
+ *  Mirror send whose command is not known, 1.7). */
+export const FOCUS_CARD = "__card__";
 
 const DEVICE_TYPE_ICONS: Record<DeviceTypeId, string> = {
     media_player: "M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z",
@@ -539,6 +542,19 @@ export class IrDeviceList extends LitElement {
         const id = this.focusRowId;
         if (!id) {
             this._focusing = false;
+            return;
+        }
+        if (id === FOCUS_CARD) {
+            const card = this.renderRoot.querySelector(".card.expanded") as HTMLElement | null;
+            if (!card && ++this._focusTries < 120) {
+                requestAnimationFrame(this._focusStep);
+                return;
+            }
+            card?.scrollIntoView({ block: "start", behavior: "smooth" });
+            this._focusing = false;
+            this.dispatchEvent(
+                new CustomEvent("focus-row-done", { bubbles: true, composed: true }),
+            );
             return;
         }
         const row = this._findFocusRow(id);

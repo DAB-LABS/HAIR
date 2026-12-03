@@ -1,3 +1,5 @@
+import { MEDIA_SHOW_DEFAULT, type MediaShow } from "./media-filter.js";
+
 /**
  * The Mirror's filter (sent and heard, 1.7), as plain functions so the
  * rules can be run under node in the tests (test_mirror_filter_js.py).
@@ -13,6 +15,10 @@
  * Not heard narrows to sends no receiver heard, and so means nothing
  * while Emitters is off: it is greyed then and ignored here. Search,
  * the IR / RF glyphs and both groups are ANDed.
+ *
+ * The IR and RF glyphs are the other tabs' (media-filter.ts): each its
+ * own on and off, both on to start, and a kind whose glyph is off has
+ * its rows hidden.
  */
 
 /** Ticked members, or null for every one. */
@@ -27,7 +33,7 @@ export interface FilterState {
     emitters: GroupState;
     receivers: GroupState;
     notHeard: boolean;
-    medium: "ir" | "rf" | null;
+    media: MediaShow;
     search: string;
 }
 
@@ -46,14 +52,24 @@ export interface FilterRow {
 
 export const ALL_ON: GroupState = { on: true, picks: null };
 
-export function initialState(): FilterState {
+export function initialState(media: MediaShow = MEDIA_SHOW_DEFAULT): FilterState {
     return {
         emitters: { ...ALL_ON },
         receivers: { ...ALL_ON },
         notHeard: false,
-        medium: null,
+        media: { ir: media.ir, rf: media.rf },
         search: "",
     };
+}
+
+/** One IR / RF glyph clicked: that kind on or off, the other as it is. */
+export function toggleMedium(state: FilterState, kind: keyof MediaShow): FilterState {
+    return { ...state, media: { ...state.media, [kind]: !state.media[kind] } };
+}
+
+/** Both glyphs off: nothing can show, and the list says so. */
+export function mediaOff(state: FilterState): boolean {
+    return !state.media.ir && !state.media.rf;
 }
 
 export function isTicked(group: GroupState, id: string): boolean {
@@ -122,7 +138,7 @@ export function rowVisible(row: FilterRow, state: FilterState): boolean {
         // A heard row is heard by definition.
         if (state.notHeard && notHeardEnabled(state)) return false;
     }
-    if (state.medium && (row.medium || "ir") !== state.medium) return false;
+    if (!(row.medium === "rf" ? state.media.rf : state.media.ir)) return false;
     const q = state.search.trim().toLowerCase();
     if (q && !row.text.toLowerCase().includes(q)) return false;
     return true;

@@ -216,18 +216,16 @@ class TestTheMirrorForRadio:
         ) in mirror
         assert 'renderProtoGlyph(sig.medium ?? "ir", 16, band)' in mirror
 
-    def test_the_medium_chips_appear_only_with_a_radio_row(self):
-        # Since 1.7 the IR / RF toggles are the glyphs alone, at the far
-        # right, and the rule lives in mirror-filter.ts.
+    def test_the_ir_and_rf_glyphs_filter_as_on_the_other_tabs(self):
+        # Since 1.7 the Mirror uses the other tabs' IR / RF glyphs: each
+        # its own on and off, both on to start, the rule in
+        # mirror-filter.ts (test_mirror_filter_js.py runs it).
         mirror = _flat("ir-mirror.ts")
+        assert "${this._renderMediaGlyphs()}" in mirror
+        assert "this._fs = toggleMedium(this._fs, g.kind);" in mirror
         assert (
-            '${rows.some((r) => r.medium === "rf") ? html`<span class="medium-glyphs">'
-        ) in mirror
-        assert 'if (state.medium && (row.medium || "ir") !== state.medium) return false;' in _flat(
-            "mirror-filter.ts"
-        )
-        # Clicking the glyph that is on shows both again.
-        assert "medium: this._fs.medium === m ? null : m," in mirror
+            'if (!(row.medium === "rf" ? state.media.rf : state.media.ir)) return false;'
+        ) in _flat("mirror-filter.ts")
 
     def test_a_substituted_send_says_where_it_went(self):
         errors = _flat("rf-errors.ts")

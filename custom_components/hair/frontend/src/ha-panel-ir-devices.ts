@@ -10,7 +10,7 @@ import { customElement, property, state } from "./decorators.js";
 import { HairApi } from "./api.js";
 import { setPanelLanguage, t } from "./localize.js";
 import { nextNotice } from "./notice-state.js";
-import "./ir-device-list.js";
+import { FOCUS_CARD } from "./ir-device-list.js";
 import "./ir-add-controlled-device-dialog.js";
 import "./ir-add-trigger-remote-dialog.js";
 import "./ir-signal-monitor.js";
@@ -355,10 +355,11 @@ export class HaPanelIrDevices extends LitElement {
      *  command or trigger -- a HAIR Device, a Remote, or the HAIR
      *  Triggers drawer, which share the one expanded slot -- and bring
      *  the row into view. */
-    private _onNavigateRow(e: CustomEvent<{ id: string; focus: string }>): void {
+    private _onNavigateRow(e: CustomEvent<{ id: string; focus: string | null }>): void {
         this._switchTab("devices");
         this._expandedDeviceId = e.detail.id;
-        this._focusRowId = e.detail.focus;
+        // No row named: bring the open card itself into view.
+        this._focusRowId = e.detail.focus ?? FOCUS_CARD;
     }
 
     private _closeAddDialog(): void {
