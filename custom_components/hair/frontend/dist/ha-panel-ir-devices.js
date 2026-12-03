@@ -22457,7 +22457,7 @@ function e(e,t,i,o){var n,a=arguments.length,s=a<3?t:null===o?o=Object.getOwnPro
                       ></ir-add-trigger-remote-dialog>
                   `:""}
 
-            <div class="version-footer">v${"1.5.0"}</div>
+            <div class="version-footer">v${"1.6.0"}</div>
             </ha-top-app-bar-fixed>
         `:V`<div class="loading">${je("panel.loading")}</div>`}};Ic.styles=[cn,r`
         :host {

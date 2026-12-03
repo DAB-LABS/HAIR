@@ -276,6 +276,31 @@ To create a trigger:
 
 Pressed arrives about a third of a second after a tap, once HAIR knows it was not a hold, and with min hits above 1 it comes on the last of those presses; the Signal fires the moment the code is heard. A hold is told about half a second in on most receivers, or when the button is let go on receivers that wait for silence; [Receiver timing](docs/receiver-timing.md#held-buttons) says which. Both work the same for IR and RF remotes. A trigger made before the Button entity keeps its Signal's entity id, so automations built on it keep working.
 
+### Signal and Button
+
+Every remote button has both. The **Signal** is the code as it arrives: instant, with the code, the protocol and the hit count, for anything that works on the IR or RF code itself. The **Button** is the press, for automating the way you would with any button: Pressed, Held and Released, with the Remote, the button, and the receiver and room that heard it. Home Assistant's Button pressed, Button held, Button hold ended and Button is being held come with Home Assistant 2026.12. On an earlier version, a state trigger on the Button with a condition on its `event_type` attribute reacts to Pressed, Held and Released, but nothing repeats while the button is held.
+
+Hold to dim, and stop when the button is let go:
+
+```yaml
+triggers:
+  - trigger: button.held
+    target:
+      entity_id: event.living_room_remote_dim_down_button
+    options:
+      interval: "00:00:00.300"
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.living_room
+    data:
+      brightness_step_pct: -10
+```
+
+Button held repeats every 300 ms while the button stays down and stops by itself on Released, so the release needs no automation of its own; add a **Button hold ended** trigger if you want something to happen then.
+
+Some remotes send one long burst for a hold, and some receivers hand that burst over only after the button is let go (Samsung and Sony remotes on HAIR's ESPHome configs, for example). For those, Held arrives together with Released, so the dim takes one step. The Released event says which kind of hold it was: `heard_live` is true when the hold was heard while it lasted, and false when it was only heard at the release. Released also carries `duration_s`, how long the code was on the air; treat it as a rough figure.
+
 Only **HAIR Triggers** lets you pick a receiver; a named Remote's triggers follow whichever receivers it already uses, and cannot move to another Remote later.
 
 A trigger created from a Sniffer or Clipper row reacts to a raw signal without needing it assigned to a device first. A trigger created from a Mirror row only fires on signals arriving from outside Home Assistant; the house's own sends never fire it, so an automation cannot trigger on its own output.
