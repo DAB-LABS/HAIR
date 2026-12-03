@@ -416,3 +416,85 @@ export const goneChipStyles = css`
         opacity: 0.55;
     }
 `;
+
+/** MDI menu-down and check (@mdi/js 7.4.47): the split chip's caret and
+ *  a picked row's tick. */
+export const SPLIT_CARET = "M7,10L12,15L17,10H7Z";
+export const SPLIT_CHECK = "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z";
+
+/**
+ * The split chip's caret half and its menu's tick and rule, shared by
+ * the capture-receiver chip (ir-capture-switch-menu.ts) and the
+ * Mirror's Emitters and Receivers pills (ir-mirror-split-pill.ts), so
+ * the two cannot drift. Colours come from the chip around the caret,
+ * ``--split-fg`` and ``--split-bg``.
+ */
+export const splitCaretStyles = css`
+    /* The caret half of the split chip: the chip's own colours,
+       behind a thin divider. Visibly just the arrow plus 2px each
+       side (owner bench, 2026-10-21); the ::before below is the
+       24 by 24px hit area a thumb needs. */
+    .caret-btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 2px;
+        border: none;
+        border-left: 1px solid color-mix(in srgb, var(--split-fg, currentColor) 35%, transparent);
+        border-radius: 0 4px 4px 0;
+        font: inherit;
+        color: var(--split-fg, var(--secondary-text-color));
+        background: var(--split-bg, var(--secondary-background-color));
+        cursor: pointer;
+    }
+    .caret-btn .caret {
+        width: 13px;
+        height: 13px;
+        flex: none;
+        margin: 0 -1px;
+        fill: currentColor;
+    }
+    /* Invisible, centred on the caret, wider and taller than it. */
+    .caret-btn::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 24px;
+        height: 24px;
+        transform: translate(-50%, -50%);
+    }
+    .caret-btn.open,
+    .caret-btn:focus-visible {
+        outline: none;
+        box-shadow: inset 0 0 0 1px var(--split-fg, var(--primary-color));
+    }
+    .caret-btn:disabled {
+        cursor: not-allowed;
+    }
+    .menu {
+        position: fixed;
+        z-index: 20;
+        min-width: 250px;
+        max-width: min(340px, calc(100vw - 24px));
+        background: var(--card-background-color);
+        border: 1px solid var(--divider-color);
+        border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+        padding: 6px 0;
+        font-size: 0.85rem;
+    }
+    .check {
+        width: 15px;
+        height: 15px;
+        flex: none;
+        margin-left: auto;
+        fill: var(--primary-color);
+    }
+    .div {
+        height: 1px;
+        background: var(--divider-color);
+        margin: 5px 0;
+    }
+`;

@@ -44,6 +44,8 @@ export class HaPanelIrDevices extends LitElement {
     @state() private _activeTab: PanelTab = "devices";
     @state() private _devices: DeviceSummary[] = [];
     @state() private _expandedDeviceId: string | null = null;
+    /** The row a Mirror link asked for (1.7), until it is in view. */
+    @state() private _focusRowId: string | null = null;
     @state() private _loading = true;
     @state() private _error: string | null = null;
     @state() private _notice: string | null = null;
@@ -349,6 +351,16 @@ export class HaPanelIrDevices extends LitElement {
         this._expandedDeviceId = e.detail;
     }
 
+    /** A Mirror row's link (1.7): open the card that holds the row's
+     *  command or trigger -- a HAIR Device, a Remote, or the HAIR
+     *  Triggers drawer, which share the one expanded slot -- and bring
+     *  the row into view. */
+    private _onNavigateRow(e: CustomEvent<{ id: string; focus: string }>): void {
+        this._switchTab("devices");
+        this._expandedDeviceId = e.detail.id;
+        this._focusRowId = e.detail.focus;
+    }
+
     private _closeAddDialog(): void {
         this._addDialogOpen = false;
         this._addDialogDropSource = null;
@@ -552,6 +564,8 @@ export class HaPanelIrDevices extends LitElement {
                               .api=${this._api}
                               .loading=${this._loading}
                               .expandedDeviceId=${this._expandedDeviceId}
+                              .focusRowId=${this._focusRowId}
+                              @focus-row-done=${() => (this._focusRowId = null)}
                               @device-selected=${(e: CustomEvent<string>) =>
                                   this._toggleDevice(e.detail)}
                               @device-changed=${this._onDeviceChanged}
@@ -613,6 +627,7 @@ export class HaPanelIrDevices extends LitElement {
                                       .api=${this._api}
                                       .hass=${this.hass}
                                       @navigate-device=${this._onNavigateDevice}
+                                      @navigate-row=${this._onNavigateRow}
                                   ></ir-mirror>
                               `
                             : html`

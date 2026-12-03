@@ -1,5 +1,17 @@
 /**
- * The Mirror tab (v0.6.6) -- what your house transmits.
+ * The Mirror tab (v0.6.6) -- what your house transmits, and since 1.7
+ * what it hears: its known buttons, pressed by a person.
+ *
+ * Heard rows (1.7): one per known button, a catalog row an enabled
+ * trigger answers to (hair/mirror/heard), with the Sniffer's own count,
+ * last-heard time and receivers. Sent and heard mix, newest first, each
+ * marked by the glyph stack at its left: the IR / RF glyph over an
+ * upload arrow (sent) or a download arrow (heard), in two greys. A
+ * heard row carries the same actions as a sent one, on its own catalog
+ * row: Delete removes it from the Sniffer too, and it comes back on the
+ * next press. Everything left of the buttons is one link: a heard row
+ * to its trigger on its Remote, a sent row to its command on its HAIR
+ * Device (a send no HAIR Device made is not a link).
  *
  * Renders the synthetic Mirror catalog device (source "echo",
  * fingerprint "hair-mirror") the SignalMonitor maintains: one row per
@@ -31,10 +43,29 @@
  * Authoritative design: docs/internal/mockups/mirror-tab-mockup-m5.html.
  */
 import { assignSendCount } from "./rf-send-count.js";
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, svg } from "lit";
 import { familyShort, familyTitle } from "./rf-family-label.js";
 import { toolbarStyles } from "./ir-toolbar-styles.js";
-import { headerChipStyles } from "./ir-header-chip-styles.js";
+import {
+    headerChipStyles,
+    splitCaretStyles,
+    SPLIT_CARET,
+    SPLIT_CHECK,
+} from "./ir-header-chip-styles.js";
+import {
+    bothOff,
+    filterRows,
+    initialState,
+    isTicked,
+    notHeardEnabled,
+    pickAll,
+    pickNone,
+    pillCount,
+    tick,
+    toggleGroup,
+    type FilterState,
+    type GroupState,
+} from "./mirror-filter.js";
 import { actionChipStyles } from "./ir-action-chip-styles";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp } from "./localize.js";
@@ -48,7 +79,7 @@ import {
 } from "./ir-icons.js";
 import { HairApi } from "./api.js";
 import { sendRefusal, substitutedHz } from "./rf-errors.js";
-import { renderProtoGlyph, protoGlyphStyles } from "./ir-proto-glyph.js";
+import { protoLabel, renderProtoGlyph, protoGlyphStyles } from "./ir-proto-glyph.js";
 import { bandNumber } from "./ir-listen-state.js";
 import { bandLabel } from "./rf-band.js";
 import type { Medium } from "./types.js";
@@ -75,6 +106,7 @@ import {
 import type {
     AssignResult,
     IRTrigger,
+    MirrorHeardRow,
     ReceiverInfo,
     SignalAssignment,
     UnknownDevice,
@@ -108,7 +140,32 @@ const VIA_SEP = " -- via ";
 /** Debounce between a live push and the full device re-fetch. */
 const REFRESH_DEBOUNCE_MS = 300;
 
+/** The glyph stack's arrows (@mdi/js 7.4.47 tray-arrow-up and -down):
+ *  up is a send, down is a press heard. */
+const TRAY_UP =
+    "M2 12H4V17H20V12H22V17C22 18.11 21.11 19 20 19H4C2.9 19 2 18.11 2 17V12M12 2L6.46 7.46L7.88 8.88L11 5.75V15H13V5.75L16.13 8.88L17.55 7.45L12 2Z";
+const TRAY_DOWN =
+    "M2 12H4V17H20V12H22V17C22 18.11 21.11 19 20 19H4C2.9 19 2 18.11 2 17V12M12 15L17.55 9.54L16.13 8.13L13 11.25V2H11V11.25L7.88 8.13L6.46 9.55L12 15Z";
+
+type SplitGroup = "emitters" | "receivers";
+
+/** Where a row's link goes: the card to open and the row inside it. */
+interface RowLink {
+    /** A HAIR Device, a Remote, or the HAIR Triggers drawer. */
+    id: string;
+    /** The command or trigger to bring into view. */
+    focus: string;
+    label: string;
+}
+
+/** The Devices tab's id for the HAIR Triggers drawer (ir-device-list.ts). */
+const TRIGGER_DRAWER_ID = "__hair_triggers_drawer__";
+
 interface MirrorRowView {
+    kind: "sent" | "heard";
+    /** The catalog device that holds the row: the Mirror's own for a
+     *  send, the Sniffer remote for a heard button. */
+    deviceId: string;
     sig: UnknownSignal;
     title: string;
     pill: string | null;
@@ -118,6 +175,14 @@ interface MirrorRowView {
     via: string;
     viaFull: string;
     emitters: string[];
+    /** A heard row's receivers (its last press). */
+    receivers: string[];
+    /** A sent row's receivers that heard it back. */
+    heardBy: string[];
+    medium: string;
+    /** What the search box matches. */
+    text: string;
+    link: RowLink | null;
     chip: string;
     heard: string | null; // null = suppress clause (zero-receiver home)
     heardOk: boolean;
@@ -141,13 +206,13 @@ export class IrMirror extends LitElement {
     @state() private _triggers: IRTrigger[] = [];
     @state() private _receivers: ReceiverInfo[] = [];
     @state() private _hasReceivers = true;
-    @state() private _filter: string = "all"; // "all" | "notheard" | emitter name
-    /** Infrared or radio rows only (RF send round); null shows both.
-     *  Independent of the filter above. */
-    @state() private _medium: Medium | null = null;
-    @state() private _search = "";
-    /** Is the emitter dropdown showing? (punch list item 15) */
-    @state() private _emitterOpen = false;
+    /** Emitters, Receivers, Not heard, IR / RF and search
+     *  (mirror-filter.ts). Lives only while the tab is open. */
+    @state() private _fs: FilterState = initialState();
+    /** Which split pill's list is showing. */
+    @state() private _menuOpen: SplitGroup | null = null;
+    /** The heard rows (hair/mirror/heard). */
+    @state() private _heard: MirrorHeardRow[] = [];
     @state() private _bloomIds = new Set<string>();
     // Sequence-numbered fire tracker (ir-bloom-styles.ts, Track B bloom
     // extraction) -- replaces the bare setTimeout+Set pair below, which
@@ -183,6 +248,7 @@ export class IrMirror extends LitElement {
     private _unsubSignals: (() => Promise<void>) | null = null;
     private _unsubUpdated: (() => Promise<void>) | null = null;
     private _refreshTimer: number | null = null;
+    private _heardTimer: number | null = null;
 
     connectedCallback(): void {
         super.connectedCallback();
@@ -197,10 +263,14 @@ export class IrMirror extends LitElement {
         // The emitter dropdown's outside-click and Escape listeners
         // live on the document, so they outlive this element unless
         // they are taken down with it (punch list item 15).
-        this._closeEmitterMenu();
+        this._closeMenu();
         if (this._refreshTimer !== null) {
             clearTimeout(this._refreshTimer);
             this._refreshTimer = null;
+        }
+        if (this._heardTimer !== null) {
+            clearTimeout(this._heardTimer);
+            this._heardTimer = null;
         }
     }
 
@@ -211,12 +281,14 @@ export class IrMirror extends LitElement {
     private async _load(): Promise<void> {
         this._loading = true;
         try {
-            const [summaries, triggers, status] = await Promise.all([
+            const [summaries, triggers, status, heard] = await Promise.all([
                 this.api.getUnknownDevices({ source: "echo", min_hits: 0 }),
                 this.api.listTriggers(),
                 this.api.getSnifferStatus(),
+                this.api.getMirrorHeard().catch(() => [] as MirrorHeardRow[]),
             ]);
             this._triggers = triggers;
+            this._heard = heard;
             this._hasReceivers = status.has_receivers;
             const mirror = summaries.find(
                 (d) => d.fingerprint === MIRROR_DEVICE_FP,
@@ -237,6 +309,14 @@ export class IrMirror extends LitElement {
             this._error = `Failed to load: ${(err as Error).message}`;
         } finally {
             this._loading = false;
+        }
+    }
+
+    private async _refreshHeard(): Promise<void> {
+        try {
+            this._heard = await this.api.getMirrorHeard();
+        } catch {
+            // Non-fatal: the sends still show.
         }
     }
 
@@ -287,25 +367,25 @@ export class IrMirror extends LitElement {
         } catch {
             // Non-fatal.
         }
-        await this._refreshDevice();
+        await Promise.all([this._refreshDevice(), this._refreshHeard()]);
     }
 
     private _onLiveSignal(ev: UnknownSignalEvent): void {
-        // Only the house's own sends belong to this tab.
-        if (ev.device_fingerprint !== MIRROR_DEVICE_FP) return;
-
-        // Silver bloom on the touched row while you watch.
-        this._bloomTracker.trigger(
-            ev.signal_id,
-            () => {
-                this._bloomIds = new Set([...this._bloomIds, ev.signal_id]);
-            },
-            () => {
-                const next = new Set(this._bloomIds);
-                next.delete(ev.signal_id);
-                this._bloomIds = next;
-            },
-        );
+        if (ev.device_fingerprint !== MIRROR_DEVICE_FP) {
+            // A press the Sniffer counted. It may be a known button (a
+            // heard row, or one whose row was deleted and is back), so
+            // the heard rows are read again, debounced like the sends.
+            if (this._heard.some((h) => h.signal.id === ev.signal_id)) {
+                this._bloom(ev.signal_id);
+            }
+            if (this._heardTimer !== null) clearTimeout(this._heardTimer);
+            this._heardTimer = window.setTimeout(() => {
+                this._heardTimer = null;
+                void this._refreshHeard();
+            }, REFRESH_DEBOUNCE_MS);
+            return;
+        }
+        this._bloom(ev.signal_id);
 
         // Debounced re-fetch: a dial drag can fire many sends per second.
         if (this._refreshTimer !== null) clearTimeout(this._refreshTimer);
@@ -313,6 +393,21 @@ export class IrMirror extends LitElement {
             this._refreshTimer = null;
             void this._refreshDevice();
         }, REFRESH_DEBOUNCE_MS);
+    }
+
+    /** Silver bloom on the touched row while you watch. */
+    private _bloom(signalId: string): void {
+        this._bloomTracker.trigger(
+            signalId,
+            () => {
+                this._bloomIds = new Set([...this._bloomIds, signalId]);
+            },
+            () => {
+                const next = new Set(this._bloomIds);
+                next.delete(signalId);
+                this._bloomIds = next;
+            },
+        );
     }
 
     // -----------------------------------------------------------------
@@ -358,6 +453,9 @@ export class IrMirror extends LitElement {
 
         let chip: string;
         let labelTitle: string | null = null;
+        // "<device> / <command>" when a HAIR Device made this send, so
+        // the row can link to that command.
+        let deviceSend: string | null = null;
         // "Manual test send[: <alias>]" is the current label for a
         // catalog-tab Test press; "Catalog test[: <alias>]" is its
         // pre-rename form, still present on rows persisted before the
@@ -406,6 +504,7 @@ export class IrMirror extends LitElement {
                 device: slash >= 0 ? pinnedRest.slice(0, slash) : pinnedRest,
             });
             labelTitle = pinnedRest || null;
+            deviceSend = pinnedRest;
         } else if (fittingPrefix) {
             chip = t("mirror.chip_fitting");
             labelTitle =
@@ -421,6 +520,7 @@ export class IrMirror extends LitElement {
         } else if (label) {
             chip = t("mirror.chip_device");
             labelTitle = label;
+            deviceSend = label;
         } else {
             chip = t("mirror.chip_send");
         }
@@ -479,18 +579,29 @@ export class IrMirror extends LitElement {
                 heard = t("mirror.not_heard");
             } else {
                 heardOk = true;
-                const areas = by.map((r) => this._receiverArea(r));
-                if (areas.every((a) => a !== null)) {
-                    const unique = [...new Set(areas as string[])];
-                    heard = t("mirror.heard_in", { areas: unique.join(", ") });
-                } else {
-                    const names = by.map((r) => this._friendlyReceiver(r));
-                    heard = t("mirror.heard_by", { names: names.join(", ") });
-                }
+                const where = this._where(by);
+                heard =
+                    where.kind === "areas"
+                        ? t("mirror.heard_in", { areas: where.text })
+                        : t("mirror.heard_by", { names: where.text });
             }
         }
 
         return {
+            kind: "sent",
+            deviceId: this._device?.id ?? "",
+            receivers: [],
+            heardBy: sig.heard_by ?? [],
+            medium: sig.medium ?? "ir",
+            text: [
+                title,
+                pill ?? "",
+                viaFull,
+                chip,
+                sig.decoded_fingerprint ?? "",
+                sig.alias ?? "",
+            ].join(" "),
+            link: this._commandLink(sig, deviceSend),
             sig,
             title,
             pill: pill ?? null,
@@ -506,46 +617,146 @@ export class IrMirror extends LitElement {
         };
     }
 
-    private _rows(): MirrorRowView[] {
-        // Latest observed emission on top, always. A re-sent identity bumps
-        // its existing row back to the top rather than flashing somewhere
-        // mid-list (owner bench note). The Mirror has no manual order --
-        // recency IS its order.
-        const signals = [...(this._device?.signals ?? [])].sort((a, b) =>
-            (b.last_seen ?? "").localeCompare(a.last_seen ?? ""),
+    /** Rooms when every receiver has one, else the receivers' names. */
+    private _where(receivers: string[]): { kind: "areas" | "names"; text: string } {
+        const areas = receivers.map((r) => this._receiverArea(r));
+        if (areas.every((a) => a !== null)) {
+            return { kind: "areas", text: [...new Set(areas as string[])].join(", ") };
+        }
+        return {
+            kind: "names",
+            text: receivers.map((r) => this._friendlyReceiver(r)).join(", "),
+        };
+    }
+
+    /** A HAIR Device's send links to the command it sent: the row's
+     *  assignment whose "<device> / <command>" is the send's own label,
+     *  else its only assignment on that device. Anything else is not a
+     *  link (an integration or automation send, a test, an unknown). */
+    private _commandLink(sig: UnknownSignal, deviceSend: string | null): RowLink | null {
+        if (!deviceSend) return null;
+        const assigned = sig.assigned_to ?? [];
+        const exact = assigned.find(
+            (a) => `${a.device_name} / ${a.command_name}` === deviceSend,
         );
-        return signals.map((s) => this._rowView(s));
+        const slash = deviceSend.indexOf(" / ");
+        const deviceName = slash >= 0 ? deviceSend.slice(0, slash) : deviceSend;
+        const onDevice = assigned.filter((a) => a.device_name === deviceName);
+        const hit = exact ?? (onDevice.length === 1 ? onDevice[0] : null);
+        if (!hit) return null;
+        return {
+            id: hit.device_id,
+            focus: hit.command_id,
+            label: t("mirror.open_command", {
+                command: hit.command_name,
+                device: hit.device_name,
+            }),
+        };
+    }
+
+    /** One heard row: a known button, as the Sniffer counts it. */
+    private _heardView(h: MirrorHeardRow): MirrorRowView {
+        const sig = h.signal;
+        const radio = sig.medium === "rf";
+        const pill = radio ? familyShort(sig.rf_family) : (sig.decoded_protocol ?? sig.protocol);
+        const receivers = sig.last_heard_by ?? [];
+        const rel = relShort(sig.last_seen);
+        const when =
+            rel === t("rel.just_now") ? rel : t("mirror.ago", { rel });
+        const times = tp("mirror.heard_times", sig.hit_count);
+        let heard: string;
+        if (receivers.length > 0) {
+            const where = this._where(receivers);
+            heard = t("mirror.heard_line", {
+                times,
+                when,
+                where:
+                    where.kind === "areas"
+                        ? t("mirror.in_areas", { areas: where.text })
+                        : t("mirror.by_receivers", { names: where.text }),
+            });
+        } else {
+            heard = t("mirror.heard_line_nowhere", { times, when });
+        }
+        const title = h.trigger_name || sig.alias || this._decodedDisplay(sig) || "";
+        return {
+            kind: "heard",
+            deviceId: h.device_id,
+            sig,
+            title,
+            pill: pill ?? null,
+            pillRaw: !radio && !sig.decoded_protocol,
+            pillTitle: radio ? familyTitle(sig.rf_family) : "",
+            via: "",
+            viaFull: "",
+            emitters: [],
+            receivers,
+            heardBy: receivers,
+            medium: sig.medium ?? "ir",
+            text: [
+                title,
+                pill ?? "",
+                h.remote_name,
+                sig.alias ?? "",
+                sig.decoded_fingerprint ?? "",
+                receivers.map((r) => this._friendlyReceiver(r)).join(" "),
+            ].join(" "),
+            link: {
+                id: h.remote_id ?? TRIGGER_DRAWER_ID,
+                focus: h.trigger_id,
+                label: t("mirror.open_button", {
+                    button: h.trigger_name,
+                    remote: h.remote_name,
+                }),
+            },
+            chip: h.remote_name,
+            heard,
+            heardOk: true,
+            unknownSend: false,
+        };
+    }
+
+    private _rows(): MirrorRowView[] {
+        // Latest on top, always, sent and heard mixed. A re-sent identity
+        // or a pressed button bumps its row back to the top rather than
+        // flashing somewhere mid-list (owner bench note). The Mirror has
+        // no manual order -- recency IS its order.
+        const rows = [
+            ...(this._device?.signals ?? []).map((s) => this._rowView(s)),
+            ...this._heard.map((h) => this._heardView(h)),
+        ];
+        return rows.sort((a, b) =>
+            (b.sig.last_seen ?? "").localeCompare(a.sig.last_seen ?? ""),
+        );
     }
 
     private _filteredRows(rows: MirrorRowView[]): MirrorRowView[] {
-        let out = rows;
-        if (this._filter === "notheard") {
-            out = out.filter(
-                (r) => (r.sig.heard_by ?? []).length === 0,
-            );
-        } else if (this._filter !== "all") {
-            out = out.filter((r) => r.emitters.includes(this._filter));
-        }
-        if (this._medium) {
-            out = out.filter((r) => (r.sig.medium ?? "ir") === this._medium);
-        }
-        const q = this._search.trim().toLowerCase();
-        if (q) {
-            out = out.filter((r) =>
-                [
-                    r.title,
-                    r.pill ?? "",
-                    r.viaFull,
-                    r.chip,
-                    r.sig.decoded_fingerprint ?? "",
-                    r.sig.alias ?? "",
-                ]
-                    .join(" ")
-                    .toLowerCase()
-                    .includes(q),
-            );
-        }
-        return out;
+        return filterRows(rows, this._fs);
+    }
+
+    /** The Emitters list: every emitter a send went out through. */
+    private _emitterUniverse(rows: MirrorRowView[]): string[] {
+        const seen = new Set<string>();
+        for (const r of rows) r.emitters.forEach((e) => seen.add(e));
+        return [...seen];
+    }
+
+    /** The Receivers list: HAIR's receivers, and any a heard row names
+     *  that has since gone. */
+    private _receiverUniverse(rows: MirrorRowView[]): string[] {
+        const seen = new Set<string>(this._receivers.map((r) => r.entity_id));
+        for (const r of rows) r.receivers.forEach((e) => seen.add(e));
+        return [...seen];
+    }
+
+    /** The catalog device a row's actions act on. */
+    private _deviceIdOf(sig: UnknownSignal): string | null {
+        const heard = this._heard.find((h) => h.signal.id === sig.id);
+        return heard ? heard.device_id : (this._device?.id ?? null);
+    }
+
+    private _isHeard(sig: UnknownSignal | null): boolean {
+        return !!sig && this._heard.some((h) => h.signal.id === sig.id);
     }
 
     // -----------------------------------------------------------------
@@ -562,7 +773,7 @@ export class IrMirror extends LitElement {
     // -----------------------------------------------------------------
 
     private _onAssignClick(signal: UnknownSignal, ev?: Event): void {
-        if (!this._device) return;
+        if (!this._deviceIdOf(signal)) return;
         if (!signal.assigned_to?.length) {
             this._assignSignal = { signal, initialMode: "existing" };
             return;
@@ -748,7 +959,7 @@ export class IrMirror extends LitElement {
 
     private async _onSignalEdited(): Promise<void> {
         this._editSignal = null;
-        await this._refreshDevice();
+        await Promise.all([this._refreshDevice(), this._refreshHeard()]);
     }
 
     /** Delete clears the ledger entry; the row returns on the next send
@@ -756,14 +967,19 @@ export class IrMirror extends LitElement {
      * semantics -- delete is "clear this entry", never "never again").
      * Added on the v0.6.6 bench, reversing the earlier no-delete ruling:
      * stale test entries needed a way out, and resurrection makes
-     * removal harmless to the audit. */
+     * removal harmless to the audit.
+     *
+     * A heard row's Delete is the Sniffer's own (1.7): its
+     * catalog row goes, count and all, and comes back on the next press.
+     * The trigger is not touched. */
     private async _confirmDeleteSignal(): Promise<void> {
         const sig = this._deleteSignal;
         this._deleteSignal = null;
-        if (!sig || !this._device) return;
+        const deviceId = sig ? this._deviceIdOf(sig) : null;
+        if (!sig || !deviceId) return;
         try {
-            await this.api.deleteSignal(this._device.id, sig.id);
-            await this._refreshDevice();
+            await this.api.deleteSignal(deviceId, sig.id);
+            await Promise.all([this._refreshDevice(), this._refreshHeard()]);
         } catch (err) {
             this._error = t("common.delete_failed", { message: (err as Error).message });
         }
@@ -804,7 +1020,7 @@ export class IrMirror extends LitElement {
             ${this._error
                 ? html`<div class="error">${this._error}</div>`
                 : ""}
-            ${this._loading && !this._device
+            ${this._loading && !this._device && this._heard.length === 0
                 ? html`<div class="loading">${t("panel.loading")}</div>`
                 : rows.length === 0
                   ? this._renderEmpty()
@@ -812,11 +1028,15 @@ export class IrMirror extends LitElement {
                         ${this._renderStats(rows)}
                         ${this._renderToolbar(rows)}
                         <div class="rows">
-                            ${filtered.length === 0
+                            ${bothOff(this._fs)
                                 ? html`<div class="no-match">
-                                      ${t("mirror.no_match")}
+                                      ${t("mirror.both_off")}
                                   </div>`
-                                : filtered.map((r) => this._renderRow(r))}
+                                : filtered.length === 0
+                                  ? html`<div class="no-match">
+                                        ${t("mirror.no_match")}
+                                    </div>`
+                                  : filtered.map((r) => this._renderRow(r))}
                         </div>
                     `}
             ${this._renderDialogs()}
@@ -889,10 +1109,14 @@ export class IrMirror extends LitElement {
 
     private _renderStats(rows: MirrorRowView[]) {
         const notHeard = rows.filter(
-            (r) => (r.sig.heard_by ?? []).length === 0,
+            (r) => r.kind === "sent" && r.heardBy.length === 0,
         ).length;
-        const emitters = new Set<string>();
-        for (const r of rows) r.emitters.forEach((e) => emitters.add(e));
+        const emitters = this._emitterUniverse(rows);
+        const receivers = this._receiverUniverse(rows);
+        // Presses heard on known buttons, as the Sniffer counts them.
+        const heard = rows
+            .filter((r) => r.kind === "heard")
+            .reduce((n, r) => n + (r.sig.hit_count ?? 0), 0);
         const last = this._device?.last_seen;
         return html`
             <div class="stats">
@@ -900,6 +1124,14 @@ export class IrMirror extends LitElement {
                     <div class="v">${this._device?.hit_count ?? 0}</div>
                     <div class="l">${t("mirror.stat_sends")}</div>
                 </div>
+                ${this._hasReceivers
+                    ? html`
+                          <div class="stat">
+                              <div class="v">${heard}</div>
+                              <div class="l">${t("mirror.stat_heard")}</div>
+                          </div>
+                      `
+                    : ""}
                 ${this._hasReceivers
                     ? html`
                           <div class="stat">
@@ -911,8 +1143,8 @@ export class IrMirror extends LitElement {
                       `
                     : ""}
                 <div class="stat">
-                    <div class="v">${emitters.size}</div>
-                    <div class="l">${t("mirror.stat_emitters")}</div>
+                    <div class="v">${emitters.length} / ${receivers.length}</div>
+                    <div class="l">${t("mirror.stat_emitters_receivers")}</div>
                 </div>
                 <div class="stat">
                     <div class="v">${rows.length}</div>
@@ -931,45 +1163,28 @@ export class IrMirror extends LitElement {
         `;
     }
 
-    /** The filter header: FOUR pills, always (punch list item 15).
+    /** The filter header (sent and heard, 1.7): Search, the Emitters
+     * and Receivers split pills, Not heard, and the IR / RF glyphs at
+     * the far right.
      *
-     * Search, All, Not heard, and one dropdown pill carrying every
-     * emitter. The shape this replaced grew one chip per emitter, so a
-     * six-emitter house already crowded the row and a larger one wrapped
-     * it into a wall -- the row's size tracked the house's size, which
-     * is exactly what a filter header must not do. Four pills, whatever
-     * the house: only the dropdown's own list gets longer, and it
-     * scrolls internally past 280px.
-     *
-     * The FILTER ITSELF is unchanged: still the single value
-     * ``"all" | "notheard" | <emitter name>`` this component has always
-     * held, with search ANDed on top. The multi-select shapes tried in
-     * two earlier rounds were set aside deliberately -- the owner's own
-     * answer for wanting several emitters at once is the search box.
+     * History, kept because it was decided twice. Until 1.7 this row
+     * was four pills holding ONE value (All, Not heard, or one
+     * emitter), and multi-select had been tried in two rounds and set
+     * aside, the search box being the answer for several emitters at
+     * once. 1.7 reverses that: heard rows made the Mirror two lists in
+     * one, and the split pills filter each by its own devices. The row still does not grow with the house: two pills,
+     * whatever the number of emitters or receivers; only their lists
+     * get longer, and those scroll past 280px. The rules themselves
+     * are plain functions in mirror-filter.ts, run under node in
+     * test_mirror_filter_js.py.
      */
     private _renderToolbar(rows: MirrorRowView[]) {
         const notHeard = rows.filter(
-            (r) => (r.sig.heard_by ?? []).length === 0,
+            (r) => r.kind === "sent" && r.heardBy.length === 0,
         ).length;
-        const emitterCounts = new Map<string, number>();
-        for (const r of rows) {
-            for (const e of r.emitters) {
-                emitterCounts.set(e, (emitterCounts.get(e) ?? 0) + 1);
-            }
-        }
-        const picked =
-            this._filter !== "all" && this._filter !== "notheard"
-                ? this._filter
-                : null;
-        // The label carries the picked emitter's own count when one is
-        // picked, and the number of emitters to choose from when none
-        // is. Two different numbers, deliberately: "Emitter (6)" reads
-        // as "six to pick from", which is what the pill offers before
-        // it is used.
-        const emitterLabel = picked
-            ? picked
-            : t("mirror.filter_emitter", { count: emitterCounts.size });
-        const emitterCount = picked ? (emitterCounts.get(picked) ?? 0) : null;
+        const emitters = this._emitterUniverse(rows);
+        const receivers = this._receiverUniverse(rows);
+        const nhEnabled = notHeardEnabled(this._fs);
         return html`
             <div class="filter-bar">
                 <div class="search-pill-wrap">
@@ -984,143 +1199,188 @@ export class IrMirror extends LitElement {
                         class="chip-search search-pill"
                         type="text"
                         placeholder=${t("mirror.search")}
-                        .value=${this._search}
+                        .value=${this._fs.search}
                         @input=${(e: Event) => {
-                            this._search = (e.target as HTMLInputElement).value;
+                            this._fs = {
+                                ...this._fs,
+                                search: (e.target as HTMLInputElement).value,
+                            };
                         }}
                     />
                 </div>
-                <button
-                    class="chip filter fchip all-chip ${this._filter === "all" ? "on" : ""}"
-                    @click=${() => this._setFilter("all")}
-                >
-                    <span class="dot"></span>
-                    ${t("mirror.filter_all", { count: rows.length })}
-                </button>
+                ${this._renderSplitPill("emitters", emitters, rows)}
+                ${this._renderSplitPill("receivers", receivers, rows)}
                 ${this._hasReceivers
                     ? html`
                           <button
-                              class="chip filter fchip warnc ${this._filter === "notheard" ? "on" : ""}"
-                              @click=${() => this._setFilter("notheard")}
+                              class="chip filter fchip warnc ${this._fs.notHeard && nhEnabled ? "on" : ""}"
+                              aria-pressed=${this._fs.notHeard && nhEnabled ? "true" : "false"}
+                              ?disabled=${!nhEnabled}
+                              @click=${() =>
+                                  (this._fs = { ...this._fs, notHeard: !this._fs.notHeard })}
                           >
                               <span class="dot"></span>
                               ${t("mirror.filter_not_heard", { count: notHeard })}
                           </button>
                       `
                     : ""}
-                ${rows.some((r) => r.sig.medium === "rf")
-                    ? (["ir", "rf"] as Medium[]).map(
-                          (m) => html`<button
-                              class="chip filter fchip medium-chip ${this._medium === m ? "on" : ""}"
-                              aria-pressed=${this._medium === m ? "true" : "false"}
-                              @click=${() => (this._medium = this._medium === m ? null : m)}
-                          >
-                              ${renderProtoGlyph(m, 14)}
-                              ${t(m === "rf" ? "sniffer.filter.radio" : "sniffer.filter.infrared")}
-                          </button>`,
-                      )
+                ${rows.some((r) => r.medium === "rf")
+                    ? html`<span class="medium-glyphs">
+                          ${(["ir", "rf"] as Medium[]).map(
+                              (m) => html`<button
+                                  class="medium-glyph ${this._fs.medium === m ? "on" : ""}"
+                                  aria-pressed=${this._fs.medium === m ? "true" : "false"}
+                                  title=${t(m === "rf" ? "sniffer.filter.radio" : "sniffer.filter.infrared")}
+                                  aria-label=${t(m === "rf" ? "sniffer.filter.radio" : "sniffer.filter.infrared")}
+                                  @click=${() =>
+                                      (this._fs = {
+                                          ...this._fs,
+                                          medium: this._fs.medium === m ? null : m,
+                                      })}
+                              >
+                                  ${renderProtoGlyph(m, 18)}
+                              </button>`,
+                          )}
+                      </span>`
                     : ""}
-                <div class="emitter-pill-wrap">
-                    <button
-                        class="chip filter fchip emitter-chip ${picked ? "on" : ""} ${this
-                            ._emitterOpen
-                            ? "open"
-                            : ""}"
-                        title=${picked ?? ""}
-                        aria-haspopup="listbox"
-                        aria-expanded=${this._emitterOpen ? "true" : "false"}
-                        @click=${this._toggleEmitterMenu}
-                    >
-                        <span class="dot"></span>
-                        <span class="emitter-chip-label">${emitterLabel}</span>
-                        ${emitterCount !== null ? html`(${emitterCount})` : ""}
-                        <svg class="chev" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2.2"
-                            stroke-linecap="round" stroke-linejoin="round"
-                            aria-hidden="true">
-                            <polyline points="6 9 12 15 18 9"></polyline>
-                        </svg>
-                    </button>
-                    ${this._emitterOpen
-                        ? html`
-                              <div class="emitter-dropdown open" role="listbox">
-                                  ${[...emitterCounts.entries()].map(
-                                      ([name, count]) => html`
-                                          <button
-                                              class="emitter-option ${picked === name
-                                                  ? "picked"
-                                                  : ""}"
-                                              role="option"
-                                              aria-selected=${picked === name
-                                                  ? "true"
-                                                  : "false"}
-                                              title=${name}
-                                              @click=${() => this._pickEmitter(name)}
-                                          >
-                                              <span class="rname">${name}</span>
-                                              <span class="rcount">${count}</span>
-                                          </button>
-                                      `,
-                                  )}
-                              </div>
-                          `
-                        : ""}
-                </div>
             </div>
         `;
     }
 
-    /** All / Not heard. Picking either drops any picked emitter, since
-     * only one of the three is ever the filter. */
-    private _setFilter(value: "all" | "notheard"): void {
-        this._filter = value;
-        this._closeEmitterMenu();
+    /** One split pill: the body turns its group on and off, the caret
+     * opens its ticked list with All and None. The caret is the
+     * capture-receiver chip's own (splitCaretStyles). */
+    private _renderSplitPill(
+        group: SplitGroup,
+        universe: string[],
+        rows: MirrorRowView[],
+    ) {
+        const state: GroupState = this._fs[group];
+        const { picked, total } = pillCount(state, universe);
+        const word = group === "emitters" ? "emitters" : "receivers";
+        const label =
+            picked === null
+                ? t(`mirror.filter_${word}`, { count: total })
+                : t(`mirror.filter_${word}_of`, { picked, count: total });
+        const open = this._menuOpen === group;
+        const counts = new Map<string, number>();
+        for (const r of rows) {
+            const members = group === "emitters" ? r.emitters : r.receivers;
+            for (const m of members) counts.set(m, (counts.get(m) ?? 0) + 1);
+        }
+        const name = (id: string) =>
+            group === "receivers" ? this._friendlyReceiver(id) : id;
+        return html`
+            <div class="split-wrap" data-group=${group}>
+                <span class="split chip filter fchip ${state.on ? "on" : ""}">
+                    <button
+                        class="split-body"
+                        aria-pressed=${state.on ? "true" : "false"}
+                        @click=${() => this._setGroup(group, toggleGroup(state))}
+                    >
+                        <span class="dot"></span>
+                        <span class="split-label">${label}</span>
+                    </button>
+                    <button
+                        class="caret-btn ${open ? "open" : ""}"
+                        title=${t(`mirror.choose_${word}`)}
+                        aria-label=${t(`mirror.choose_${word}`)}
+                        aria-haspopup="menu"
+                        aria-expanded=${open ? "true" : "false"}
+                        @click=${() => this._toggleMenu(group)}
+                    >
+                        <svg class="caret" viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${SPLIT_CARET} />`}</svg>
+                    </button>
+                </span>
+                ${open
+                    ? html`
+                          <div class="split-menu" role="menu">
+                              <div class="split-all-none">
+                                  <button
+                                      class="split-cmd"
+                                      role="menuitem"
+                                      @click=${() => this._setGroup(group, pickAll(state))}
+                                  >${t("mirror.pick_all")}</button>
+                                  <button
+                                      class="split-cmd"
+                                      role="menuitem"
+                                      @click=${() => this._setGroup(group, pickNone(state))}
+                                  >${t("mirror.pick_none")}</button>
+                              </div>
+                              <div class="div" role="separator"></div>
+                              ${universe.map((id) => {
+                                  const ticked = isTicked(state, id);
+                                  return html`<button
+                                      class="split-option ${ticked ? "picked" : ""}"
+                                      role="menuitemcheckbox"
+                                      aria-checked=${ticked ? "true" : "false"}
+                                      title=${name(id)}
+                                      @click=${() =>
+                                          this._setGroup(group, tick(state, id, universe))}
+                                  >
+                                      <span class="tick">${ticked
+                                          ? html`<svg class="check" viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${SPLIT_CHECK} />`}</svg>`
+                                          : nothing}</span>
+                                      <span class="rname">${name(id)}</span>
+                                      <span class="rcount">${counts.get(id) ?? 0}</span>
+                                  </button>`;
+                              })}
+                          </div>
+                      `
+                    : nothing}
+            </div>
+        `;
     }
 
-    private _pickEmitter(name: string): void {
-        this._filter = name;
-        this._closeEmitterMenu();
+    private _setGroup(group: SplitGroup, next: GroupState): void {
+        this._fs = { ...this._fs, [group]: next };
     }
 
-    private _toggleEmitterMenu(): void {
-        this._emitterOpen ? this._closeEmitterMenu() : this._openEmitterMenu();
+    private _toggleMenu(group: SplitGroup): void {
+        if (this._menuOpen === group) {
+            this._closeMenu();
+            return;
+        }
+        const wasOpen = this._menuOpen !== null;
+        this._menuOpen = group;
+        if (!wasOpen) {
+            // Outside-click and Escape both close, and both are captured
+            // on the document because the click that closes can land
+            // anywhere, including inside another shadow root.
+            document.addEventListener("click", this._onDocClick, true);
+            document.addEventListener("keydown", this._onMenuKeydown, true);
+        }
     }
 
-    private _openEmitterMenu(): void {
-        this._emitterOpen = true;
-        // Outside-click and Escape both close, and both are captured on
-        // the document because the click that closes can land anywhere,
-        // including inside another shadow root.
-        document.addEventListener("click", this._onDocClick, true);
-        document.addEventListener("keydown", this._onMenuKeydown, true);
-    }
-
-    private _closeEmitterMenu(): void {
-        if (!this._emitterOpen) return;
-        this._emitterOpen = false;
+    private _closeMenu(): void {
+        if (this._menuOpen === null) return;
+        this._menuOpen = null;
         document.removeEventListener("click", this._onDocClick, true);
         document.removeEventListener("keydown", this._onMenuKeydown, true);
     }
 
-    /** Anything outside the pill-and-dropdown group closes the menu.
+    /** Anything outside the open pill and its list closes the list.
      * composedPath is what makes this work across the shadow boundary:
      * event.target from out here is the host, not the inner button. */
     private _onDocClick = (e: Event): void => {
-        const wrap = this.renderRoot.querySelector(".emitter-pill-wrap");
+        const wrap = this.renderRoot.querySelector(
+            `.split-wrap[data-group="${this._menuOpen}"]`,
+        );
         if (wrap && e.composedPath().includes(wrap)) return;
-        this._closeEmitterMenu();
+        this._closeMenu();
     };
 
-    /** Escape closes AND hands focus back to the pill -- closing into
+    /** Escape closes AND hands focus back to the caret -- closing into
      * nothing would strand a keyboard user mid-row. */
     private _onMenuKeydown = (e: KeyboardEvent): void => {
         if (e.key !== "Escape") return;
         e.stopPropagation();
-        this._closeEmitterMenu();
-        const pill = this.renderRoot.querySelector(
-            ".emitter-chip",
+        const group = this._menuOpen;
+        this._closeMenu();
+        const caret = this.renderRoot.querySelector(
+            `.split-wrap[data-group="${group}"] .caret-btn`,
         ) as HTMLElement | null;
-        pill?.focus();
+        caret?.focus();
     };
 
     private _renderRow(r: MirrorRowView) {
@@ -1129,80 +1389,117 @@ export class IrMirror extends LitElement {
         // A radio row has no code text; its frame is what it sends.
         const actionable = !!sig.code || sig.medium === "rf";
         const isTesting = this._testingSignalId === sig.id;
+        const heardRow = r.kind === "heard";
         // Both counts are optional on the wire and mean 1 when absent.
         // The indicators below only render above 1, so the fallback never
         // reaches a tooltip; binding them here is what gives TypeScript
         // the narrowing it cannot infer from a `??` inside the guard.
         const sendCount = sig.send_count ?? 1;
         const repeatCount = sig.repeat_count ?? 1;
-        return html`
-            <div class="mrow ${bloom ? "bloom" : ""}">
-                <div class="mrow-main">
-                    <div class="mrow-title">
-                        ${renderProtoGlyph(
-                            sig.medium ?? "ir",
-                            16,
-                            sig.medium === "rf" && sig.rf_frequency_hz
-                                ? bandLabel(sig.rf_frequency_hz)
-                                : null,
-                        )}
-                        <span class="name">${r.title}</span>
-                        ${r.pill
-                            ? html`<span
-                                  class="pill ${r.pillRaw ? "raw" : ""}"
-                                  title=${r.pillTitle || nothing}
-                                  >${r.pill}</span
-                              >`
-                            : ""}
-                        <ir-tx-knobs
-                            .sendCount=${sendCount}
-                            .spacingMs=${sig.send_spacing_ms ?? null}
-                            .repeatCount=${repeatCount}
-                            .decoded=${!!sig.decoded_protocol}
-                            .sendsKey=${"mirror.sends_times"}
-                        ></ir-tx-knobs>
-                    </div>
-                    ${r.unknownSend
-                        ? html`
-                              <div class="mrow-hint">
-                                  ${t("mirror.unknown_hint").split("{name}")[0]}<em
-                                      class="hint-emitter"
-                                      >${r.emitters[0] ?? t("mirror.the_blaster")}</em
-                                  >${t("mirror.unknown_hint").split("{name}")[1] ?? ""}
-                              </div>
-                          `
-                        : html`
-                              <div class="mrow-sub">
-                                  ${r.via
-                                      ? html`<span class="via" title=${r.viaFull}
-                                            >${r.via}</span
-                                        >`
-                                      : ""}
-                                  ${r.heard !== null
-                                      ? html`
-                                            <span class="arrow"
-                                                >&#10142;</span
-                                            >
-                                            <span
-                                                class=${r.heardOk
-                                                    ? "heard"
-                                                    : "not-heard"}
-                                                title=${r.heard}
-                                                >${r.heard}</span
-                                            >
-                                        `
-                                      : ""}
-                                  <span class="src-chip">${r.chip}</span>
-                              </div>
-                          `}
+        const band =
+            sig.medium === "rf" && sig.rf_frequency_hz
+                ? bandLabel(sig.rf_frequency_hz)
+                : null;
+        // The glyph stack: the IR / RF glyph over the direction arrow,
+        // one name for both ("IR, sent").
+        const stackLabel = `${protoLabel(sig.medium ?? "ir", band)}, ${t(
+            heardRow ? "mirror.dir_heard" : "mirror.dir_sent",
+        )}`;
+        const inner = html`
+            <span class="dir-stack kind-${r.kind}" role="img" aria-label=${stackLabel} title=${stackLabel}>
+                ${renderProtoGlyph(sig.medium ?? "ir", 16, band)}
+                <svg class="dir-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    ${svg`<path d=${heardRow ? TRAY_DOWN : TRAY_UP} />`}
+                </svg>
+            </span>
+            <div class="mrow-main">
+                <div class="mrow-title">
+                    <span class="name">${r.title}</span>
+                    ${r.pill
+                        ? html`<span
+                              class="pill ${r.pillRaw ? "raw" : ""}"
+                              title=${r.pillTitle || nothing}
+                              >${r.pill}</span
+                          >`
+                        : ""}
+                    ${heardRow
+                        ? ""
+                        : html`<ir-tx-knobs
+                              .sendCount=${sendCount}
+                              .spacingMs=${sig.send_spacing_ms ?? null}
+                              .repeatCount=${repeatCount}
+                              .decoded=${!!sig.decoded_protocol}
+                              .sendsKey=${"mirror.sends_times"}
+                          ></ir-tx-knobs>`}
                 </div>
-                <div class="mrow-meta">
-                    <span class="counts"
-                        >${sig.hit_count}
-                        ${sig.hit_count === 1 ? "send" : "sends"}${sig.last_seen
-                            ? html` &middot; ${relShort(sig.last_seen)}`
-                            : ""}</span
-                    >
+                ${r.unknownSend
+                    ? html`
+                          <div class="mrow-hint">
+                              ${t("mirror.unknown_hint").split("{name}")[0]}<em
+                                  class="hint-emitter"
+                                  >${r.emitters[0] ?? t("mirror.the_blaster")}</em
+                              >${t("mirror.unknown_hint").split("{name}")[1] ?? ""}
+                          </div>
+                      `
+                    : heardRow
+                      ? html`
+                            <div class="mrow-sub">
+                                <span class="heard-line" title=${r.heard ?? ""}
+                                    >${r.heard}</span
+                                >
+                                <span class="src-chip">${r.chip}</span>
+                            </div>
+                        `
+                      : html`
+                            <div class="mrow-sub">
+                                ${r.via
+                                    ? html`<span class="via" title=${r.viaFull}
+                                          >${r.via}</span
+                                      >`
+                                    : ""}
+                                ${r.heard !== null
+                                    ? html`
+                                          <span class="arrow"
+                                              >&#10142;</span
+                                          >
+                                          <span
+                                              class=${r.heardOk
+                                                  ? "heard"
+                                                  : "not-heard"}
+                                              title=${r.heard}
+                                              >${r.heard}</span
+                                          >
+                                      `
+                                    : ""}
+                                <span class="src-chip">${r.chip}</span>
+                            </div>
+                        `}
+            </div>
+            <span class="counts"
+                >${heardRow
+                    ? ""
+                    : html`${sig.hit_count}
+                      ${sig.hit_count === 1 ? "send" : "sends"}${sig.last_seen
+                          ? html` &middot; ${relShort(sig.last_seen)}`
+                          : ""}`}</span
+            >
+        `;
+        const link = r.link;
+        return html`
+            <div class="mrow kind-${r.kind} ${bloom ? "bloom" : ""}">
+                ${link
+                    ? html`<a
+                          class="mrow-link"
+                          href="#"
+                          aria-label=${link.label}
+                          title=${link.label}
+                          @click=${(e: Event) => {
+                              e.preventDefault();
+                              this._navigate(link);
+                          }}
+                          >${inner}</a
+                      >`
+                    : html`<div class="mrow-link">${inner}</div>`}
                     <span class="mrow-btns">
                     <button
                         class="action-btn assign-btn"
@@ -1263,8 +1560,8 @@ export class IrMirror extends LitElement {
                             : ""}
                         <button
                             class="trash-btn"
-                            title=${t("mirror.delete_title")}
-                            aria-label=${t("mirror.delete_title")}
+                            title=${t(heardRow ? "mirror.delete_heard_title" : "mirror.delete_title")}
+                            aria-label=${t(heardRow ? "mirror.delete_heard_title" : "mirror.delete_title")}
                             @click=${(e: Event) => {
                                 e.stopPropagation();
                                 this._deleteSignal = sig;
@@ -1277,9 +1574,20 @@ export class IrMirror extends LitElement {
                         </button>
                     </span>
                     </span>
-                </div>
             </div>
         `;
+    }
+
+    /** A row's link: open the Devices tab on the card that holds the
+     * row's command or trigger, and bring that row into view. */
+    private _navigate(link: RowLink): void {
+        this.dispatchEvent(
+            new CustomEvent("navigate-row", {
+                detail: { id: link.id, focus: link.focus },
+                bubbles: true,
+                composed: true,
+            }),
+        );
     }
 
     private _renderEmpty() {
@@ -1331,7 +1639,7 @@ export class IrMirror extends LitElement {
                       .code=${this._triggerDialog.code}
                       .slPattern=${this._triggerDialog.sl_pattern ?? null}
                       .alias=${this._triggerDialog.alias || null}
-                      .mirrorContext=${true}
+                      .mirrorContext=${!this._isHeard(this._triggerDialog)}
                       @trigger-saved=${this._onTriggerSaved}
                       @closed=${this._closeTriggerDialog}
                   ></ir-trigger-dialog>`
@@ -1360,18 +1668,20 @@ export class IrMirror extends LitElement {
             ${this._deleteSignal
                 ? html`<ir-confirm-dialog
                       title=${t("mirror.clear_title")}
-                      message=${t("mirror.clear_msg")}
+                      message=${this._isHeard(this._deleteSignal)
+                          ? t("mirror.clear_heard_msg")
+                          : t("mirror.clear_msg")}
                       confirmLabel=${t("common.delete")}
                       .destructive=${true}
                       @confirmed=${this._confirmDeleteSignal}
                       @closed=${() => (this._deleteSignal = null)}
                   ></ir-confirm-dialog>`
                 : ""}
-            ${this._assignSignal && this._device
+            ${this._assignSignal && this._deviceIdOf(this._assignSignal.signal)
                 ? html`<ir-assign-signal-dialog
                       .api=${this.api}
                       .hass=${this.hass}
-                      .unknownDeviceId=${this._device.id}
+                      .unknownDeviceId=${this._deviceIdOf(this._assignSignal.signal)}
                       .signal=${this._assignSignal.signal}
                       .suggestedDeviceName=${""}
                       .initialMode=${this._assignSignal.initialMode}
@@ -1379,11 +1689,11 @@ export class IrMirror extends LitElement {
                       @closed=${() => (this._assignSignal = null)}
                   ></ir-assign-signal-dialog>`
                 : ""}
-            ${this._editSignal && this._device
+            ${this._editSignal && this._deviceIdOf(this._editSignal)
                 ? this._editSignal.medium === "rf"
                     ? html`<ir-rf-editor
                           .api=${this.api}
-                          .deviceId=${this._device.id}
+                          .deviceId=${this._deviceIdOf(this._editSignal)}
                           .signalId=${this._editSignal.id}
                           .initialFrame=${this._editSignal.raw_timings ?? []}
                           .initialFrequencyHz=${this._editSignal.rf_frequency_hz ?? null}
@@ -1403,7 +1713,7 @@ export class IrMirror extends LitElement {
                       ></ir-rf-editor>`
                     : html`<ir-signal-editor
                       .api=${this.api}
-                      .deviceId=${this._device.id}
+                      .deviceId=${this._deviceIdOf(this._editSignal)}
                       .signalId=${this._editSignal.id}
                       .initialPronto=${this._editSignal.code_export ??
                           this._editSignal.code ??
@@ -1445,6 +1755,7 @@ export class IrMirror extends LitElement {
 
     static styles = [
         headerChipStyles,
+        splitCaretStyles,
         actionChipStyles,
         protoGlyphStyles,
         trashButtonStyles,
@@ -1460,8 +1771,13 @@ export class IrMirror extends LitElement {
                 align-items: center;
                 gap: 0;
             }
+            /* The glyph stack's two greys (1.7): a send in the
+               brighter one, a press heard in the light one. The IR / RF
+               glyph takes its row's shade. */
             :host {
                 display: block;
+                --hair-mirror-sent: var(--secondary-text-color);
+                --hair-mirror-heard: color-mix(in srgb, var(--secondary-text-color) 50%, transparent);
             }
             .loading,
             .no-match {
@@ -1589,12 +1905,11 @@ export class IrMirror extends LitElement {
                 color: var(--secondary-text-color);
             }
 
-            /* Toolbar: FOUR pills, always (punch list item 15).
-               Search, All, Not heard, Emitter -- in that order, per the
-               owner's explicit instruction, not incidentally. The row
-               cannot grow with the house because it holds a fixed four
-               regardless of how many emitters exist; only the emitter
-               dropdown's own list gets longer. */
+            /* Toolbar (1.7): Search, Emitters, Receivers, Not heard,
+               and the IR / RF glyphs at the far right. The row cannot
+               grow with the house: it holds the same pills however
+               many emitters and receivers exist; only the split pills'
+               own lists get longer. */
             /* Its own class, NOT .toolbar. That name already belongs
                to the page header row above, whose rule declares
                justify-content: space-between -- and with equal
@@ -1617,10 +1932,10 @@ export class IrMirror extends LitElement {
                dot, shared with the device pages' Emitters and Pin rows
                and the Sniffer's Listen row (chip size pass,
                2026-10-17). What stays here is the Mirror's own: the
-               tones (All and Emitter green, Not heard orange), the dot
-               showing its tone faintly while off, so Not heard reads as
-               a warning before it is picked, and the Emitter chip's
-               chevron and width cap. Behaviour is untouched. */
+               tones (Emitters and Receivers green, Not heard amber,
+               1.7), and the dot showing its tone
+               faintly while off, so Not heard reads as a warning
+               before it is picked. */
             .fchip {
                 --tone: #2e7d32;
                 flex: none;
@@ -1628,42 +1943,64 @@ export class IrMirror extends LitElement {
             .fchip .dot {
                 background: color-mix(in srgb, var(--tone) 55%, #4d5359);
             }
-            .emitter-option:focus-visible {
-                outline: 2px solid #4dabf7;
-                outline-offset: 2px;
-            }
             .fchip.warnc {
                 --tone: #e65100;
             }
-            .fchip.emitter-chip {
-                max-width: 220px;
-            }
-            .emitter-chip .chev {
-                width: 12px;
-                height: 12px;
-                flex: none;
-                transition: transform 120ms ease;
-            }
-            .emitter-chip.open .chev {
-                transform: rotate(180deg);
-            }
-            .emitter-pill-wrap {
+            /* The split pills (Emitters, Receivers): one chip, its body
+               a button that turns the group on and off, its caret the
+               capture-receiver chip's own (splitCaretStyles). Off is
+               the chip's resting outline and grey; on and narrowed
+               share the one green look. */
+            .split-wrap {
                 position: relative;
                 flex: none;
             }
-            /* Only this list ever grows, and past 280px only it
-               scrolls -- never the pill row above it. */
-            .emitter-dropdown {
+            .chip.split {
+                padding: 0;
+                gap: 0;
+                overflow: hidden;
+                --split-fg: var(--secondary-text-color);
+                --split-bg: transparent;
+            }
+            .chip.split.on {
+                --split-fg: var(--tone);
+            }
+            .split-body {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 3px 8px 3px 8px;
+                border: none;
+                background: none;
+                font: inherit;
+                color: inherit;
+                cursor: pointer;
+                max-width: 220px;
+            }
+            .split-body:focus-visible {
+                outline: none;
+                box-shadow: inset 0 0 0 1px var(--split-fg);
+                border-radius: 14px 0 0 14px;
+            }
+            .split-label {
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .chip.split .caret-btn {
+                border-radius: 0 14px 14px 0;
+                padding: 0 6px 0 4px;
+            }
+            /* Only these lists ever grow, and past 280px only they
+               scroll -- never the pill row above them. */
+            .split-menu {
                 position: absolute;
                 top: calc(100% + 6px);
                 left: 0;
                 min-width: 260px;
                 /* The rows ellipsize their name, which needs something
-                   to ellipsize AGAINST. Without an upper bound the
-                   panel just grows to the longest name instead -- and
-                   the bench fixture's longest is a receiver name
-                   concatenated with its emitter's, which spanned half
-                   the page. The full name stays in each row's title. */
+                   to ellipsize AGAINST; the full name is each row's
+                   title. */
                 max-width: 420px;
                 max-height: 280px;
                 overflow-y: auto;
@@ -1674,9 +2011,33 @@ export class IrMirror extends LitElement {
                 z-index: 30;
                 padding: 6px;
             }
+            .split-all-none {
+                display: flex;
+                gap: 4px;
+            }
+            .split-cmd {
+                flex: 1;
+                padding: 6px 10px;
+                border: none;
+                border-radius: 6px;
+                background: none;
+                cursor: pointer;
+                font: inherit;
+                font-size: 12.5px;
+                color: var(--primary-color);
+                text-align: center;
+            }
+            .split-cmd:hover,
+            .split-cmd:focus-visible {
+                outline: none;
+                background: var(--secondary-background-color);
+            }
+            .split-menu .div {
+                margin: 5px 0;
+            }
             /* A real button per row, not a click-only div: Tab reaches
                each one and Enter or Space activates it for free. */
-            .emitter-option {
+            .split-option {
                 width: 100%;
                 padding: 7px 10px;
                 border: none;
@@ -1688,30 +2049,68 @@ export class IrMirror extends LitElement {
                 color: var(--primary-text-color);
                 display: flex;
                 align-items: center;
-                justify-content: space-between;
-                gap: 10px;
+                gap: 8px;
                 text-align: left;
             }
-            .emitter-option:hover,
-            .emitter-option:focus-visible {
+            .split-option:hover,
+            .split-option:focus-visible {
+                outline: none;
                 background: var(--secondary-background-color);
             }
-            .emitter-option .rname {
+            .split-option .tick {
+                width: 15px;
+                height: 15px;
+                flex: none;
+                display: inline-flex;
+            }
+            .split-option .check {
+                margin-left: 0;
+                fill: #2e7d32;
+            }
+            .split-option .rname {
+                flex: 1;
+                min-width: 0;
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
             }
-            .emitter-option .rcount {
+            .split-option .rcount {
                 color: var(--secondary-text-color);
                 font-size: 11.5px;
                 flex: none;
             }
-            .emitter-option.picked {
-                color: #2e7d32;
-                font-weight: 600;
+            /* IR / RF at the far right of the row: the glyphs alone,
+               each a toggle; picking one dims the other. */
+            .medium-glyphs {
+                margin-left: auto;
+                display: inline-flex;
+                gap: 4px;
             }
-            .emitter-option.picked .rcount {
-                color: rgba(46, 125, 50, 0.7);
+            .medium-glyph {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 30px;
+                height: 26px;
+                padding: 0;
+                border: 1px solid transparent;
+                border-radius: 14px;
+                background: none;
+                cursor: pointer;
+            }
+            .medium-glyph:hover {
+                border-color: var(--divider-color);
+            }
+            .medium-glyph.on {
+                border-color: #2e7d32;
+                background: color-mix(in srgb, #2e7d32 14%, transparent);
+            }
+            .medium-glyphs:has(.on) .medium-glyph:not(.on) {
+                opacity: 0.45;
+            }
+            .medium-glyph:focus-visible {
+                outline: 2px solid #4dabf7;
+                outline-offset: 1px;
             }
             /* Search is the shared .chip-search (headerChipStyles), the
                chips' own height and rounding, so the row reads as one
@@ -1781,18 +2180,58 @@ export class IrMirror extends LitElement {
             .mrow-main {
                 min-width: 0;
             }
-            /* Infrared / Radio, shown once the Mirror holds a radio row. */
-            .medium-chip {
-                display: inline-flex;
+            /* Everything left of the buttons (1.7): one link
+               when the row has somewhere to go, the same box when it
+               has not. */
+            .mrow-link {
+                flex: 1;
+                min-width: 0;
+                display: flex;
                 align-items: center;
-                gap: 5px;
+                gap: 12px;
+                color: inherit;
+                text-decoration: none;
+                border-radius: 6px;
             }
-            /* A row's glyph in the meta grey, as the Sniffer's rows have
-               it (fix round 1, item 4). The medium chips keep theirs. */
-            .mrow-title .hair-proto {
-                align-self: center;
-                --hair-proto-source: var(--secondary-text-color);
-                --hair-proto-signal: var(--secondary-text-color);
+            a.mrow-link {
+                cursor: pointer;
+            }
+            a.mrow-link:hover .name {
+                text-decoration: underline;
+                text-underline-offset: 2px;
+            }
+            a.mrow-link:focus-visible {
+                outline: 2px solid #4dabf7;
+                outline-offset: 3px;
+            }
+            /* The glyph stack: the IR / RF glyph over the direction
+               arrow, both at the glyph's width, in the row's grey. */
+            .dir-stack {
+                flex: none;
+                display: inline-flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 2px;
+                width: 16px;
+                --stack-shade: var(--hair-mirror-sent);
+                color: var(--stack-shade);
+            }
+            .dir-stack.kind-heard {
+                --stack-shade: var(--hair-mirror-heard);
+            }
+            .dir-stack .hair-proto {
+                --hair-proto-source: var(--stack-shade);
+                --hair-proto-signal: var(--stack-shade);
+            }
+            .dir-arrow {
+                fill: currentColor;
+                flex: none;
+            }
+            .heard-line {
+                color: var(--secondary-text-color);
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
             }
             .mrow-title {
                 display: flex;
@@ -1864,23 +2303,20 @@ export class IrMirror extends LitElement {
                 color: #546e7a;
                 white-space: nowrap;
             }
-            .mrow-meta {
-                margin-left: auto;
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                white-space: nowrap;
-            }
             /* The action buttons group at the signal-row tolerance
                (4px, owner ruling 2026-07-28: one button rhythm
                everywhere); the 10px meta gap stays for the counts
                and code glyph around them. */
             .mrow-btns {
+                flex: none;
                 display: flex;
                 align-items: center;
                 gap: 4px;
             }
             .counts {
+                margin-left: auto;
+                flex: none;
+                white-space: nowrap;
                 font-size: 12px;
                 color: var(--secondary-text-color);
             }
@@ -1889,32 +2325,45 @@ export class IrMirror extends LitElement {
                meta, and a phone folded it: the meta's nowrap pushed
                the row past the screen and the description became a
                column of single words. Below 768px the row is laid out
-               for the width instead -- the four wrappers step aside
-               (display: contents) and their pieces take places in one
-               grid: the name; the protocol chip, the send knobs and
+               for the width instead -- the link becomes a grid, its
+               wrappers step aside (display: contents) and their pieces
+               take places in it: the glyph stack beside the first two
+               lines; the name; the protocol chip, the send knobs and
                the emitter on one line; the send count and age, with
                the source chip at the far end; "last heard ..." as one
                line that truncates (the full text is its tooltip); and
                the actions two by two. Nothing moves on a desktop. */
             @media (max-width: 768px) {
+                /* The link's pieces take places in one grid; the
+                   buttons stay their own block under it. */
                 .mrow {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 6px;
+                    padding: 10px 12px;
+                }
+                .mrow-link {
                     display: grid;
-                    grid-template-columns: auto auto minmax(0, 1fr) auto;
+                    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
                     grid-template-areas:
-                        "name name name name"
-                        "pill knobs via via"
-                        "counts counts counts chip"
-                        "heard heard heard heard"
-                        "btns btns btns btns";
+                        "stack name name name name"
+                        "stack pill knobs via via"
+                        "counts counts counts counts chip"
+                        "heard heard heard heard heard";
                     align-items: center;
                     column-gap: 8px;
                     row-gap: 6px;
-                    padding: 10px 12px;
+                }
+                /* The stack keeps its column beside the name and the
+                   line under it, so the row is no taller. */
+                .dir-stack {
+                    grid-area: stack;
+                    align-self: center;
                 }
                 .mrow-main,
                 .mrow-title,
-                .mrow-sub,
-                .mrow-meta {
+                .mrow-sub {
                     display: contents;
                 }
                 .mrow-title .name {
@@ -1939,7 +2388,8 @@ export class IrMirror extends LitElement {
                     display: none;
                 }
                 .mrow .heard,
-                .mrow .not-heard {
+                .mrow .not-heard,
+                .mrow .heard-line {
                     grid-area: heard;
                     min-width: 0;
                     white-space: nowrap;
@@ -1952,9 +2402,10 @@ export class IrMirror extends LitElement {
                 }
                 .mrow .counts {
                     grid-area: counts;
+                    margin-left: 0;
                 }
                 .mrow-hint {
-                    grid-column: 1 / -1;
+                    grid-column: 2 / -1;
                 }
                 .mrow-btns {
                     grid-area: btns;

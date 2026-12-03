@@ -2237,6 +2237,7 @@ _KNOWN_SIGNAL = frozenset({
     # every other derived key here.
     "code_export",
     "observed_repeat_count", "echo_source", "heard_by", "sl_pattern",
+    "last_heard_by",
     # DERIVED KEYS, listed here so from_dict drops them rather than
     # carrying them as unknown keys. They are computed in to_dict from
     # the code itself, and to_dict is what the signal store writes, so a
@@ -2346,6 +2347,11 @@ class UnknownSignal:
     # sent, not heard; None = not a Mirror row).
     echo_source: str | None = None
     heard_by: list[str] | None = None
+    # The receivers that heard this row's most recent press (the Mirror's
+    # heard rows, 1.7). Catalog rows only: stamped where hit_count is,
+    # one press heard by two receivers lists both. None until the row is
+    # next heard, and never written while None.
+    last_heard_by: list[str] | None = None
     # Capture-side observation: count of NEC dittos that followed the main
     # frame within the attribution window. Max-merge (high water mark) across
     # captures so a held-press observation persists across later brief taps.
@@ -2407,6 +2413,10 @@ class UnknownSignal:
             "observed_repeat_count": self.observed_repeat_count,
             "echo_source": self.echo_source,
             "heard_by": list(self.heard_by) if self.heard_by is not None else None,
+            **(
+                {"last_heard_by": list(self.last_heard_by)}
+                if self.last_heard_by is not None else {}
+            ),
             **_rf_out(self),
         }
         # The diamonds for a radio row: S and L over its frame's body.
@@ -2472,6 +2482,10 @@ class UnknownSignal:
             echo_source=data.get("echo_source"),
             heard_by=(
                 list(data["heard_by"]) if data.get("heard_by") is not None else None
+            ),
+            last_heard_by=(
+                [str(r) for r in data["last_heard_by"]]
+                if isinstance(data.get("last_heard_by"), list) else None
             ),
             **_rf_in(data),
         ), data, _KNOWN_SIGNAL)
