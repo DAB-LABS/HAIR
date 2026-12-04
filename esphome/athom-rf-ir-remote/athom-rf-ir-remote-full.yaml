@@ -8,10 +8,10 @@
 # Source:            https://github.com/athom-tech/esp32-configs
 # License:           Apache 2.0
 # Tested against:
-#   HAIR:            0.2.0
-#   HA Core:         2026.5.2
-#   ESPHome:         2026.9.1
-# Last verified:     2026-10-22
+#   HAIR:            1.6.0
+#   HA Core:         2026.12.0b2
+#   ESPHome:         2026.11.2
+# Last verified:     2026-12-03
 # Purpose:           RX+TX
 # Hardware purchase: https://www.athom.tech/
 # GPIO map:
@@ -26,7 +26,16 @@
 #     so you can see and customize every component.
 #   - Based on Athom's athom-rf-ir-remote.yaml v3.0.1, set up for the
 #     native HA infrared platform path on HA 2026.6+.
-#   - RF hardware components are included but only IR is used by HAIR.
+#   - HAIR sends through the 433 MHz RF transmitter from Home Assistant
+#     2026.11 and hears the RF receiver from 2026.12. Both are fixed at
+#     433.92 MHz in hardware; `frequency:` on the RF entities is a label
+#     for Home Assistant and tunes nothing. RF in HAIR is beta.
+#   - Run on the hardware with the lines above (only the api, ota, wifi,
+#     captive_portal and web_server blocks were the tester's own): HAIR
+#     heard an IR remote on the IR receiver and a 433.92 MHz remote on the
+#     RF receiver, and a 433.92 MHz send from this board was heard whole by
+#     another receiver. IR send was not part of this run. Rolling codes are
+#     heard, never sent.
 #   - BLE proxy, climate IR, and improv are included. Remove any sections
 #     you do not need.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
@@ -45,8 +54,8 @@
 # --- Substitutions ---
 # Change these to match your device.
 substitutions:
-  name: athom-rf-ir-remote-350628
-  friendly_name: Athom RF IR Remote 1
+  name: athom-rf-ir-remote
+  friendly_name: Athom RF IR Remote
   # Athom project metadata (used by dashboard_import)
   project_name: "China Athom Technology.Athom RF IR Remote"
   project_version: "v3.0.1"
@@ -176,7 +185,7 @@ remote_receiver:
       number: GPIO19
       inverted: true
     dump: rc_switch
-    tolerance: 25%
+    tolerance: 50%            # what the RF receiver has run with; 433 MHz modules are less steady than IR
     # One block of RMT memory instead of ESPHome's three. This board's four
     # RMT channels share 512 symbols: two transmitters at 64 each, this
     # receiver, and the IR receiver below. At the defaults (64 + 64 + 192 +
@@ -221,7 +230,11 @@ infrared:
     receiver_frequency: 38kHz
     remote_receiver_id: ir_receiver
 
-# --- RF platform (not used by HAIR) ---
+# =====================================================================
+# HA RF Platform (radio_frequency)
+# =====================================================================
+# Registers the 433 MHz transmitter (HA 2026.11+) and receiver (HA
+# 2026.12+) as radio_frequency entities. HAIR discovers them.
 radio_frequency:
   - platform: ir_rf_proxy
     name: 433MHz RF Transmitter

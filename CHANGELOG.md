@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The ESP32 + CC1101 ESPHome config (`esphome/esp32-cc1101-rf-proxy/`) now sends on the frequency HAIR asks for: it retunes before each send and goes back to its Listen frequency after. A send asked for in the chip's gaps (348 to 387 and 464 to 779 MHz) is refused and nothing goes out, but Home Assistant and HAIR are still told it was sent; only the ESPHome log shows the refusal. It now comes as `esp32-cc1101-rf-proxy-minimal.yaml` and `esp32-cc1101-rf-proxy-full.yaml`. If you flashed the earlier `esp32-cc1101-rf-proxy.yaml`, which sent only on `tx_frequency`: take one of the new files, copy over your name and pins, and flash it.
+- The Athom RF IR Remote's minimal ESPHome config now has the 433 MHz RF receiver, so HAIR hears 433 MHz remotes through it on Home Assistant 2026.12 and later. Sending on 433 MHz stays in the full config. Both now use a plain device name in `substitutions`; keep your own when you update.
 - The Mirror's filters are now Emitters and Receivers. Each pill turns its rows on or off, and its arrow opens a list to tick the ones you want, with All and None. Sends follow Emitters, heard buttons follow Receivers. Not heard narrows to sends no receiver heard, and the IR and RF glyphs at the right of the row turn each kind on and off, as on the other tabs.
 
 ## [1.6.0] - 2026-12-02 -- Press and Hold

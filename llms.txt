@@ -957,7 +957,8 @@ Receiver architecture:
   (just the IR pieces) and full (preserves device-specific features like touch
   pads and status LEDs). Radio: esp32-cc1101-rf-proxy is a DIY ESP32 + CC1101
   build that receives from 300 to 928 MHz (with the chip's gaps), retuned from
-  its Listen frequency number, and transmits on one fixed frequency.
+  its Listen frequency number, and transmits where HAIR asks (retuned per
+  send; requests in the gaps are refused). Minimal and full variants.
 
 ## Releases
 

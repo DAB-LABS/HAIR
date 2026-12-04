@@ -8,27 +8,33 @@
 # Source:            https://github.com/athom-tech/esp32-configs
 # License:           Apache 2.0
 # Tested against:
-#   HAIR:            0.2.0
-#   HA Core:         2026.5.2
-#   ESPHome:         2026.9.1
-# Last verified:     2026-10-22
+#   HAIR:            1.6.0
+#   HA Core:         2026.12.0b2
+#   ESPHome:         2026.11.2
+# Last verified:     2026-12-03
 # Purpose:           RX+TX
 # Hardware purchase: https://www.athom.tech/
 # GPIO map:
 #   GPIO25           IR TX (remote_transmitter)
 #   GPIO33           IR RX (remote_receiver, inverted)
 #   GPIO18           RF TX (433 MHz, not configured here)
-#   GPIO19           RF RX (433 MHz, not configured here)
+#   GPIO19           RF RX (remote_receiver, 433 MHz, inverted)
 #   GPIO27           Status LED (not configured here)
 #   GPIO0            Button (not configured here)
 # Notes:
-#   - Smallest config that gets IR TX + RX working with HAIR on the Athom
-#     RF IR Remote. It stands alone: nothing is pulled from Athom's package.
+#   - Smallest config that gets IR TX + RX and RF receive working with HAIR
+#     on the Athom RF IR Remote. It stands alone: nothing is pulled from Athom's package.
 #     The board settings, pins and ids come from Athom's
 #     athom-rf-ir-remote.yaml, so the HA entities keep the names the
 #     package gave them.
-#   - RF 433 MHz, BLE proxy, climate IR, status LED and button are not
-#     configured. For those, see athom-rf-ir-remote-full.yaml.
+#   - RF receive is included: HAIR hears it from Home Assistant 2026.12
+#     (RF in HAIR is beta). The 433 MHz receiver is fixed at 433.92 MHz in
+#     hardware. RF send, BLE proxy, climate IR, status LED and button are
+#     not configured; for those, see athom-rf-ir-remote-full.yaml.
+#   - Run on the hardware with the lines above (only the api, ota, wifi
+#     and captive_portal blocks were the tester's own): HAIR heard an IR
+#     remote on the IR receiver and a 433.92 MHz remote on the RF receiver.
+#     IR send was not part of this run. Rolling codes are heard, never sent.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
 #     updates are encrypted with the `api` key (`ota: encryption:`), which
 #     ESPHome added in 2026.9.0; 2026.9.1 keeps that key in safe mode, so
@@ -42,8 +48,8 @@
 # Change these to match your device. The name must match what is set in
 # your ESPHome dashboard for OTA to work.
 substitutions:
-  name: athom-rf-ir-remote-350628
-  friendly_name: Athom RF IR Remote 1
+  name: athom-rf-ir-remote
+  friendly_name: Athom RF IR Remote
 
 esphome:
   name: ${name}
@@ -90,16 +96,29 @@ remote_transmitter:
 # Registered with HA through the infrared: platform below.
 # Why these numbers, and the alternatives: https://github.com/DAB-LABS/HAIR/blob/main/docs/receiver-timing.md
 remote_receiver:
-  id: ir_receiver
-  pin:
-    number: GPIO33
-    inverted: true          # most receiver modules idle high; flip this if nothing ever decodes
-  clock_resolution: 400000  # 2.5us ticks; exact conversion, and it keeps the RMT divider legal on every ESP32
-  idle: 80ms                # silence that ends a capture; clears every air-conditioner gap we know (Daikin ~35ms); 81.9ms is the cap on C3/S3
-  receive_symbols: 384      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
-  rmt_symbols: 384          # original ESP32 only: the capture ends when this RMT memory is full; 6 of the 8 shared blocks of 64
-  tolerance: 25%
-  dump: all                 # chatty; remove once things work
+  - id: ir_receiver
+    pin:
+      number: GPIO33
+      inverted: true          # most receiver modules idle high; flip this if nothing ever decodes
+    clock_resolution: 400000  # 2.5us ticks; exact conversion, and it keeps the RMT divider legal on every ESP32
+    idle: 80ms                # silence that ends a capture; clears every air-conditioner gap we know (Daikin ~35ms); 81.9ms is the cap on C3/S3
+    receive_symbols: 384      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
+    rmt_symbols: 384          # original ESP32 only: the capture ends when this RMT memory is full; 6 of the 8 shared blocks of 64
+    tolerance: 25%
+    dump: all                 # chatty; remove once things work
+
+  # --- RF 433 MHz Receiver (RX) ---
+  # Registered with HA through the radio_frequency: platform below.
+  # One block of RMT memory: the original ESP32 has 512 symbols for all
+  # channels, and IR takes the rest (64 IR TX + 384 IR RX + 64 RF RX = 512).
+  # A 433 MHz fixed-code frame is about 25 pairs, so 64 holds it at least
+  # twice, and the default 10 ms idle ends a capture between frames.
+  - id: rf_receiver
+    pin:
+      number: GPIO19
+      inverted: true
+    tolerance: 50%            # what the RF receiver has run with; 433 MHz modules are less steady than IR
+    rmt_symbols: 64
 
 # --- HA Native Infrared Platform ---
 # These entries register the device as an infrared entity in HA, so HAIR
@@ -114,3 +133,13 @@ infrared:
     id: ir_proxy_receiver
     receiver_frequency: 38kHz
     remote_receiver_id: ir_receiver
+
+# --- HA RF Platform (radio_frequency) ---
+# Registers the 433 MHz receiver as a radio_frequency entity (HA 2026.12+).
+# `frequency:` is a label for Home Assistant; it tunes nothing.
+radio_frequency:
+  - platform: ir_rf_proxy
+    name: 433MHz RF Receiver
+    id: rf_proxy_receiver
+    frequency: 433.92MHz
+    remote_receiver_id: rf_receiver

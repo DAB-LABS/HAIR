@@ -2,21 +2,21 @@
 
 Commercial ESP32 device with both IR and 433 MHz RF hardware. Compact enclosure with built-in IR LED, IR receiver, RF transmitter, RF receiver, status LED, and button. Sold by [Athom](https://www.athom.tech/).
 
-HAIR sends through the RF transmitter from Home Assistant 2026.11, and hears the RF receiver from Home Assistant 2026.12, which registers it on the `radio_frequency` platform; ESPHome 2026.5 or later has the receiver side. On earlier releases HAIR uses the IR side only.
+HAIR sends through the RF transmitter from Home Assistant 2026.11, and hears the RF receiver from Home Assistant 2026.12, which registers it on the `radio_frequency` platform; ESPHome 2026.5 or later has the RF side. On earlier releases HAIR uses the IR side only. RF in HAIR is beta. The RF parts are fixed at 433.92 MHz in hardware; `frequency:` on the RF entities is a label for Home Assistant and tunes nothing. Rolling-code remotes are heard, never sent.
 
 ## Variants
 
-**Minimal** (`athom-rf-ir-remote-minimal.yaml`): IR transmitter and receiver only, with the board settings, pins and ids from Athom's own config. Nothing is pulled from Athom's package, so HAIR's receiver timing applies. RF, BLE proxy, climate IR, status LED and button are not configured.
+**Minimal** (`athom-rf-ir-remote-minimal.yaml`): IR transmitter and receiver, and the RF receiver, with the board settings, pins and ids from Athom's own config. Nothing is pulled from Athom's package, so HAIR's receiver timing applies. RF send, BLE proxy, climate IR, status LED and button are not configured.
 
 **Full** (`athom-rf-ir-remote-full.yaml`): Standalone config with no package import. Every component is laid out with comments so you can see and customize everything, including RF, BLE proxy, climate IR and diagnostics. Based on Athom's v3.0.1 config.
 
 ## Which variant to use
 
-Start with **minimal** if the box is only an IR proxy for HAIR. Use **full** if you also want the BLE proxy, the climate entity, RF, or the diagnostic sensors.
+Start with **minimal** if HAIR should hear IR and 433 MHz remotes and send IR. Use **full** if you also want to send on 433 MHz, or want the BLE proxy, the climate entity, or the diagnostic sensors.
 
 ## HA version notes
 
-HAIR subscribes to the native `InfraredReceiverEntity` that the `ir_rf_proxy` platform exposes, which needs **HA 2026.6+**. Both configs set the receiver to `clock_resolution: 400000` and `idle: 80ms`, and give it room for the longest air-conditioner presses: 384 symbols in the minimal config, 320 in the full one, where the four RMT channels (IR and RF, send and receive) share the original ESP32's 512 symbols and the RF receiver is cut to 64 to make room. [Receiver timing](../../docs/receiver-timing.md) explains why.
+HAIR subscribes to the native `InfraredReceiverEntity` that the `ir_rf_proxy` platform exposes, which needs **HA 2026.6+**. Both configs set the receiver to `clock_resolution: 400000` and `idle: 80ms`, and give it room for the longest air-conditioner presses: 384 symbols in the minimal config, 320 in the full one. The original ESP32 has 512 RMT symbols for every channel together. Minimal uses 64 (IR send) + 384 (IR receive) + 64 (RF receive). Full adds RF send, so IR receive gives up 64: 64 + 64 + 320 + 64. A 433 MHz fixed-code frame is about 25 pairs, so the RF receiver's 64 holds one at least twice. [Receiver timing](../../docs/receiver-timing.md) explains why.
 
 ## Hardware
 
