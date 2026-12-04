@@ -1,9 +1,10 @@
-"""The Power card's "How the unit turns off" group: the after-off command.
+"""The Power card's "Confirm off" group: the after-off command.
 
 One sentence in line with its checkbox, "Send [command] [seconds]
-seconds after Off", both dropdowns: the device's commands with its own
-Off first and pre-selected, and the wait from a fixed list with 1 second
-pre-selected. The dropdowns are greyed while the box is unticked. The
+seconds after Off", both dropdowns: "Off" (what the device sends for
+off) first and pre-selected, then every other command, the device's own
+off left out so Off never shows twice; and the wait from a fixed list
+with 1 second pre-selected. The dropdowns are greyed while the box is unticked. The
 sentence is one translated template with two placeholders, so each
 locale puts them where its grammar wants them. Under it: the help line,
 a line when a Remote is pinned to the Device (relayed presses go out
@@ -34,7 +35,7 @@ TSC = FRONTEND / "node_modules" / ".bin" / "tsc"
 README = FRONTEND.parent.parent.parent / "README.md"
 
 KEYS = (
-    "devsettings.power_group_turns_off",
+    "devsettings.power_group_confirm_off",
     "devsettings.after_off_sentence",
     "devsettings.after_off_help",
     "devsettings.after_off_pinned",
@@ -42,6 +43,7 @@ KEYS = (
     "devsettings.after_off_gone",
 )
 RETIRED = (
+    "devsettings.power_group_turns_off",
     "devsettings.after_off_label",
     "devsettings.after_off_command",
     "devsettings.after_off_gap",
@@ -56,8 +58,11 @@ toolchain = pytest.mark.skipif(
 DRIVER = """
 import {
     AFTER_OFF_GAP_CHOICES_MS, AFTER_OFF_GAP_DEFAULT_MS,
-    afterOffGapChoices, secondsLabel, sentenceParts,
+    afterOffGapChoices, ownOffCommand, pickableCommands, secondsLabel,
+    sentenceParts, shownPick,
 } from "./after-off-settings.js";
+
+const names = ["Power", "Mute", "Off"];
 
 console.log(JSON.stringify({
     list: AFTER_OFF_GAP_CHOICES_MS,
@@ -69,6 +74,21 @@ console.log(JSON.stringify({
         junk: afterOffGapChoices(-5),
     },
     labels: [500, 1000, 1500, 2000, 1200].map(secondsLabel),
+    own: {
+        discrete: ownOffCommand({ turn_off: "off", power_toggle: "Power" }, names, false),
+        toggle: ownOffCommand({ power_toggle: "power" }, names, false),
+        missing: ownOffCommand({ turn_off: "Gone", power_toggle: "Power" }, names, false),
+        none: ownOffCommand({ mute: "Mute" }, names, false),
+        matrix: ownOffCommand({ turn_off: "Off" }, names, true),
+    },
+    pickable: {
+        toggle: pickableCommands(["Power", "Mute"], "Power"),
+        none: pickableCommands(names, null),
+    },
+    shown: [
+        shownPick(null, "Power"), shownPick("", "Power"), shownPick("POWER", "Power"),
+        shownPick("Mute", "Power"), shownPick("Mute", null),
+    ],
     parts: {
         en: sentenceParts("Send {command} {seconds} seconds after Off"),
         de: sentenceParts("{command} {seconds} Sekunden nach Aus senden"),
@@ -140,6 +160,26 @@ def test_the_sentence_is_cut_where_each_language_puts_the_slots(run):
     ]
 
 
+@toolchain
+def test_off_is_the_devices_own_off_command(run):
+    assert run["own"] == {
+        "discrete": "Off", "toggle": "Power", "missing": "Power",
+        "none": None, "matrix": None,
+    }
+
+
+@toolchain
+def test_the_list_leaves_out_the_devices_own_off(run):
+    """A toggle TV's list is Off, then Mute: Power is what Off sends."""
+    assert run["pickable"]["toggle"] == ["Mute"]
+    assert run["pickable"]["none"] == ["Power", "Mute", "Off"]
+
+
+@toolchain
+def test_a_pick_naming_the_own_off_shows_as_off(run):
+    assert run["shown"] == ["", "", "", "Mute", "Mute"]
+
+
 def _flat(path: Path) -> str:
     return " ".join(path.read_text(encoding="utf-8").split())
 
@@ -165,7 +205,7 @@ def test_the_group_sits_between_turns_on_and_power_state():
 def test_the_sentence_is_in_line_with_the_checkbox_and_the_lines_follow():
     group = _method(DIALOG.read_text(encoding="utf-8"), "private _renderAfterOff()")
     order = [
-        't("devsettings.power_group_turns_off")',
+        't("devsettings.power_group_confirm_off")',
         '<label class="check-row after-off-row">',
         'class="after-off"',
         'sentenceParts(t("devsettings.after_off_sentence"))',
@@ -190,7 +230,10 @@ def test_the_command_dropdown_offers_off_first_then_every_command():
     command = _method(DIALOG.read_text(encoding="utf-8"), "private _renderAfterOffCommand()")
     assert '<option value="" ?selected=${this._afterOffCommand === ""}>' in command
     assert 't("devsettings.after_off_default")' in command
-    assert "this.device.commands.map(" in command
+    assert (
+        "pickableCommands( this.device.commands.map((c) => c.name), this._ownOff(), )"
+        in command
+    )
 
 
 def test_the_wait_dropdown_reads_the_list_and_the_stored_value():
@@ -214,7 +257,7 @@ def test_a_gone_pick_loads_as_off_and_says_so():
     flat = _flat(DIALOG)
     assert (
         "this._afterOffCommand = this.device.after_off_command_gone ? \"\" : "
-        "(afterOff?.after_off_command ?? \"\");"
+        "shownPick(afterOff?.after_off_command, this._ownOff());"
     ) in flat
     group = _method(DIALOG.read_text(encoding="utf-8"), "private _renderAfterOff()")
     assert (
@@ -251,6 +294,14 @@ def test_the_strings_the_sentence_replaced_are_gone(path):
     for key in RETIRED:
         assert key not in data, key
     assert not any(key in DIALOG.read_text(encoding="utf-8") for key in RETIRED)
+
+
+def test_the_english_wording():
+    en = json.loads((SRC / "locales" / "en.json").read_text(encoding="utf-8"))
+    assert en["devsettings.power_group_confirm_off"] == "Confirm off"
+    assert en["devsettings.after_off_default"] == "Off"
+    assert en["devsettings.after_off_help"] == "For devices that need Off pressed twice."
+    assert en["devsettings.after_off_sentence"] == "Send {command} {seconds} seconds after Off"
 
 
 def test_the_english_pinned_line_and_the_readme_agree():

@@ -76,8 +76,11 @@ import { renderCoverClassField } from "./ir-cover-class-field.js";
 import {
     AFTER_OFF_GAP_DEFAULT_MS,
     afterOffGapChoices,
+    ownOffCommand,
+    pickableCommands,
     secondsLabel,
     sentenceParts,
+    shownPick,
 } from "./after-off-settings.js";
 import {
     MAX_SPEED_STEPS,
@@ -207,9 +210,12 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._afterOff = afterOff?.after_off === true;
         // A picked command that is gone reads as the device's Off, which
         // is what goes out; the line under the picker says so.
+        // "Off" for none, for a pick that is gone (Off is what goes out,
+        // and the line under the sentence says so), and for a pick that
+        // names the device's own off, which sends the same thing.
         this._afterOffCommand = this.device.after_off_command_gone
             ? ""
-            : (afterOff?.after_off_command ?? "");
+            : shownPick(afterOff?.after_off_command, this._ownOff());
         this._afterOffGapMs = afterOff?.after_off_gap_ms ?? AFTER_OFF_GAP_DEFAULT_MS;
         this._modes = Object.fromEntries(
             this._pinningRemotes().map((r) => [r.id, pinModeOf(r, this.device.id)]),
@@ -667,7 +673,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         return html`
             <section class="settings-section section-power power-group after-off-group">
                 <h4 class="power-group-head">
-                    ${t("devsettings.power_group_turns_off")}
+                    ${t("devsettings.power_group_confirm_off")}
                 </h4>
                 <label class="check-row after-off-row">
                     <input
@@ -701,8 +707,18 @@ export class IrDeviceSettingsDialog extends LitElement {
         `;
     }
 
-    /** The sentence's first dropdown: the device's own Off first and by
-     * default, then every command by name. */
+    /** The command this device's own Off sends, which "Off" stands for,
+     * so the list leaves it out. */
+    private _ownOff(): string | null {
+        return ownOffCommand(
+            this.device.entity_config?.command_mapping,
+            this.device.commands.map((c) => c.name),
+            Boolean(this.device.matrix),
+        );
+    }
+
+    /** The sentence's first dropdown: "Off" first and by default (what
+     * the device sends for Off), then every other command by name. */
     private _renderAfterOffCommand() {
         return html`<span class="select-wrap after-off-select">
             <select
@@ -715,12 +731,15 @@ export class IrDeviceSettingsDialog extends LitElement {
                 <option value="" ?selected=${this._afterOffCommand === ""}>
                     ${t("devsettings.after_off_default")}
                 </option>
-                ${this.device.commands.map(
-                    (c) => html`<option
-                        value=${c.name}
-                        ?selected=${this._afterOffCommand === c.name}
+                ${pickableCommands(
+                    this.device.commands.map((c) => c.name),
+                    this._ownOff(),
+                ).map(
+                    (name) => html`<option
+                        value=${name}
+                        ?selected=${this._afterOffCommand === name}
                     >
-                        ${c.name}
+                        ${name}
                     </option>`,
                 )}
             </select>

@@ -59,3 +59,46 @@ export function sentenceParts(template: string): SentencePart[] {
     if (tail) parts.push({ text: tail });
     return parts;
 }
+
+/** Command names match as the backend matches them: case does not
+ * count (``IRDevice.get_command_by_name``). */
+function same(a: string, b: string): boolean {
+    return a.toLowerCase() === b.toLowerCase();
+}
+
+/** The command a flat device's own Off sends, or null: the command
+ * mapped to ``turn_off``, else to ``power_toggle``, the first that names
+ * a command the device has, the same lookup the backend makes
+ * (``after_off.off_command``). Null on a matrix device, whose Off is the
+ * file's own code rather than a command. */
+export function ownOffCommand(
+    mapping: Record<string, string> | undefined,
+    commandNames: readonly string[],
+    matrix: boolean,
+): string | null {
+    if (matrix || !mapping) return null;
+    for (const key of ["turn_off", "power_toggle"]) {
+        const mapped = mapping[key];
+        if (!mapped) continue;
+        const found = commandNames.find((name) => same(name, mapped));
+        if (found !== undefined) return found;
+    }
+    return null;
+}
+
+/** The commands the dropdown lists after "Off": every command but the
+ * device's own off, so Off never shows twice. */
+export function pickableCommands(
+    commandNames: readonly string[],
+    ownOff: string | null,
+): string[] {
+    return commandNames.filter((name) => ownOff === null || !same(name, ownOff));
+}
+
+/** What the dropdown shows for a stored pick: "" (Off) for none, and for
+ * a pick that names the device's own off, which sends the same thing. */
+export function shownPick(stored: string | null | undefined, ownOff: string | null): string {
+    if (!stored) return "";
+    if (ownOff !== null && same(stored, ownOff)) return "";
+    return stored;
+}
