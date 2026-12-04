@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Zuordnung gelöscht",
     "devdetail.mapping_failed": "Zuordnung fehlgeschlagen: {message}",
     "devdetail.sent_cmd": "\"{name}\" gesendet",
+    "devdetail.sent_cmd_skipped": "\"{name}\" gesendet. {transmitters} kann nicht auf {band} MHz senden.",
     "devdetail.send_failed": "Senden fehlgeschlagen: {message}",
     "devdetail.cmd_updated": "Befehl aktualisiert",
     "devdetail.cmd_updated_repointed": "Befehl aktualisiert. Auslöser {names} neu ausgerichtet.",

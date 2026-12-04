@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Mapping cleared",
     "devdetail.mapping_failed": "Mapping failed: {message}",
     "devdetail.sent_cmd": "Sent \"{name}\"",
+    "devdetail.sent_cmd_skipped": "Sent \"{name}\". {transmitters} can't send {band} MHz.",
     "devdetail.send_failed": "Send failed: {message}",
     "devdetail.cmd_updated": "Command updated",
     "devdetail.cmd_updated_repointed": "Command updated. Re-pointed trigger {names}.",

@@ -468,6 +468,7 @@
     "devdetail.mapping_cleared": "Mapowanie wyczyszczone",
     "devdetail.mapping_failed": "Mapowanie nie powiodło się: {message}",
     "devdetail.sent_cmd": "Wysłano \"{name}\"",
+    "devdetail.sent_cmd_skipped": "Wysłano \"{name}\". {transmitters} nie może nadawać na {band} MHz.",
     "devdetail.send_failed": "Wysyłanie nie powiodło się: {message}",
     "devdetail.cmd_updated": "Zaktualizowano polecenie",
     "devdetail.cmd_updated_repointed": "Zaktualizowano polecenie. Przestawiono wyzwalacz {names}.",

@@ -6,7 +6,7 @@ import { LitElement, html, css, nothing, unsafeCSS } from "lit";
 import { actionChipStyles } from "./ir-action-chip-styles";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp, tv } from "./localize.js";
-import { deviceRefusal } from "./rf-errors.js";
+import { deviceRefusal, sentSkippedKey } from "./rf-errors.js";
 import { bandLabel } from "./rf-band.js";
 import { keyed } from "lit/directives/keyed.js";
 import { repeat } from "lit/directives/repeat.js";
@@ -1146,10 +1146,13 @@ export class IrDeviceDetail extends LitElement {
         this._busy = true;
         try {
             const result = await this.api.sendCommand(this.device.id, command.id);
+            const skipped = sentSkippedKey(command.name, result.skipped);
             this._flash(
                 result.group
                     ? this._groupTestLine(command, result.group)
-                    : t("devdetail.sent_cmd", { name: command.name }),
+                    : skipped
+                      ? t(skipped.key, skipped.params)
+                      : t("devdetail.sent_cmd", { name: command.name }),
             );
         } catch (err) {
             // N19: the refusal names the code, its medium and the device.

@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Asignación eliminada",
     "devdetail.mapping_failed": "Error al asignar: {message}",
     "devdetail.sent_cmd": "\"{name}\" enviado",
+    "devdetail.sent_cmd_skipped": "\"{name}\" enviado. {transmitters} no puede enviar en {band} MHz.",
     "devdetail.send_failed": "Error al enviar: {message}",
     "devdetail.cmd_updated": "Comando actualizado",
     "devdetail.cmd_updated_repointed": "Comando actualizado. Disparador {names} redirigido.",

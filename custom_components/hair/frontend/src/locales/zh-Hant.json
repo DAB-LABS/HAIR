@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "已清除對應",
     "devdetail.mapping_failed": "對應失敗：{message}",
     "devdetail.sent_cmd": "已發送「{name}」",
+    "devdetail.sent_cmd_skipped": "已發送「{name}」。{transmitters} 無法發送 {band} MHz。",
     "devdetail.send_failed": "發送失敗：{message}",
     "devdetail.cmd_updated": "指令已更新",
     "devdetail.cmd_updated_repointed": "指令已更新。已同步更新觸發器 {names}。",

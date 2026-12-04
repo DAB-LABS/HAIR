@@ -469,6 +469,7 @@
     "devdetail.mapping_cleared": "Привязка очищена",
     "devdetail.mapping_failed": "Не удалось привязать: {message}",
     "devdetail.sent_cmd": "\"{name}\" отправлено",
+    "devdetail.sent_cmd_skipped": "\"{name}\" отправлено. {transmitters} не может передавать на {band} МГц.",
     "devdetail.send_failed": "Не удалось отправить: {message}",
     "devdetail.cmd_updated": "Команда обновлена",
     "devdetail.cmd_updated_repointed": "Команда обновлена. Триггер {names} перенастроен.",
