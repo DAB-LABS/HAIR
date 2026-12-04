@@ -389,6 +389,19 @@ class TestSourcePins:
         body = src[src.index("    private _commandLink("):src.index("    private _linkFor(")]
         assert 'deviceSend.indexOf(": ")' in body
 
+    def test_a_narrowed_pill_keeps_its_brackets(self):
+        import json
+
+        for name in sorted((SRC / "locales").glob("*.json")):
+            loc = json.loads(name.read_text(encoding="utf-8"))
+            for group in ("emitters", "receivers"):
+                full = loc[f"mirror.filter_{group}"]
+                narrowed = loc[f"mirror.filter_{group}_of"]
+                wide = "\uff08" in full  # the full-width bracket
+                opening, closing = ("\uff08", "\uff09") if wide else ("(", ")")
+                assert narrowed.count(opening) == 1, (name.name, narrowed)
+                assert narrowed.endswith(closing), (name.name, narrowed)
+
     def test_the_glyph_greys_are_custom_properties(self):
         src = _src("ir-mirror.ts")
         assert "--hair-mirror-sent:" in src
