@@ -522,6 +522,10 @@ class RemoteStateMixin:
         mapping = self._entity_config.command_mapping
         return any(key in mapping for key in feature_keys)
 
+    async def _after_off(self, **kwargs: Any) -> None:
+        """Send NOTHING: a Remote's Off changes its own state only, so
+        there is no after-off command to follow it."""
+
     @callback
     def update_remote(self, remote: TriggerRemote) -> None:
         """Take the Remote's current record (mapping or name changed)."""

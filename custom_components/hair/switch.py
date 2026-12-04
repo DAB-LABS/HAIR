@@ -12,11 +12,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .after_off import async_after_off
 from .const import DOMAIN, DeviceType
 from .models import EntityConfig, IRDevice
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
 from .remote_state import RemoteStateMixin, register_remote_platform
-from .send_follow import mapped_keys, power_after, toggle_already_there
+from .send_follow import follows, mapped_keys, power_after, toggle_already_there
 from .send_signal import ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
 
 _LOGGER = logging.getLogger(__name__)
@@ -166,7 +167,7 @@ class HAIRSwitchEntity(RestoreEntity, SwitchEntity):
     def _handle_device_sent(self, sent: DeviceSent) -> None:
         """Follow a landed send from anywhere in HAIR but this entity:
         on, off or flipped, as ``send_follow.power_after`` decides."""
-        if sent.device_id != self._device.id or sent.origin == ORIGIN_ENTITY:
+        if sent.device_id != self._device.id or not follows(sent):
             return
         keys = mapped_keys(self._device, sent)
         if keys:
@@ -193,10 +194,13 @@ class HAIRSwitchEntity(RestoreEntity, SwitchEntity):
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        sent = False
         if not self._toggle_already_there(("turn_off", "power_toggle"), False):
-            await self._send("turn_off", "power_toggle")
+            sent = await self._send("turn_off", "power_toggle")
         self._is_on = False
         self.async_write_ha_state()
+        if sent:
+            await self._after_off()
 
     def _toggle_already_there(self, keys: tuple[str, ...], want_on: bool) -> bool:
         """Would the power press for ``keys`` toggle the wrong way?"""
@@ -216,7 +220,13 @@ class HAIRSwitchEntity(RestoreEntity, SwitchEntity):
             return
         self.async_write_ha_state()
 
-    async def _send(self, *feature_keys: str) -> None:
+    async def _after_off(self, **kwargs: Any) -> None:
+        """The after-off command, once this entity's own Off went out
+        (``after_off.async_after_off``). A typed Remote's entity
+        overrides it to send nothing (``RemoteStateMixin``)."""
+        await async_after_off(self._manager, self._device, **kwargs)
+
+    async def _send(self, *feature_keys: str) -> bool:
         mapping = self._entity_config.command_mapping
         for key in feature_keys:
             command_name = mapping.get(key)
@@ -230,12 +240,13 @@ class HAIRSwitchEntity(RestoreEntity, SwitchEntity):
                 await self._manager.async_send_command(
                     self._device.id, command.id, origin=ORIGIN_ENTITY
                 )
-                return
+                return True
         _LOGGER.warning(
             "No mapped IR command on %s for features %s",
             self._device.name,
             feature_keys,
         )
+        return False
 
 
 class HAIRRemoteSwitchEntity(RemoteStateMixin, HAIRSwitchEntity):

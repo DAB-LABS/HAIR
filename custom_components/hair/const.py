@@ -541,6 +541,13 @@ PIN_MODES = (PIN_MODE_SEND, PIN_MODE_EXCEPT_POWER, PIN_MODE_TRACK)
 # the window a handset press is counted in, and short enough for the two
 # sends to feel like one action.
 TOGGLE_POWER_ON_GAP_S = 0.8
+# The after-off command: some units (projectors, some TVs) ask to confirm
+# before they turn off, so Off needs a second press. The gap is the
+# user's, from the end of the first send's air to the start of the
+# second, in milliseconds.
+AFTER_OFF_GAP_MS_DEFAULT = 1000
+AFTER_OFF_GAP_MS_MIN = 200
+AFTER_OFF_GAP_MS_MAX = 5000
 # Synthetic per-emitter fingerprint prefix for foreign sends that no
 # receiver heard (identity unknown, send still audited).
 MIRROR_UNKNOWN_SEND_FP_PREFIX = "mirror-unknown::"

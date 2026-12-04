@@ -7,6 +7,9 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from .const import (
+    AFTER_OFF_GAP_MS_DEFAULT,
+    AFTER_OFF_GAP_MS_MAX,
+    AFTER_OFF_GAP_MS_MIN,
     DEFAULT_CARRIER_FREQUENCY,
     DEFAULT_REPEAT_COUNT,
     MEDIUM_IR,
@@ -796,6 +799,7 @@ _KNOWN_ENTITY_CONFIG = frozenset({
     "fan_speed_steps", "speed_cycle_includes_off", "speed_cycle_turn_on",
     "cover_device_class",
     "wake_with_on",
+    "after_off", "after_off_command", "after_off_gap_ms",
 })
 
 # A cover's Home Assistant device class (GH #313), set on the Cover card
@@ -826,6 +830,16 @@ SPEED_CYCLE_TURN_ON_CHOICES = (
     SPEED_CYCLE_TURN_ON_RESUME,
     SPEED_CYCLE_TURN_ON_SPEED_1,
 )
+
+
+def valid_after_off_gap_ms(value: Any) -> bool:
+    """A stored after-off gap this build can use: whole milliseconds in
+    ``AFTER_OFF_GAP_MS_MIN`` to ``AFTER_OFF_GAP_MS_MAX``."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and AFTER_OFF_GAP_MS_MIN <= value <= AFTER_OFF_GAP_MS_MAX
+    )
 
 
 def valid_fan_speed_steps(value: Any) -> bool:
@@ -880,6 +894,15 @@ class EntityConfig:
     # file's own home (SmartIR) does. On unless the user unticks it, so
     # an existing device gets the fix; stored only when off.
     wake_with_on: bool = True
+    # The after-off command: a unit that asks to confirm before it turns
+    # off gets a second command after Off, ``after_off_gap_ms`` after the
+    # first send's air (``after_off.async_after_off``). The command is a
+    # NAME, as every other mapping here; None sends what the device sends
+    # for Off, so a remap or a toggle follows without touching this.
+    # Each is stored only when set.
+    after_off: bool = False
+    after_off_command: str | None = None
+    after_off_gap_ms: int = AFTER_OFF_GAP_MS_DEFAULT
     # Keys this parser did not consume, written back last so a newer
     # build's fields survive an older build's save (0.10.1 item 2).
     _extra: dict[str, Any] = field(
@@ -908,6 +931,12 @@ class EntityConfig:
             out["cover_device_class"] = self.cover_device_class
         if not self.wake_with_on:
             out["wake_with_on"] = False
+        if self.after_off:
+            out["after_off"] = True
+        if self.after_off_command is not None:
+            out["after_off_command"] = self.after_off_command
+        if self.after_off_gap_ms != AFTER_OFF_GAP_MS_DEFAULT:
+            out["after_off_gap_ms"] = self.after_off_gap_ms
         return _with_extra(out, self._extra)
 
     @classmethod
@@ -934,6 +963,14 @@ class EntityConfig:
             if data.get("cover_device_class") in COVER_DEVICE_CLASSES
             else None,
             wake_with_on=data.get("wake_with_on") is not False,
+            after_off=data.get("after_off") is True,
+            after_off_command=data.get("after_off_command")
+            if isinstance(data.get("after_off_command"), str)
+            and data.get("after_off_command")
+            else None,
+            after_off_gap_ms=data.get("after_off_gap_ms")
+            if valid_after_off_gap_ms(data.get("after_off_gap_ms"))
+            else AFTER_OFF_GAP_MS_DEFAULT,
         ), data, _KNOWN_ENTITY_CONFIG)
 
 

@@ -538,6 +538,11 @@ class DeviceManager:
                 for index, entry in enumerate(starred):
                     if entry.casefold() == old_name.casefold():
                         starred[index] = new_name
+                # The after-off command is picked by name, so it travels
+                # with a rename too.
+                picked = device.entity_config.after_off_command
+                if picked and picked.casefold() == old_name.casefold():
+                    device.entity_config.after_off_command = new_name
 
         # --- pronto change: recompute identity + rewire triggers ---
         if pronto is not None:
@@ -2124,6 +2129,10 @@ class DeviceManager:
                     device.entity_config.fan_modes = modes
 
     def _unmap_command(self, device: IRDevice, command: IRCommand) -> None:
+        # A deleted after-off pick falls back to the device's Off.
+        picked = device.entity_config.after_off_command
+        if picked and picked.casefold() == command.name.casefold():
+            device.entity_config.after_off_command = None
         # Climate presets: the star. Deleting a starred command has to
         # drop the star too, the same way it drops the action mapping
         # below -- a preset naming a command that no longer exists

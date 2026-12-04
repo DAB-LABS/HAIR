@@ -54,6 +54,10 @@ SIGNAL_DEVICE_SENT = f"{DOMAIN}_device_sent"
 # derived reading overwrite the exact one the setter had in hand.
 ORIGIN_MANAGER = "manager"
 ORIGIN_ENTITY = "entity"
+# The after-off command's second send (``after_off``). The entity has
+# already written off, and the second press must not move it again: a
+# toggle device would read it as on. Nothing follows it.
+ORIGIN_AFTER_OFF = "after_off"
 
 
 @dataclass(frozen=True, slots=True)

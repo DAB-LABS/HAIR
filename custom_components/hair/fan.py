@@ -27,6 +27,7 @@ from homeassistant.util.percentage import (
     percentage_to_ordered_list_item,
 )
 
+from .after_off import async_after_off
 from .const import DOMAIN, DeviceType
 from .models import SPEED_CYCLE_TURN_ON_SPEED_1, EntityConfig, IRDevice, TriggerRemote
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
@@ -34,6 +35,7 @@ from .remote_state import RemoteStateMixin, register_remote_platform
 from .send_follow import (
     SPEED_CYCLE,
     cycle_step,
+    follows,
     mapped_keys,
     one_of,
     power_after,
@@ -452,7 +454,7 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         step up or down, oscillation flipped. Rules for a command mapped
         to several keys are in ``send_follow``.
         """
-        if sent.device_id != self._device.id or sent.origin == ORIGIN_ENTITY:
+        if sent.device_id != self._device.id or not follows(sent):
             return
         keys = mapped_keys(self._device, sent)
         if keys:
@@ -550,10 +552,13 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         if self._cycle_speeds() is not None:
             await self._cycle_turn_off()
             return
+        sent = False
         if not self._toggle_already_there(_POWER_OFF_KEYS, False):
-            await self._send("turn_off", "power_toggle")
+            sent = await self._send("turn_off", "power_toggle")
         self._is_on = False
         self.async_write_ha_state()
+        if sent:
+            await self._after_off()
 
     def _toggle_already_there(self, keys: tuple[str, ...], want_on: bool) -> bool:
         """Would the power press for ``keys`` toggle the fan the wrong way?"""
@@ -745,10 +750,14 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         # Stops a running burst at its next press.
         self._cycle_target = None
         async with self._cycle_lock:
-            await self._press(*_POWER_OFF_KEYS)
+            sent = await self._press(*_POWER_OFF_KEYS)
             self._is_on = False
             self._cycle_rezero()
             self.async_write_ha_state()
+        # The device's Off went out, so the after-off command follows
+        # it; the cycle-button route to off above never gets here.
+        if sent:
+            await self._after_off()
 
     async def _cycle_run(self, target: int | None, *, wake: bool) -> None:
         """Drive the cycle to ``target`` (None: only wake the fan).
@@ -845,6 +854,12 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             # registration coroutine completes.
             return
         self.async_write_ha_state()
+
+    async def _after_off(self, **kwargs: Any) -> None:
+        """The after-off command, once this entity's own Off went out
+        (``after_off.async_after_off``). A typed Remote's entity
+        overrides it to send nothing (``RemoteStateMixin``)."""
+        await async_after_off(self._manager, self._device, **kwargs)
 
     async def _send(self, *feature_keys: str) -> bool:
         mapping = self._entity_config.command_mapping
