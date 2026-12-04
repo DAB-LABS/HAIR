@@ -1,0 +1,79 @@
+name: CI notify
+
+# Tells the maintainer's tooling when CI has finished.
+#
+# This runs in the base repository with its secrets, also for pull
+# requests from forks, so it does one thing only: a single call with the
+# run's result. No checkout, no third-party action, and no code or text
+# from the pull request. Every value it uses from the event goes through
+# env and is checked before it is sent.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Notify
+        # A notification that fails never fails a check.
+        continue-on-error: true
+        env:
+          NOTIFY_URL: ${{ secrets.CI_NOTIFY_URL }}
+          NOTIFY_KEY: ${{ secrets.CI_NOTIFY_KEY }}
+          NOTIFY_TO: ${{ secrets.CI_NOTIFY_TO }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          # A copy of the repository without the secrets sends nothing.
+          if [ -z "$NOTIFY_URL" ] || [ -z "$NOTIFY_KEY" ]; then
+            exit 0
+          fi
+
+          case "$RUN_CONCLUSION" in
+            success|failure|cancelled) result="$RUN_CONCLUSION" ;;
+            timed_out|startup_failure) result="failure" ;;
+            *) exit 0 ;;
+          esac
+
+          # Every run from a pull request; a push to main only when it
+          # did not succeed.
+          case "$RUN_EVENT" in
+            pull_request) ;;
+            push) [ "$result" = "success" ] && exit 0 ;;
+            *) exit 0 ;;
+          esac
+
+          if ! [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            exit 0
+          fi
+          sha="${RUN_SHA:0:7}"
+
+          # The pull request number is left out when GitHub gives none,
+          # as it does for a pull request from a fork.
+          if [[ "$RUN_PR" =~ ^[0-9]+$ ]]; then
+            body=$(jq -n --arg to "$NOTIFY_TO" --arg result "$result" \
+              --arg sha "$sha" --argjson pr "$RUN_PR" \
+              '{to: $to, result: $result, sha: $sha, pr: $pr}')
+          else
+            body=$(jq -n --arg to "$NOTIFY_TO" --arg result "$result" \
+              --arg sha "$sha" \
+              '{to: $to, result: $result, sha: $sha}')
+          fi
+
+          if ! curl --silent --output /dev/null --fail-with-body --max-time 20 \
+            -X POST \
+            -H "Authorization: Bearer $NOTIFY_KEY" \
+            -H "Content-Type: application/json" \
+            --data "$body" \
+            "$NOTIFY_URL"; then
+            echo "The notification was not delivered."
+            exit 1
+          fi
