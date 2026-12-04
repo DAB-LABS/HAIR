@@ -54,6 +54,7 @@ STATIC_NO_BODY = "no_body"  # no frame with a body
 STATIC_SHORT = "short"  # too short to be a remote's: a vote, or every lone piece
 STATIC_LONE = "lone"  # a frame whose burst never voted
 STATIC_REPLAY = "replay"  # a rolling code that button already sent
+STATIC_OUT_OF_STEP = "out_of_step"  # a paired remote far ahead of its counter
 
 # Echo kinds, as the verdict reports them.
 ECHO_SEND = "send"

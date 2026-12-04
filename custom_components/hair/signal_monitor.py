@@ -727,6 +727,13 @@ class SignalMonitor:
         from .rf_replay import RollingReplay
 
         self._rf_replay = RollingReplay()
+        # The rolling remotes a user paired, with their stored counters
+        # (rf_pairing). Loaded in async_start; a paired remote's presses
+        # are judged there, every other remote's by _rf_replay.
+        from .rf_pairing import RollingPairs
+
+        self.rolling_pairs = RollingPairs(hass)
+        self._rolling_pairs_loaded = False
         # Security+ 1.0's two half-words, put back together per receiver
         # when they arrive as separate bursts (``rf_secplus``).
         from .rf_secplus import HalfHolder
@@ -844,6 +851,9 @@ class SignalMonitor:
         """
         if not self._signal_store.loaded:
             await self._signal_store.async_load()
+        if not self._rolling_pairs_loaded:
+            await self.rolling_pairs.async_load()
+            self._rolling_pairs_loaded = True
 
         # The Mirror (v0.6.6): every platform send flips its emitter's
         # state to the send timestamp (core's @final bookkeeping), so a
@@ -1211,6 +1221,8 @@ class SignalMonitor:
             fill_save.cancel()
             self._radio_fill_save = None
             await self._hair_store.async_save()
+        # A paired remote's counter still waiting for its delayed save.
+        await self.rolling_pairs.async_flush()
         for entity_id in list(self._receiver_subs):
             self._release_receiver(entity_id)
         if self._receiver_watch_unsub is not None:
@@ -3101,6 +3113,7 @@ class SignalMonitor:
         never existed as one capture). Only the Candy Drawer reads them.
         """
         from .rf_family import fits_two_shapes, rolling_identity
+        from .rf_pairing import OUT_OF_STEP
         from .rf_receive import frequency_of
         from .rf_replay import HELD, REPLAY
 
@@ -3123,13 +3136,39 @@ class SignalMonitor:
                 ambiguous=fits_two_shapes(analysis.frame),
             )
         rolling = rolling_identity(analysis.frame)
-        verdict = (
-            self._rf_replay.check(rolling, time.monotonic())
-            if rolling is not None else None
-        )
+        verdict = None
+        paired = None
+        if rolling is not None:
+            # A paired remote is judged against its stored counter; any
+            # other remote by today's in-memory check.
+            verdict = self.rolling_pairs.check(
+                rolling, time.monotonic(), datetime.now(UTC).isoformat()
+            )
+            if verdict is not None:
+                paired = self.rolling_pairs.get(rolling.family, rolling.remote)
+            else:
+                verdict = self._rf_replay.check(rolling, time.monotonic())
         if verdict == HELD:
             # More of a press just heard: the button is held down.
             return
+        if verdict == OUT_OF_STEP:
+            # A paired remote far ahead of its counter: nothing fires
+            # until its next press. No values are logged.
+            _LOGGER.warning(
+                "Radio press from paired remote %s ignored: it is out of "
+                "step; its next press brings it back", paired.name,
+            )
+            if self._candy:
+                with _candy_guard("static"):
+                    self._candy_static_hit(
+                        receiver_entity_id, None, candy_feed.STATIC_OUT_OF_STEP
+                    )
+            return
+        if verdict == REPLAY and paired is not None:
+            _LOGGER.warning(
+                "Radio press from paired remote %s refused: an old code, "
+                "played back", paired.name,
+            )
         if verdict == REPLAY:
             # A rolling code this button already sent: a recording, not a
             # press. No values are logged.
