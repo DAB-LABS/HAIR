@@ -256,6 +256,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_trigger_remote_type)
     websocket_api.async_register_command(hass, ws_set_trigger_remote_power)
     websocket_api.async_register_command(hass, ws_update_trigger_remote_mapping)
+    websocket_api.async_register_command(hass, ws_rolling_pairs)
+    websocket_api.async_register_command(hass, ws_rolling_pair_clear)
+    websocket_api.async_register_command(hass, ws_rolling_pair_forget)
 
 
 def _get_first_entry_data(hass: HomeAssistant) -> dict[str, Any] | None:
@@ -11436,3 +11439,71 @@ async def ws_tangle_keep(
         msg["id"], {"attested": True, "target": row.id, "record": record,
                     "targets": [r.id for r in rows], "records": records,
                     "wig": await _write_through(hass, device)})
+
+
+# --- Paired rolling remotes (rf_pairing) -----------------------------------
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{WS_PREFIX}/rolling/pairs"})
+@websocket_api.async_response
+async def ws_rolling_pairs(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The paired rolling remotes, for their cards. Never a counter."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    connection.send_result(msg["id"], {"pairs": [p.to_dict() for p in pairs.all()]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/pair/clear",
+    vol.Required("family"): str,
+    vol.Required("remote"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_pair_clear(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear a paired remote's refused count and time."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    if not pairs.clear_refused(msg["family"], msg["remote"]):
+        connection.send_error(msg["id"], "not_found", "That remote is not paired")
+        return
+    connection.send_result(msg["id"], {"cleared": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/pair/forget",
+    vol.Required("family"): str,
+    vol.Required("remote"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_pair_forget(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Forget a paired remote: its presses are judged as before pairing."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    if not pairs.forget(msg["family"], msg["remote"]):
+        connection.send_error(msg["id"], "not_found", "That remote is not paired")
+        return
+    connection.send_result(msg["id"], {"forgotten": True})

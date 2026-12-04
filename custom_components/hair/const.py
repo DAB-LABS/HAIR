@@ -701,6 +701,14 @@ RF_NO_RANGES = "no_ranges"
 # and core would otherwise refuse a row learned at 433.84 MHz on a puck
 # declared at 433.92. Under the 500 kHz between 433.42 and 433.92.
 RF_SEND_SUBSTITUTE_TOLERANCE_HZ = 400_000
+# A paired rolling remote (rf_pairing): a press fires when its counter is
+# 1 to this many presses ahead of the last one accepted. Further ahead is
+# out of step until the very next press. Security+ 1.0 counts 3 a press,
+# so its window is 3,072 counts, as its own receivers use.
+PAIR_WINDOW_PRESSES = 1024
+PAIR_STORAGE_KEY = "hair_rolling_pairs"
+# A paired remote's counter is written this long after a press, and on stop.
+PAIR_SAVE_DELAY_S = 1.0
 # A radio row's sends when nothing measured its repeats; a measured
 # count seeds from rf_repeats_observed, never below RF_MIN_SEND_COUNT.
 RF_DEFAULT_SEND_COUNT = 4
