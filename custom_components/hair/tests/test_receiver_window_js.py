@@ -849,10 +849,15 @@ class TestTheSwitchMenuOnThePill:
 
     def test_the_caret_is_a_thumb_wide_focus_stop_behind_a_divider(self):
         """Owner bench 2026-10-21: small to look at, 24 by 24px to hit."""
+        # The caret's rules are shared with the Mirror's split pills
+        # since 1.7 (splitCaretStyles), so the menu takes them from there.
         menu = _src("ir-capture-switch-menu.ts")
-        rule = re.search(r"\n            \.caret-btn \{([^}]*)\}", menu).group(1)
+        assert "splitCaretStyles," in menu
+        styles = _src("ir-header-chip-styles.ts")
+        shared = styles[styles.index("export const splitCaretStyles"):]
+        rule = re.search(r"\n    \.caret-btn \{([^}]*)\}", shared).group(1)
         assert "padding: 0 2px;" in rule and "position: relative;" in rule
-        hit = re.search(r"\n            \.caret-btn::before \{([^}]*)\}", menu).group(1)
+        hit = re.search(r"\n    \.caret-btn::before \{([^}]*)\}", shared).group(1)
         for prop in ('content: "";', "position: absolute;", "width: 24px;", "height: 24px;"):
             assert prop in hit, prop
         assert "color: var(--split-fg" in rule and "background: var(--split-bg" in rule

@@ -203,6 +203,10 @@ SIGNAL_EVICT_MIN_HITS = 5
 # matches a row already there), so the first press is the user's own.
 SIGNAL_CLUSTER_THRESHOLD = 1
 SIGNAL_REPEAT_SUPPRESS_MS = 300
+# One press heard by several receivers reaches the catalog row as one
+# capture per receiver, close together. Captures this close to the
+# row's previous one gather into the same ``last_heard_by`` list.
+HEARD_BY_PRESS_S = 1.0
 SIGNAL_SAVE_DEBOUNCE_S = 30
 SIGNAL_SAVE_MAX_DELAY_S = 300
 SIGNAL_RATE_LIMIT_PER_SEC = 10

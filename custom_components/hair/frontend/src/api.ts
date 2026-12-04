@@ -91,6 +91,7 @@ import type {
     TriggerRemoteInfo,
     RemoteStateResult,
     RemoteTypeId,
+    MirrorHeardRow,
     UnknownDevice,
     UnknownDeviceSummary,
     UnknownSignal,
@@ -1085,6 +1086,13 @@ export class HairApi {
         return this.hass.connection.sendMessagePromise<UnknownDeviceSummary[]>({
             type: "hair/unknown/devices",
             ...options,
+        });
+    }
+
+    /** The Mirror's heard rows: known buttons as the Sniffer counts them. */
+    getMirrorHeard(): Promise<MirrorHeardRow[]> {
+        return this.hass.connection.sendMessagePromise<MirrorHeardRow[]>({
+            type: "hair/mirror/heard",
         });
     }
 

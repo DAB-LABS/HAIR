@@ -1525,6 +1525,9 @@ export interface UnknownSignal {
     // (empty = sent, not heard).
     echo_source?: string | null;
     heard_by?: string[] | null;
+    // Catalog rows (the Mirror's heard rows, 1.7): the receivers that
+    // heard the row's most recent press. Absent until it is next heard.
+    last_heard_by?: string[] | null;
 }
 
 // One catalog-signal-to-HAIR-command assignment link (v0.6.6, assigned
@@ -1814,6 +1817,20 @@ export type PasteSource =
     | "tasmota"
     | "tasmota_raw"
     | "timings";
+
+/** One heard row on the Mirror (hair/mirror/heard): a catalog row a
+ *  trigger answers to, with its trigger and the Remote it sits on. */
+export interface MirrorHeardRow {
+    device_id: string;
+    device_label: string | null;
+    signal: UnknownSignal;
+    trigger_id: string;
+    trigger_name: string;
+    trigger_ids: string[];
+    /** null is the HAIR Triggers drawer. */
+    remote_id: string | null;
+    remote_name: string;
+}
 
 export interface UnknownSignalEvent {
     device_id: string;

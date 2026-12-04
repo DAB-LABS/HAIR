@@ -119,6 +119,9 @@ import { EMBER_VAR, GOLD_VAR, GREY_VAR, ONLINE_VAR, PICKED_VAR } from "./ir-head
  * storage-assigned uuids).
  */
 const TRIGGER_DRAWER_ID = "__hair_triggers_drawer__";
+/** ``focusRowId`` asking for the open card itself, no row in it (a
+ *  Mirror send whose command is not known, 1.7). */
+export const FOCUS_CARD = "__card__";
 
 const DEVICE_TYPE_ICONS: Record<DeviceTypeId, string> = {
     media_player: "M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z",
@@ -236,6 +239,12 @@ export class IrDeviceList extends LitElement {
     @property({ attribute: false }) public api?: HairApi;
     @property({ type: Boolean }) public loading = false;
     @property({ attribute: false }) public expandedDeviceId: string | null = null;
+    /** A command or trigger to bring into view once its card is open
+     *  (the Mirror's row links, 1.7). Cleared by the panel on
+     *  ``focus-row-done``. */
+    @property({ attribute: false }) public focusRowId: string | null = null;
+    private _focusTries = 0;
+    private _focusing = false;
 
     @state() private _emitters: { entity_id: string; name: string; fullName: string }[] = [];
     @state() private _receiverHardware: ReceiverHardwareInfo[] = [];
@@ -481,6 +490,13 @@ export class IrDeviceList extends LitElement {
     }
 
     updated(changed: PropertyValues): void {
+        if (changed.has("focusRowId") && this.focusRowId) {
+            this._focusTries = 0;
+            if (!this._focusing) {
+                this._focusing = true;
+                requestAnimationFrame(this._focusStep);
+            }
+        }
         if (changed.has("hass") || changed.has("api")) {
             this._discoverHardware();
             const sig = captureSignature(this.hass?.states);
@@ -517,6 +533,68 @@ export class IrDeviceList extends LitElement {
         this._syncDevicesSortable();
         this._syncRemotesSortable();
         this._syncTriggerSortable();
+    }
+
+    /** Look for the row to bring into view, once a frame, while its
+     *  card loads and renders (about two seconds at most). Found, it is
+     *  scrolled to and flashed; not found, its card is scrolled to. */
+    private _focusStep = (): void => {
+        const id = this.focusRowId;
+        if (!id) {
+            this._focusing = false;
+            return;
+        }
+        if (id === FOCUS_CARD) {
+            const card = this.renderRoot.querySelector(".card.expanded") as HTMLElement | null;
+            if (!card && ++this._focusTries < 120) {
+                requestAnimationFrame(this._focusStep);
+                return;
+            }
+            card?.scrollIntoView({ block: "start", behavior: "smooth" });
+            this._focusing = false;
+            this.dispatchEvent(
+                new CustomEvent("focus-row-done", { bubbles: true, composed: true }),
+            );
+            return;
+        }
+        const row = this._findFocusRow(id);
+        if (row) {
+            row.scrollIntoView({ block: "center", behavior: "smooth" });
+            row.animate(
+                [
+                    { boxShadow: "0 0 0 2px rgba(77, 171, 247, 0.9)" },
+                    { boxShadow: "0 0 0 2px rgba(77, 171, 247, 0)" },
+                ],
+                { duration: 1800, easing: "ease-out" },
+            );
+        } else if (++this._focusTries < 120) {
+            requestAnimationFrame(this._focusStep);
+            return;
+        } else {
+            const card = this.renderRoot.querySelector(
+                `.card.expanded`,
+            ) as HTMLElement | null;
+            card?.scrollIntoView({ block: "start", behavior: "smooth" });
+        }
+        this._focusing = false;
+        this.dispatchEvent(
+            new CustomEvent("focus-row-done", { bubbles: true, composed: true }),
+        );
+    };
+
+    /** A trigger row on an open Remote or the drawer, or a command row
+     *  inside the open HAIR Device. */
+    private _findFocusRow(id: string): HTMLElement | null {
+        const trigger = [
+            ...this.renderRoot.querySelectorAll("ir-trigger-row"),
+        ].find((el) => (el as unknown as { trigger?: IRTrigger }).trigger?.id === id);
+        if (trigger) return trigger as HTMLElement;
+        const detail = this.renderRoot.querySelector("ir-device-detail");
+        return (
+            (detail?.shadowRoot?.querySelector(
+                `[data-id="${CSS.escape(id)}"]`,
+            ) as HTMLElement | null) ?? null
+        );
     }
 
     /** Attach / detach the device-grid SortableJS instance. */

@@ -151,6 +151,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     # Signal Monitor (unknown devices)
     websocket_api.async_register_command(hass, ws_get_unknown_devices)
     websocket_api.async_register_command(hass, ws_get_unknown_device)
+    websocket_api.async_register_command(hass, ws_mirror_heard)
     websocket_api.async_register_command(hass, ws_dismiss_unknown)
     websocket_api.async_register_command(hass, ws_undismiss_unknown)
     websocket_api.async_register_command(hass, ws_assign_signal)
@@ -2562,6 +2563,95 @@ async def ws_get_unknown_device(
             result, _assignment_index(store.get_all_devices())
         )
     connection.send_result(msg["id"], result)
+
+
+def mirror_heard_rows(
+    devices: list[Any],
+    hair_store: Any,
+) -> list[dict[str, Any]]:
+    """The Mirror's heard rows: known buttons, as the Sniffer counts them.
+
+    A heard row is a catalog row that an enabled trigger answers to, so
+    a button on a Remote or in HAIR Triggers. Its count, last-heard time
+    and receivers are the Sniffer row's own (``hit_count``, ``last_seen``,
+    ``last_heard_by``): nothing here is stored. The Mirror's own rows are
+    sends, never heard rows, and a row never heard (a hand-made row with
+    no presses yet) has nothing to show. ``devices`` is what the Sniffer
+    shows, so a remote the user has hidden is left out with it.
+    """
+    from .identity import norm_fingerprint_of_code
+
+    rows: list[dict[str, Any]] = []
+    for device in devices:
+        if device.fingerprint == MIRROR_DEVICE_FP:
+            continue
+        for signal in device.signals:
+            if signal.hit_count <= 0:
+                continue
+            triggers = hair_store.get_triggers_for_signal(
+                signal.protocol,
+                signal.code,
+                signal.fingerprint,
+                signal.byte_hash,
+                signal.decoded_fingerprint,
+                norm_fingerprint_of_code(signal.code)
+                if not signal.decoded_fingerprint else None,
+                signal.decode_covers,
+            )
+            if not triggers:
+                continue
+            first = triggers[0]
+            remote = (
+                hair_store.get_trigger_remote(first.trigger_remote_id)
+                if first.trigger_remote_id else None
+            )
+            rows.append({
+                "device_id": device.id,
+                "device_label": device.label,
+                "signal": signal.to_dict(),
+                "trigger_id": first.id,
+                "trigger_name": first.name,
+                "trigger_ids": [t.id for t in triggers],
+                # None is the HAIR Triggers drawer, under its own name.
+                "remote_id": remote.id if remote is not None else None,
+                "remote_name": (
+                    remote.name if remote is not None
+                    else hair_store.get_trigger_drawer_name()
+                ),
+            })
+    return rows
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/mirror/heard",
+})
+@websocket_api.async_response
+async def ws_mirror_heard(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the Mirror's heard rows (mirror_heard_rows)."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    monitor: SignalMonitor = data["signal_monitor"]
+    store = data.get("store")
+    if store is None:
+        connection.send_result(msg["id"], [])
+        return
+    rows = mirror_heard_rows(
+        monitor.get_unknown_devices(include_dismissed=False, min_hits=0),
+        store,
+    )
+    signals = [row["signal"] for row in rows]
+    _augment_rf_family(signals)
+    _augment_signals_with_assignments(
+        {"signals": signals}, _assignment_index(store.get_all_devices())
+    )
+    connection.send_result(msg["id"], rows)
 
 
 @websocket_api.require_admin

@@ -53,6 +53,7 @@ from .const import (
     EVENT_SIGNAL_DETECTED,
     EVENT_SIGNAL_REMOVED,
     EVENT_SIGNAL_UPDATED,
+    HEARD_BY_PRESS_S,
     LEGACY_ESPHOME_IR_EVENT,
     MAX_DITTO_COUNT,
     MAX_SEND_COUNT,
@@ -718,6 +719,10 @@ class SignalMonitor:
         # the repeat windows let it through. Per receiver and button; see
         # press_cues.py.
         self._press_cues = PressCueTracker()
+        # When each catalog row last had its receivers stamped
+        # (monotonic), so captures of one press by several receivers
+        # gather into one ``last_heard_by`` (the Mirror's heard rows).
+        self._heard_by_stamped: dict[str, float] = {}
         # Rolling-code presses already heard, in memory only (rf_replay).
         from .rf_replay import RollingReplay
 
@@ -2592,6 +2597,7 @@ class SignalMonitor:
                 async with self._lock:
                     filed_signal.hit_count += 1
                     filed_signal.last_seen = stamp
+                    self._stamp_heard_by(filed_signal, receiver_entity_id)
                     filed_device.hit_count += 1
                     filed_device.last_seen = stamp
                 self._signal_store.schedule_save()
@@ -2682,6 +2688,7 @@ class SignalMonitor:
 
             signal.hit_count += 1
             signal.last_seen = now_iso
+            self._stamp_heard_by(signal, receiver_entity_id)
             device.hit_count += 1
             device.last_seen = now_iso
 
@@ -3299,6 +3306,30 @@ class SignalMonitor:
     # -----------------------------------------------------------------
     # Rate limiting
     # -----------------------------------------------------------------
+
+    def _stamp_heard_by(
+        self, signal: UnknownSignal, receiver_entity_id: str | None
+    ) -> None:
+        """Record which receivers heard this row's latest press.
+
+        Stamped beside ``hit_count``. A capture within
+        ``HEARD_BY_PRESS_S`` of the row's previous stamp is the same
+        press heard by another receiver (or the same one again, while
+        the button is held), so its receiver joins the list; a later
+        capture is a new press and starts the list over. A legacy
+        capture names no receiver and leaves the list as it is.
+        """
+        if not receiver_entity_id:
+            return
+        now = time.monotonic()
+        last = self._heard_by_stamped.get(signal.id)
+        self._heard_by_stamped[signal.id] = now
+        current = signal.last_heard_by or []
+        if last is not None and now - last < HEARD_BY_PRESS_S and current:
+            if receiver_entity_id not in current:
+                signal.last_heard_by = [*current, receiver_entity_id]
+            return
+        signal.last_heard_by = [receiver_entity_id]
 
     def _check_rate_limit(self, fingerprint: str) -> bool:
         """Return True if the event is within rate limits.

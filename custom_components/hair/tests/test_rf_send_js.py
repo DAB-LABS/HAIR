@@ -208,20 +208,24 @@ class TestTheMirrorForRadio:
         assert '${sig.code || sig.medium === "rf" ? renderEditBtn(' in sniffer
 
     def test_each_row_wears_its_glyph_with_the_band(self):
+        # Since 1.7 the glyph sits at the top of the row's glyph stack.
         mirror = _flat("ir-mirror.ts")
         assert (
-            'renderProtoGlyph( sig.medium ?? "ir", 16, sig.medium === "rf" && sig.rf_frequency_hz '
-            "? bandLabel(sig.rf_frequency_hz) : null, )"
+            'const band = sig.medium === "rf" && sig.rf_frequency_hz '
+            "? bandLabel(sig.rf_frequency_hz) : null;"
         ) in mirror
+        assert 'renderProtoGlyph(sig.medium ?? "ir", 16, band)' in mirror
 
-    def test_the_medium_chips_appear_only_with_a_radio_row(self):
+    def test_the_ir_and_rf_glyphs_filter_as_on_the_other_tabs(self):
+        # Since 1.7 the Mirror uses the other tabs' IR / RF glyphs: each
+        # its own on and off, both on to start, the rule in
+        # mirror-filter.ts (test_mirror_filter_js.py runs it).
         mirror = _flat("ir-mirror.ts")
+        assert "${this._renderMediaGlyphs()}" in mirror
+        assert "this._fs = toggleMedium(this._fs, g.kind);" in mirror
         assert (
-            '${rows.some((r) => r.sig.medium === "rf") ? (["ir", "rf"] as Medium[]).map('
-        ) in mirror
-        assert 'out = out.filter((r) => (r.sig.medium ?? "ir") === this._medium);' in mirror
-        # Clicking the chip that is on shows both again.
-        assert "@click=${() => (this._medium = this._medium === m ? null : m)}" in mirror
+            'if (!(row.medium === "rf" ? state.media.rf : state.media.ir)) return false;'
+        ) in _flat("mirror-filter.ts")
 
     def test_a_substituted_send_says_where_it_went(self):
         errors = _flat("rf-errors.ts")
