@@ -321,12 +321,14 @@ class TestTxRebuild:
         assert build_protocol_command("SYMPHONY12", 0, 0xC00) is None
         assert build_decoded_command("SYMPHONY12", 0, 0xC00) is None
 
-    def test_build_decoded_command_threads_repeats_and_extras(self):
+    def test_build_decoded_command_threads_extras(self):
+        """The toggle reaches the rebuild. The Ditto count does not: RC-5
+        repeats the whole frame, which is Send count's job (#356)."""
         cmd = build_decoded_command(
             "RC5", 5, 0x35, repeat_count=2, decoded_extras={"toggle": 1}
         )
         assert cmd is not None
-        assert cmd.repeat_count == 2
+        assert cmd.repeat_count == 0
         assert cmd.toggle == 1
 
     def test_kaseikyo_payload_survives_int_packing(self):

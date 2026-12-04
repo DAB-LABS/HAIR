@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Athom RF IR Remote's minimal ESPHome config now has the 433 MHz RF receiver, so HAIR hears 433 MHz remotes through it on Home Assistant 2026.12 and later. Sending on 433 MHz stays in the full config. Both now use a plain device name in `substitutions`; keep your own when you update.
 - The Mirror's filters are now Emitters and Receivers. Each pill turns its rows on or off, and its arrow opens a list to tick the ones you want, with All and None. Sends follow Emitters, heard buttons follow Receivers. Not heard narrows to sends no receiver heard, and the IR and RF glyphs at the right of the row turn each kind on and off, as on the other tabs.
 
+### Fixed
+
+- A Samsung32 code goes out once. It used to go out twice, so a toggle such as Eject, Menu or Info undid itself. The same applies to every IR protocol whose repeat is a whole second frame: Sony, Sharp, RC5, RC6, Marantz, RCA, NEC42 and TDC-38. The Ditto count, which is greyed out for these protocols, was still adding a frame; it now applies only to NEC, Apple and JVC, as the editor shows. If a command for one of these protocols stopped working after this update, set its Send count to 2 or 3. Reported by @nielssch (#356).
+
 ## [1.6.0] - 2026-12-02 -- Press and Hold
 
 ### Added

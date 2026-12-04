@@ -444,9 +444,9 @@ class TestCommandsThroughTheEditor:
 
     @pytest.mark.asyncio
     async def test_a_row_whose_ditto_knob_is_off(self, rig):
-        """A Sony row repeats its frame by its ditto count although the
-        knob is off for it, so the length is asked about with the row's
-        own count: the one Save leaves in place and the send builds."""
+        """A Sony row keeps a ditto count the knob is off for. The count
+        adds nothing to its block (#356), and the length asked about is
+        still the one Save leaves in place and the send builds."""
         row = _sony_row(send_count=3, repeat_count=1)
         device = _device(rig, row)
         ed = _command_editor(rig, device, row)
@@ -517,8 +517,9 @@ class TestTheDoorWithoutTheEditor:
     @pytest.mark.asyncio
     async def test_a_ditto_change_from_an_api_caller_keeps_the_gap(self, rig):
         """M2 through the door alone: Sony x3, ditto 1 to 4, the spacing
-        sent back unchanged and no length. The record stays, so rule 1
-        moves the send by the change of block and the gap is kept."""
+        sent back unchanged and no length. The record stays, and the gap
+        is kept. (The block no longer moves on Sony, #356; on NEC it does,
+        and test_send_spacing_restated pins that case.)"""
         row = _sony_row(send_count=3, repeat_count=1)
         device = _device(rig, row)
         before = row.send_spacing_ms * 1000 - row.send_spacing_block_us

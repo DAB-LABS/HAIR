@@ -472,6 +472,20 @@ def snap_pronto(pronto: str, target_frequency: int) -> str:
     return raw_to_pronto(raw, frequency=target_frequency)
 
 
+# THE PROTOCOLS WHOSE REPEAT IS A DITTO (GH #356). NEC and Apple append
+# the short repeat frame, and JVC the frame without its leader: what a
+# handset sends while the button stays down, never a second press.
+# Every other encoder repeats by sending the WHOLE frame again, and a
+# device can read that as a second press: a toggle (Eject, Menu, Power)
+# then undoes itself. Whole frames are Send count's job, so the Ditto
+# count stays stored on those rows and never reaches the air.
+#
+# This is the same list the panel offers the Ditto box for
+# (DITTO_PROTOCOLS in frontend/src/ir-tx-knobs.ts), so a box greyed out
+# there is a count that does nothing here. A test keeps the two equal.
+DITTO_PROTOCOLS: frozenset[str] = frozenset({"NEC", "APPLE", "JVC"})
+
+
 def build_decoded_command(
     decoded_protocol: str | None,
     decoded_address: int | None,
@@ -491,6 +505,10 @@ def build_decoded_command(
     the protocol is unregistered, identity-only, a field is missing, or
     the library is unavailable, so the caller falls back to Pronto/raw
     replay.
+
+    ``repeat_count`` is the row's Ditto count, and it reaches the
+    encoder only for a protocol in ``DITTO_PROTOCOLS`` (GH #356). See
+    that constant for why.
     """
     from .protocol_decode import build_protocol_command
 
@@ -502,7 +520,7 @@ def build_decoded_command(
     )
     if cmd is None:
         return None
-    if repeat_count:
+    if repeat_count and (decoded_protocol or "").upper() in DITTO_PROTOCOLS:
         cmd.repeat_count = repeat_count
     return cmd
 
