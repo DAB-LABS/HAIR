@@ -1,10 +1,18 @@
-# ESP32 + CC1101 radio proxy
+# ESP32 + CC1101 RF proxy
 
-An ESP32 dev board and a CC1101 module, wired together, give Home Assistant a radio that can listen almost anywhere from 300 to 928 MHz and send on one frequency you pick. HAIR sees it as a radio receiver and transmitter, so you can capture a remote in the Sniffer, use its presses as triggers, and send codes back out.
+An ESP32 dev board and a CC1101 module, wired together, give Home Assistant an RF transceiver that can listen and send almost anywhere from 300 to 928 MHz. HAIR sees it as an RF receiver and transmitter, so you can capture a remote in the Sniffer, use its presses as triggers, and send codes back out.
 
 It's a DIY build: there's no case, and you'll be soldering eight wires. In return it's a good listener for very little money.
 
-HAIR sends through the RF Transmitter from Home Assistant 2026.11. It hears the RF Receiver from Home Assistant 2026.12 and the matching ESPHome release, which register ESPHome radio receivers on the `radio_frequency` platform. Radio in HAIR is still beta.
+It's one recommended DIY path for RF in HAIR, not the only one. HAIR sends through the RF Transmitter from Home Assistant 2026.11, and hears the RF Receiver from Home Assistant 2026.12, which registers ESPHome radio receivers on the `radio_frequency` platform. RF in HAIR is still beta.
+
+## Variants
+
+**Minimal** (`esp32-cc1101-rf-proxy-minimal.yaml`): the CC1101, the RF Receiver and RF Transmitter, and the Listen frequency. Nothing else.
+
+**Full** (`esp32-cc1101-rf-proxy-full.yaml`): minimal plus RX attenuation, a debug capture log, Wi-Fi signal, uptime, free memory, reset reason and a restart button.
+
+Start with **minimal**. Use **full** if you want to look at raw captures or turn the receiver down.
 
 ## What you need
 
@@ -27,11 +35,10 @@ HAIR sends through the RF Transmitter from Home Assistant 2026.11. It hears the 
 
 ## Flashing
 
-1. Copy `esp32-cc1101-rf-proxy.yaml` to your ESPHome config folder.
+1. Copy `esp32-cc1101-rf-proxy-minimal.yaml` or `esp32-cc1101-rf-proxy-full.yaml` to your ESPHome config folder.
 2. Change the name in `substitutions` if you like, and the pins if your board isn't a WROOM-32 DevKit.
-3. Set `tx_frequency` to a frequency you're allowed to send on where you live. It's 433.92 MHz out of the box. In the US most remotes use 315 or 433.92.
-4. Add the entries below to your `secrets.yaml`.
-5. Flash it from the ESPHome dashboard, over USB the first time.
+3. Add the entries below to your `secrets.yaml`.
+4. Flash it from the ESPHome dashboard, over USB the first time.
 
 ```yaml
 api_encryption_key: "<your-api-encryption-key>"
@@ -41,11 +48,11 @@ wifi_password: "<your-wifi-password>"
 
 ## What you get in Home Assistant
 
-- **RF Receiver** and **RF Transmitter**, the entities HAIR uses. From Home Assistant 2026.12, the receiver tells Home Assistant it can tune 300 to 928 MHz.
+- **RF Receiver** and **RF Transmitter**, the entities HAIR uses. Both tell Home Assistant they can tune 300 to 928 MHz.
 - **Listen frequency**, where the receiver is listening. You can set it here, and from Home Assistant 2026.12 also from the receiver's pill in HAIR's Sniffer. The CC1101 can't tune 348 to 387 or 464 to 779 MHz, so a number in those gaps is refused and the old one stays. HAIR's "Other..." box takes anything from 300 to 928, because the receiver declares one range; a number in a gap is refused by the device, which stays where it was. It goes back to 433.92 after every restart.
-- **RX attenuation**, which turns the receiver down so it only hears things that are close. Leave it at 0dB unless a neighbor's remote keeps showing up.
+- In full only: **RX attenuation**, which turns the receiver down so it only hears things that are close. Leave it at 0dB unless a neighbor's remote keeps showing up.
 - **Debug capture log**, off by default. Turn it on to see every capture in the ESPHome log, and turn it off again after: on a busy frequency it's a lot of text.
-- Wi-Fi signal, uptime and a restart button.
+- In full only: Wi-Fi signal, uptime, free memory, reset reason and a restart button.
 
 ## Receiver timing
 
@@ -54,17 +61,19 @@ The receiver uses the same timing as the other HAIR ESP32 configs: `clock_resolu
 ## Things to know
 
 - Some frequencies are just noisy. Around 440 and 400 MHz there can be junk most of the day, and it can drown out a real remote. 433.92 and 315 are usually quiet. The Sniffer filters most of it, but not all.
-- Sending only goes out on `tx_frequency`. That's on purpose: you can listen to a remote on any band, and its presses still work as triggers even if this device can't send them back.
+- A send goes out on the frequency HAIR asks for. The CC1101 retunes, sends, and goes back to the Listen frequency. A send asked for in one of the gaps (348 to 387 or 464 to 779 MHz) is refused in the ESPHome log and nothing goes out, but Home Assistant and HAIR are still told it went out: only the ESPHome log shows the refusal, because Home Assistant only knows the 300 to 928 range. A send with no frequency goes out on the Listen frequency, wherever you last set it. Only send on frequencies that are legal where you live.
+- **If you flashed the earlier `esp32-cc1101-rf-proxy.yaml`:** it sent only on `tx_frequency`. That substitution is gone. Take the new file, copy over your name and pins, and flash it; nothing else changes. HAIR's sends now go out where the remote was heard.
 - Rolling-code remotes, such as most car keys, modern garage doors and gates, send a different code on every press. This board hears them, and HAIR keeps their codes but never sends one. [Radio remotes](../../docs/rf.md) has the details.
-- Range depends a lot on the antenna and the module. This config was tested with one module, matched for 433 MHz. It heard a Broadlink RM4 Pro in the next room at 433.92, and remotes at 303.875 and 315. Other bands depend on your module and antenna.
+- Range depends a lot on the antenna and the module. This config was tested with one module, matched for 433 MHz. It heard a Broadlink RM4 Pro in the next room at 433.92, and remotes at 303.875 and 315. A garage remote at 390 MHz was only heard from about 10 cm. Buy the module matched to your remotes' band: a 315 MHz CC1101 for 300 to 348 MHz, a 433 MHz one for 387 to 464 MHz. A remote at 390 sits between them, and a 433 module hears it only up close.
 - It sends at 0 dBm (`output_power`). That reaches across a room at 433.92. At 315 a 433 MHz module is weak enough that a Broadlink in the same room didn't pick it up.
 
 ## Tested with
 
 | | |
 |---|---|
-| HAIR | 1.3.1 |
-| Home Assistant | 2026.11.1 |
-| ESPHome | 2026.11.0 |
-| Last verified | 2026-11-22 |
+| HAIR | 1.6.0 |
+| Home Assistant | 2026.12.0b2 |
+| ESPHome | 2026.11.2 |
+| Last verified | 2026-12-03 |
 | Board | ESP32-WROOM-32 DevKit + Ebyte E07-M1101D |
+| Variant run on hardware | full: with Listen at 433.92, a 433.92 MHz send was heard by another receiver; a 315 MHz send was heard by a receiver tuned to 315, which did not hear the same code sent at 433.92; the receiver then heard another board's 433.92 send whole; a send asked for at 360 MHz was refused with nothing on the air (minimal: `esphome config` and compile only) |
