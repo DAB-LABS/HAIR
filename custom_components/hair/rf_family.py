@@ -9,7 +9,7 @@ those.
 
 Two facts from here do reach a row, both from the datasheets below and
 never a label: whether a frame is rolling (``rolling_family``, so a
-rolling code is never sent), and the gap a family's next word makes
+captured rolling code is never sent), and the gap a family's next word makes
 (``family_gap_us``), which a row stores, with its own source, only when
 no capture held the gap. A measured gap always wins over it.
 
@@ -1319,11 +1319,11 @@ _SHAPES = (
 
 
 # ---------------------------------------------------------------------------
-# Rolling codes: never sent
+# Captured rolling codes: never sent
 # ---------------------------------------------------------------------------
 
-# The families whose code changes on every press. HAIR never sends one:
-# a saved one won't work a second time.
+# The families whose code changes on every press. HAIR never sends one it
+# heard: a saved one won't work a second time.
 ROLLING_FAMILIES = frozenset({"keeloq", "somfy_rts", "secplus_v1"})
 
 

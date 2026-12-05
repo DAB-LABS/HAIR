@@ -680,7 +680,7 @@ RF_NO_FRAME_MESSAGE = (
     "once while HAIR is listening, or paste the code in the code editor."
 )
 RF_FREQUENCY_UNSUPPORTED = "rf_frequency_unsupported"
-# A rolling-code row (KeeLoq, Somfy RTS): HAIR never sends one. A
+# A rolling-code row (KeeLoq, Somfy RTS) is a captured code: never sent. A
 # receiver ignores or desyncs on a code it has already seen. The message
 # makes no promise about triggers, which cannot match a rolling code yet.
 RF_ROLLING_CODE = "rf_rolling_code"

@@ -7,7 +7,7 @@ Built on HA's native `infrared` and `radio_frequency` platforms, HAIR handles ca
 ## What you get
 
 - **Native receiver support** - Captures IR through Home Assistant's `InfraredReceiverEntity` API and RF through receivers on the `radio_frequency` platform, hardware-agnostic.
-- **RF remotes** - Keyfobs, ceiling fan remotes, plug handsets and doorbells on 433 MHz and the other common bands, heard and sent beside IR ones. A rolling code, such as a car key's, is filed by its remote and button so it can be a trigger, and HAIR never sends one.
+- **RF remotes** - Keyfobs, ceiling fan remotes, plug handsets and doorbells on 433 MHz and the other common bands, heard and sent beside IR ones. A rolling code, such as a car key's, is filed by its remote and button so it can be a trigger, and HAIR never sends one it heard.
 - **Devices and Remotes (new in 0.10.0 "Remotes Have Been Buffed")** - The Devices tab holds the things HAIR sends codes to and, beside them, the handsets HAIR recognizes: every Remote is its own Home Assistant device whose buttons show up in the automation editor, and pinning a Remote to a Device lets the handset drive it directly.
 - **Air-conditioner handsets** - An AC remote can be a Remote too, showing the state it just sent on a live STATE MATRIX card with a LAST HEARD row, and a "State heard" trigger that hands mode, fan, swing, and temperature to your automations.
 - **HAIR Sniffer** - Real-time IR and RF signal monitor with fingerprinting, deduplication, and hit tracking. Find a mystery remote in seconds.

@@ -115,7 +115,7 @@ class TestADecoderFailure:
 
 class TestARollingCode:
     """The editor is told before Save that a pasted code is a rolling
-    code, which HAIR never sends."""
+    code, which HAIR never sends once heard."""
 
     def test_a_keeloq_press_says_so(self):
         rf_family._rolling_family.cache_clear()

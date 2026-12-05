@@ -1,4 +1,4 @@
-"""Rolling codes are never sent.
+"""Captured rolling codes are never sent.
 
 A row whose frame reads as a rolling-code family (KeeLoq, Somfy RTS) is
 refused at the air, by ``rf_send.plan_radio_send``, so no door can put
