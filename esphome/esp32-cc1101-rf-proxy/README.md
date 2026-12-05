@@ -4,7 +4,13 @@ An ESP32 dev board and a CC1101 module, wired together, give Home Assistant an R
 
 It's a DIY build: there's no case, and you'll be soldering eight wires. In return it's a good listener for very little money.
 
-It's one recommended DIY path for RF in HAIR, not the only one. HAIR sends through the RF Transmitter from Home Assistant 2026.11, and hears the RF Receiver from Home Assistant 2026.12, which registers ESPHome radio receivers on the `radio_frequency` platform. RF in HAIR is still beta.
+It's one recommended DIY path for RF in HAIR, not the only one. RF in HAIR is still beta.
+
+## Versions
+
+- **To hear:** Home Assistant 2026.12 or later. Home Assistant's ESPHome integration only creates RF receivers from 2026.12. On 2026.11 the board shows its **RF Transmitter** and no **RF Receiver**, and nothing says why; update Home Assistant and the receiver appears on its own, with no need to reflash.
+- **To send:** Home Assistant 2026.11 or later.
+- **On the board:** ESPHome 2026.11.0 or later, which both configs ask for.
 
 ## Variants
 

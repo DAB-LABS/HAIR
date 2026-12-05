@@ -6,12 +6,15 @@ Use this page to choose what to buy. Ready-made ESPHome configs live under [`esp
 
 Power proxies from a wall adapter, not a TV's USB port; most TVs cut USB power when they turn off.
 
+**For RF remotes**, two boards here have RF configs: the [Athom RF IR Remote](#medium-tier-athom-rfir-remote-made-for-esphome) at 433.92 MHz, and the [ESP32 + CC1101](#diy-rf-esp32--cc1101) build, which tunes from 300 to 928 MHz. HAIR hears an ESPHome RF receiver from Home Assistant 2026.12, and sends RF from Home Assistant 2026.11. On Home Assistant 2026.11 an ESPHome board shows its RF transmitter but not its RF receiver, and nothing says why; updating Home Assistant brings the receiver in, with no need to reflash. RF in HAIR is beta.
+
 ## Quick pick
 
 | Tier | Device | Vendor | Best for | Typical price | Buy | HAIR / ESPHome status | Config |
 |---|---|---|---|---|---|---|---|
 | Low (~$10) | Seeed XIAO Smart IR Mate | Seeed Studio | Single room, DIY / close-proximity puck | $10.90 (10+ $10.50) | [seeedstudio.com](https://www.seeedstudio.com/XIAO-Smart-IR-Mate-p-6492.html?c=qtEeMJf) | Configs in-repo (minimal + full) | [`esphome/xiao-ir-mate/`](../esphome/xiao-ir-mate/) |
-| Medium (~$20) | Athom RF·IR Remote (Made for ESPHome) | Athom | Everyday Proxy (TX+RX in one box) | ~$19.50 | [athom.tech](https://www.athom.tech/blank-1/esphome-rf433-ir-remote-controller) | Configs in-repo (minimal + full); Athom's product page links to HAIR | [`esphome/athom-rf-ir-remote/`](../esphome/athom-rf-ir-remote/) |
+| Medium (~$20) | Athom RF·IR Remote (Made for ESPHome) | Athom | Everyday Proxy (TX+RX in one box), IR plus 433 MHz RF | ~$19.50 | [athom.tech](https://www.athom.tech/blank-1/esphome-rf433-ir-remote-controller) | Configs in-repo (minimal + full); Athom's product page links to HAIR | [`esphome/athom-rf-ir-remote/`](../esphome/athom-rf-ir-remote/) |
+| DIY RF | ESP32 + CC1101 | Build it yourself | RF remotes from 300 to 928 MHz, hear and send | Parts only | Any ESP32-WROOM-32 dev board and a CC1101 module | Configs in-repo (minimal + full) | [`esphome/esp32-cc1101-rf-proxy/`](../esphome/esp32-cc1101-rf-proxy/) |
 | High / prosumer | KinCony KC868-AGv3 | KinCony | Power user IR (+ RF hardware on board) | Bundle A $45 / Bundle B $50 | [Marketing](https://www.kincony.com/esp32s3-smart-ir-rf-controller.html) · [Shop](https://shop.kincony.com/products/esp32-s3-smart-ir-rf-controller-kincony-kc868-agv3) | Config in repo, validated with `esphome config`, hardware verification pending | [`esphome/kincony-kc868-agv3/`](../esphome/kincony-kc868-agv3/) |
 | Earlier model | KinCony KC868-AG | KinCony | IR + 433 MHz RF in one puck, original ESP32 | $35 (sold out when checked 2026-10-03) | [Marketing](https://www.kincony.com/esp32-rf-ir-gateway.html) · [Shop](https://shop.kincony.com/products/kc868-ag-esp32-433mhz-rf-and-ir-gateway) | No in-repo config yet; the receiver values in `docs/receiver-timing.md` apply | None in-repo ([ESPHome YAML (forum)](https://www.kincony.com/forum/showthread.php?tid=2329)) |
 | Multi-zone | KinCony AG8 | KinCony | Restaurants / multi-TV: 8 independent IR sender ports | Bundle A $40 / Bundle B $41 (board + 8 IR tubes) | [Marketing](https://www.kincony.com/esp32-s3-smart-ir-controller.html) · [Shop](https://shop.kincony.com/products/kincony-ag8-esp32-s3-smart-ir-controller) | DIN-rail 8-TX board; ESPHome demo enables 4 TX (see caveat); full 8 independent via KinCony KCS | [ESPHome YAML (forum)](https://www.kincony.com/forum/showthread.php?tid=5889) |
@@ -41,7 +44,7 @@ https://www.seeedstudio.com/XIAO-Smart-IR-Mate-p-6492.html?c=qtEeMJf · SKU `109
 
 ## Medium tier: Athom RF·IR Remote (Made for ESPHome)
 
-**Who it's for.** The default "regular user" Proxy: commercial enclosure, IR TX+RX (plus 433 MHz RF on the board; HAIR uses the IR side).
+**Who it's for.** The default "regular user" Proxy: commercial enclosure, IR TX+RX, plus 433 MHz RF. HAIR uses IR and RF: the minimal config hears 433.92 MHz remotes, and the full config hears and sends them.
 
 **Form factor.** Compact commercial remote / Proxy enclosure with built-in IR LED, IR receiver, RF, status LED, and button.
 
@@ -57,6 +60,22 @@ https://www.seeedstudio.com/XIAO-Smart-IR-Mate-p-6492.html?c=qtEeMJf · SKU `109
 https://www.athom.tech/blank-1/esphome-rf433-ir-remote-controller
 
 **HAIR status.** Athom's product page recommends this integration with a link to `https://github.com/DAB-LABS/HAIR`. Ready-made configs in-repo: [`esphome/athom-rf-ir-remote/`](../esphome/athom-rf-ir-remote/) (minimal + full).
+
+**RF versions.** HAIR hears the 433 MHz receiver from Home Assistant 2026.12, and sends through the 433 MHz transmitter (full config) from Home Assistant 2026.11. On Home Assistant 2026.11 the board shows its 433MHz RF Transmitter and no RF receiver, and nothing says why; with the minimal config it shows no RF entity at all. Update Home Assistant and the receiver appears, with no need to reflash. The radio is fixed at 433.92 MHz.
+
+---
+
+## DIY RF: ESP32 + CC1101
+
+**Who it's for.** Anyone with RF remotes on bands other than 433.92 MHz, or who wants one RF board that both hears and sends across most sub-GHz bands, and doesn't mind soldering eight wires. It's a recommended DIY path for RF in HAIR, not the only one.
+
+**What it is.** An ESP32-WROOM-32 dev board and a CC1101 module, wired together. It listens anywhere from 300 to 348, 387 to 464 and 779 to 928 MHz, set from its Listen frequency, which HAIR shows and changes on the receiver's pill in the Sniffer. It sends on the frequency HAIR asks for, retuning for each send, and HAIR refuses a send in the chip's gaps before it goes out. RF only, no IR, and no case.
+
+**Which module.** Buy the CC1101 module matched to your remotes' band: a 315 MHz module for 300 to 348 MHz, a 433 MHz one for 387 to 464 MHz. A remote at 390 MHz, such as some garage door remotes, sits between them, and a 433 MHz module hears it only up close. The configs were tested with an Ebyte E07-M1101D, a 433 MHz module, which also hears 315 and 303.875 MHz, at shorter range.
+
+**Versions.** HAIR hears it from Home Assistant 2026.12 and sends through it from Home Assistant 2026.11. On Home Assistant 2026.11 the board shows its RF Transmitter and no RF Receiver, and nothing says why; update Home Assistant and the receiver appears, with no need to reflash. Both configs need ESPHome 2026.11.0 or later.
+
+**HAIR status.** Configs in-repo, with wiring and flashing steps: [`esphome/esp32-cc1101-rf-proxy/`](../esphome/esp32-cc1101-rf-proxy/) (minimal + full).
 
 ---
 
@@ -78,7 +97,7 @@ https://www.athom.tech/blank-1/esphome-rf433-ir-remote-controller
 Marketing: https://www.kincony.com/esp32s3-smart-ir-rf-controller.html  
 Shop: https://shop.kincony.com/products/esp32-s3-smart-ir-rf-controller-kincony-kc868-agv3
 
-**HAIR status.** KinCony's AGv3 marketing page carries **"Works with HAIR"** plus the GitHub URL. Config in repo: [`esphome/kincony-kc868-agv3/`](../esphome/kincony-kc868-agv3/) (minimal), validated with `esphome config`, hardware verification pending.
+**HAIR status.** KinCony's AGv3 marketing page carries **"Works with HAIR"** plus the GitHub URL. Config in repo: [`esphome/kincony-kc868-agv3/`](../esphome/kincony-kc868-agv3/) (minimal, IR only), validated with `esphome config`, hardware verification pending. The board has 433 MHz RF hardware, but there is no RF config for it yet.
 
 The config carries the receiver values from [Receiver timing](receiver-timing.md) (`clock_resolution: 400000` with `idle: 80ms`, and `receive_symbols: 384` so the longest air-conditioner presses arrive whole); a KC868-AGv3 (ESP32-S3) user ran into the 32,767 us `idle` ceiling this week without them.
 
@@ -188,7 +207,7 @@ These are not partnership SKUs, but HAIR will drive them once they expose HA's `
 |---|---|
 | Generic ESP32 + IR LED / receiver | DIY wiring: [`esphome/generic-esp32-c3/`](../esphome/generic-esp32-c3/), [`esphome/generic-esp32-doit/`](../esphome/generic-esp32-doit/) |
 | M5Stack IR Unit | In-repo config: [`esphome/m5stack-ir-unit/`](../esphome/m5stack-ir-unit/) |
-| ESP32 + CC1101 (RF) | DIY RF receiver and transmitter, 300 to 928 MHz receive and send with gaps, sends where HAIR asks: [`esphome/esp32-cc1101-rf-proxy/`](../esphome/esp32-cc1101-rf-proxy/) |
+| ESP32 + CC1101 (RF) | DIY RF receiver and transmitter, 300 to 928 MHz receive and send with gaps, sends where HAIR asks: see [DIY RF: ESP32 + CC1101](#diy-rf-esp32--cc1101) above |
 | Broadlink RM series | Core Broadlink integration; **pluck** only codes already learned into HA (`remote.learn_command`), not Broadlink-app cloud codes |
 | Tuya Local IR blasters | TX + **pluck** where supported |
 | SMLIGHT Ultima | Native RX since HA 2026.7 (see main README requirements table) |

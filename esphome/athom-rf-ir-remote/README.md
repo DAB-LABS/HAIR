@@ -2,7 +2,15 @@
 
 Commercial ESP32 device with both IR and 433 MHz RF hardware. Compact enclosure with built-in IR LED, IR receiver, RF transmitter, RF receiver, status LED, and button. Sold by [Athom](https://www.athom.tech/).
 
-HAIR sends through the RF transmitter from Home Assistant 2026.11, and hears the RF receiver from Home Assistant 2026.12, which registers it on the `radio_frequency` platform; ESPHome 2026.5 or later has the RF side. On earlier releases HAIR uses the IR side only. RF in HAIR is beta. The RF parts are fixed at 433.92 MHz in hardware; `frequency:` on the RF entities is a label for Home Assistant and tunes nothing. Rolling-code remotes are heard, never sent.
+RF in HAIR is beta. The RF parts are fixed at 433.92 MHz in hardware; `frequency:` on the RF entities is a label for Home Assistant and tunes nothing. Rolling-code remotes are heard, never sent.
+
+## Versions for RF
+
+- **To hear RF:** Home Assistant 2026.12 or later. Home Assistant's ESPHome integration only creates RF receivers from 2026.12.
+- **To send RF:** Home Assistant 2026.11 or later, with the full config.
+- **On the board:** ESPHome 2026.5 or later has the RF side; both configs here ask for 2026.9.1 or later.
+
+On Home Assistant 2026.11, the board shows its **433MHz RF Transmitter** (full config) and no RF receiver, and nothing says why. With the minimal config, which has no RF transmitter, it shows no RF entity at all. That is Home Assistant, not the board or the config: update Home Assistant to 2026.12 or later and the **433MHz RF Receiver** appears on its own, with no need to reflash. On Home Assistant before 2026.11, HAIR uses the IR side only.
 
 ## Variants
 

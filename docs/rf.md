@@ -1,17 +1,27 @@
 # Radio remotes
 
-Home Assistant 2026.11 adds a radio frequency platform beside the infrared one. HAIR listens to every radio receiver on it, the same way it listens to infrared receivers. Press a button on a radio remote, such as a keyfob, a ceiling fan remote, a plug's handset or a doorbell, and the code shows up in the Sniffer as a row of its own. From there it works like any other code: give it an alias, assign it to a device, or make it a trigger.
+Home Assistant has a radio frequency platform beside the infrared one, and from Home Assistant 2026.11 it carries receivers as well as transmitters. HAIR listens to every radio receiver on it, the same way it listens to infrared receivers. Press a button on a radio remote, such as a keyfob, a ceiling fan remote, a plug's handset or a doorbell, and the code shows up in the Sniffer as a row of its own. From there it works like any other code: give it an alias, assign it to a device, or make it a trigger.
 
 This page covers what HAIR hears, which receivers work, and what to expect from different kinds of radio remote. [Receivers](receivers.md) is the contract for integration authors.
 
 ## What you need
 
 - **A Broadlink RM pro or RM4 pro** with [BroadSniff](https://github.com/DAB-LABS/broadsniff) 0.3.0 or later installed beside it, on Home Assistant 2026.11 or later. BroadSniff gives the Broadlink a radio receiver that is a capture device: it hears while a capture window is open.
-- **An ESPHome radio receiver**, such as the Athom RF IR Remote in [`esphome/`](../esphome/). It is an always-on receiver: it hears all the time.
-  - **A receiver that tunes:** the [ESP32 + CC1101 RF proxy](../esphome/esp32-cc1101-rf-proxy/) listens anywhere from 300 to 348, 387 to 464 and 779 to 928 MHz (ASK/OOK), set from its Listen frequency, which HAIR shows on the receiver's pill. An RX attenuation select turns it down so it hears only nearby remotes. It sends on the frequency HAIR asks for, retuning first; a send asked for in one of the chip's gaps is refused. It was tested with one module, matched for 433 MHz, at 433.92 and 303.875 MHz, and it heard 315; other bands depend on the module and antenna. It hears rolling codes like any other receiver, and HAIR never sends them.
-- **To send, a radio transmitter:** a Broadlink RM pro or RM4 pro through Home Assistant's Broadlink integration, or an ESPHome radio transmitter such as the same Athom puck, on Home Assistant 2026.11 or later.
+- **An ESPHome radio receiver**, on Home Assistant 2026.12 or later (see [Versions](#versions) below). It is an always-on receiver: it hears all the time. [`esphome/`](../esphome/) has configs for two boards:
+  - **The Athom RF IR Remote** ([folder](../esphome/athom-rf-ir-remote/)): its radio is fixed at 433.92 MHz. The [minimal config](../esphome/athom-rf-ir-remote/athom-rf-ir-remote-minimal.yaml) hears 433.92 MHz remotes; the [full config](../esphome/athom-rf-ir-remote/athom-rf-ir-remote-full.yaml) hears and sends.
+  - **The ESP32 + CC1101, a receiver that tunes** ([folder](../esphome/esp32-cc1101-rf-proxy/), [minimal config](../esphome/esp32-cc1101-rf-proxy/esp32-cc1101-rf-proxy-minimal.yaml), [full config](../esphome/esp32-cc1101-rf-proxy/esp32-cc1101-rf-proxy-full.yaml)): listens anywhere from 300 to 348, 387 to 464 and 779 to 928 MHz (ASK/OOK), set from its Listen frequency, which HAIR shows on the receiver's pill. The full config's RX attenuation select turns it down so it hears only nearby remotes. Both configs send on the frequency HAIR asks for, retuning first; HAIR refuses a send in one of the chip's gaps before it goes out. It was tested with one module, matched for 433 MHz, at 433.92 and 303.875 MHz, and it heard 315; other bands depend on the module and antenna. It hears rolling codes like any other receiver, and HAIR never sends them.
+- **To send, a radio transmitter:** a Broadlink RM pro or RM4 pro through Home Assistant's Broadlink integration, or an ESPHome radio transmitter such as the Athom's full config or the CC1101 build, on Home Assistant 2026.11 or later.
 
-On older Home Assistant releases, HAIR runs as before, with no radio. HAIR picks up a new receiver on its own; there is nothing to turn on.
+HAIR picks up a new receiver on its own; there is nothing to turn on.
+
+### Versions
+
+- **Hearing through a Broadlink with BroadSniff:** Home Assistant 2026.11 or later.
+- **Hearing through an ESPHome radio receiver:** Home Assistant 2026.12 or later. Home Assistant's ESPHome integration only creates radio receivers from 2026.12. On 2026.11 an ESPHome board shows its radio transmitter but not its radio receiver: the receiver is missing from the device page, HAIR has no pill for it, and nothing says why. With the Athom's minimal config, which has a receiver and no transmitter, the board shows no radio entity at all. Update Home Assistant; the receiver appears on its own, with no need to reflash the board.
+- **The board's firmware:** ESPHome 2026.5 or later, the first release with radio. The configs in [`esphome/`](../esphome/) ask for more (2026.9.1 for the Athom, 2026.11.0 for the CC1101), and ESPHome says so when you build them on anything older.
+- **Sending:** Home Assistant 2026.11 or later, through a Broadlink or an ESPHome radio transmitter.
+
+On older Home Assistant releases, HAIR runs as before, with no radio. Radio in HAIR is beta.
 
 ## Listening from the Sniffer
 
@@ -69,6 +79,7 @@ A radio row sends the way an infrared one does: assign it to a device and press 
 
 - **Choosing a transmitter.** The emitter picker lists infrared emitters and radio transmitters in their own groups, and a device's radio codes go only to its radio transmitters. A transmitter that cannot send a code's band is shown but cannot be chosen for it, with the reason beside it. A transmitter that sends only at its own fixed carrier, such as 433.92 MHz for a code heard at 433.84 MHz, says so and sends there.
 - **A transmitter that declares no frequency** cannot be matched to a band, so the picker asks for one. On an ESPHome transmitter, set `frequency:` in its YAML.
+- **What `frequency:` does on an ESPHome transmitter** depends on the board. On the Athom it is a label for Home Assistant: the radio is fixed at 433.92 MHz and nothing is tuned. On the CC1101 build, the board retunes to the code's frequency for each send and goes back to its Listen frequency after. HAIR knows the CC1101's gaps (348 to 387 and 464 to 779 MHz) and refuses a code in them before it goes out. Anything else that sends through Home Assistant is told such a send went out; only the ESPHome log shows that the board refused it.
 - **A refused Test** says so at the bottom of the panel, naming the transmitter and the band, and the row keeps its Test button.
 - **How many times a press is sent.** A remote repeats its code several times for each press, and a receiver often needs more than one of them. A new radio command starts from the number of repeats HAIR heard in one press, from 2 to 10, or 4 when the press was not measured. Send times in the code's editor changes it.
 - **The Mirror** shows each radio send with the band it went out on.
