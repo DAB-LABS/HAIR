@@ -6922,7 +6922,7 @@ async def ws_wigs_supersede(
                 command = _command_from_wig_signal(
                     sig, ident, suspects, findings, i
                 )
-                # Never a rolling code: HAIR never sends one.
+                # Never a captured rolling code: HAIR never sends one it heard.
                 if rolling_row(command) is not None:
                     continue
                 device.add_command(command)

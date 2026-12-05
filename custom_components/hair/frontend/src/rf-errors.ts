@@ -28,7 +28,7 @@ export const INVALID_EMITTER = "invalid_emitter";
 /** An infrared code sent to the radio editor, or the reverse (send
  *  review N10): only a stale panel or a crafted request reaches it. */
 export const WRONG_MEDIUM_CODE = "wrong_medium_code";
-/** A rolling code (KeeLoq, Somfy RTS): HAIR never sends one, at any
+/** A captured rolling code (KeeLoq, Somfy RTS): never sent, at any
  *  door. The receiver would ignore a replayed press or fall out of step
  *  with its remote. */
 export const RF_ROLLING_CODE = "rf_rolling_code";

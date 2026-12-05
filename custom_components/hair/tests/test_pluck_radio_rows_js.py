@@ -87,7 +87,7 @@ class TestTheTest:
         assert ".rfFrequencyHz=" in test
 
     def test_a_refusal_is_said_as_a_toast(self):
-        """A rolling code is never sent: the server refuses it, and the
+        """A captured rolling code is never sent: the server refuses it, and the
         tab says why, as the Clipper does."""
         body = _read("ir-pluck.ts")
         send = body.split("private async _sendTest(", 1)[1].split(

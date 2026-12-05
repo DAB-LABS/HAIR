@@ -209,13 +209,13 @@ def build_wig_from_device(
                 skipped += 1
                 notes.append(f"{alias}: no code yet; press the button once")
                 continue
-            # A rolling code is never sent, so it never leaves as a
-            # sendable row either.
+            # A captured rolling code is never sent, so it never leaves as
+            # a sendable row either.
             if rolling_row(command) is not None:
                 skipped += 1
                 notes.append(
                     f"{alias} is a rolling code and was left out: HAIR "
-                    "never sends a rolling code."
+                    "never sends a rolling code it heard."
                 )
                 continue
             rf = wig_rf_of(command)

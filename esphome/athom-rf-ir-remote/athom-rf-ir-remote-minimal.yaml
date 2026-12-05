@@ -34,7 +34,7 @@
 #   - Run on the hardware with the lines above (only the api, ota, wifi
 #     and captive_portal blocks were the tester's own): HAIR heard an IR
 #     remote on the IR receiver and a 433.92 MHz remote on the RF receiver.
-#     IR send was not part of this run. Rolling codes are heard, never sent.
+#     IR send was not part of this run. Rolling codes it hears are never sent.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
 #     updates are encrypted with the `api` key (`ota: encryption:`), which
 #     ESPHome added in 2026.9.0; 2026.9.1 keeps that key in safe mode, so

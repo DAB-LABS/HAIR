@@ -1,4 +1,4 @@
-"""The rolling-code guard's panel half: HAIR never sends a rolling code.
+"""The rolling-code guard's panel half: HAIR never sends a rolling code it heard.
 
 - The server's refusal code has a sentence, in every language.
 - The Assign dialog says a rolling row can't be a command before the

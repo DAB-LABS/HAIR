@@ -41,8 +41,9 @@ Key components:
   window that heard a code HAIR could not read says so (unread_radio on the
   receiver's row). Radio codes send
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro
-  or an ESPHome radio transmitter. HAIR never sends a rolling code: a KeeLoq or
-  Somfy RTS code is kept but cannot become a device command. Since 1.6.0 the
+  or an ESPHome radio transmitter. HAIR never sends a rolling code it captured: a
+  KeeLoq, Somfy RTS or Security+ code it heard is kept but cannot become a
+  device command. Since 1.6.0 the
   radio transmit gate (tx_gate.py) holds a send on the transmitter that sent
   last until that send's planned air time has passed, measured from its ack, so
   two devices on one transmitter called together no longer overlap on the air; a
