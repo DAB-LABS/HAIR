@@ -60,13 +60,15 @@ class TestDittoIsNecOnly:
         assert 'from "./ir-tx-knobs.js"' in text
         assert "isDittoable(" in text
 
-    def test_the_display_glyph_is_deliberately_not_gated(self):
-        """A stored value hidden is a value nobody can find and
-        correct, so the read-only knob still reports what a row
-        carries even if it should never have carried it."""
+    def test_the_display_glyph_is_gated_like_the_send(self):
+        """It used to report whatever a row stored, so a value could be
+        found and corrected. Since #358 a count on a protocol without a
+        ditto never reaches the air, so the glyph shows only where the
+        count is sent, through the same predicate as the edit surface
+        (the #358 follow-up)."""
         text = _read("ir-tx-knobs.ts")
         render = text.split("render()", 1)[1]
-        assert "const showDittos = dittos > 1 && this.decoded" in render
+        assert "isDittoable(this.protocol, this.bypassed)" in render
 
 
 class TestRowControlsCannotStagger:

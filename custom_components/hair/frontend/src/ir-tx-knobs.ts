@@ -12,9 +12,10 @@
  * Both glyphs are conditional in the same way they always were:
  * - the repeat glyph appears only above 1, because "sends once" is the
  *   default and drawing it would put a badge on every row in the list
- * - the ditto glyph additionally requires a decoded identity, since
- *   dittos are an NEC-family frame construct and mean nothing on a row
- *   that only ever replays captured timings
+ * - the ditto glyph additionally requires a decoded identity of a
+ *   protocol whose count is sent (``takesDittos``): dittos are an
+ *   NEC-family frame construct and mean nothing on a row that only ever
+ *   replays captured timings or repeats whole frames
  * - and it is suppressed entirely on a bypassed row. Raw replay sends
  *   the captured bytes verbatim, so the dittos never reach the wire and
  *   a glyph claiming otherwise would misdescribe the transmission. That
@@ -58,26 +59,26 @@ const ICON_DITTO =
  *   APPLE       67 -> 71 -> 79    the same, and for the same reason: an
  *                                 Apple remote is an NEC1 frame and its
  *                                 definition carries the NEC repeat group.
+ *   KASEIKYO48  99 -> 103 -> 111  a 4-entry repeat frame, NEC's shape
+ *                                 (HAIR's encoder and the library's)
  *   Samsung32   67 -> 135 -> 271  duplicates the entire frame
  *   RC-5        21 -> 43 -> 87    duplicates the entire frame
  *   Sharp       64 -> 128 -> 256  duplicates the entire frame
  *   Sony        26 -> 52 -> 104   duplicates the entire frame
  *
- * Only the first is a ditto. The other four are doing what send_count
- * already does, except from inside the content hash, where a delivery
- * detail has no business being. So the knob stays NEC-only everywhere
- * it appears, for the same reason it always was; only the reason
- * given for two of the four has changed.
- *
- * The correction matters beyond this comment: a whole-frame duplicate
- * lives INSIDE the block an encoder returns, so it is counted by the
- * send-spacing air-time cap and by the spacing estimate, both of which
- * measure the built command rather than the frame (GH #151).
+ * The whole-frame ones are doing what send_count already does, except
+ * from inside the content hash, where a delivery detail has no
+ * business being. So the knob is offered only where the repeat is a
+ * real ditto, and since #358 the send agrees: build_decoded_command
+ * hands the count to these protocols' encoders and to no other
+ * (ir_command.DITTO_PROTOCOLS, kept equal to this list by a test).
+ * A stored count on any other protocol never reaches the air.
  */
 export const DITTO_PROTOCOLS: ReadonlySet<string> = new Set([
     "NEC",
     "APPLE",
     "JVC",
+    "KASEIKYO",
 ]);
 
 /**
@@ -107,13 +108,36 @@ export const DITTO_PROTOCOLS: ReadonlySet<string> = new Set([
  */
 export const DITTO_PROTOCOL = "NEC";
 
+/**
+ * Families whose decoded labels carry the frame's bit count
+ * (KASEIKYO48), read as the backend's get_spec reads a variant: the
+ * family name then digits only. Kept to this list, so NEC42, a family
+ * of its own, never reads as NEC.
+ */
+export const DITTO_BIT_FAMILIES: ReadonlySet<string> = new Set([
+    "KASEIKYO",
+]);
+
+/** Does a row decoded as ``protocol`` send its Ditto count? */
+export function takesDittos(protocol: string | null | undefined): boolean {
+    const label = (protocol ?? "").toUpperCase();
+    if (!label) return false;
+    if (DITTO_PROTOCOLS.has(label)) return true;
+    for (const family of DITTO_BIT_FAMILIES) {
+        if (label.startsWith(family) && /^\d+$/.test(label.slice(family.length))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Whether a row may carry dittos: a real ditto family, not pinned to raw. */
 export function isDittoable(
     protocol: string | null | undefined,
     bypassed: boolean | null | undefined,
 ): boolean {
     if (bypassed) return false;
-    return DITTO_PROTOCOLS.has((protocol ?? "").toUpperCase());
+    return takesDittos(protocol);
 }
 
 @customElement("ir-tx-knobs")
@@ -124,6 +148,9 @@ export class IrTxKnobs extends LitElement {
     @property({ attribute: false }) public repeatCount?: number | null;
     /** True when the row carries a decoded identity. */
     @property({ type: Boolean }) public decoded = false;
+    /** The row's decoded protocol label. The ditto glyph shows only for
+     *  a protocol whose count is sent (``takesDittos``). */
+    @property({ attribute: false }) public protocol?: string | null;
     /** True when the row is pinned to raw replay. Hides the ditto glyph. */
     @property({ type: Boolean }) public bypassed = false;
     /** Start-to-start spacing between those sends, in milliseconds
@@ -165,12 +192,13 @@ export class IrTxKnobs extends LitElement {
         const sends = this.sendCount ?? 1;
         const dittos = this.repeatCount ?? 0;
         const showSends = sends > 1;
-        // Deliberately NOT gated to NEC, unlike the surfaces that let
-        // you SET a ditto. This glyph reports what a row already
-        // stores, and a value hidden is a value nobody can find and
-        // correct. If a wig from an older build carries a ditto on
-        // something other than NEC, the reader should see it.
-        const showDittos = dittos > 1 && this.decoded && !this.bypassed;
+        // Gated to the protocols whose count is sent. It used to show
+        // whatever a row stored, so a value could be found and fixed,
+        // but since #358 a count on any other protocol never reaches
+        // the air, and a glyph saying it is appended would misdescribe
+        // the send (the Mirror records what went out the same way).
+        const showDittos =
+            dittos > 1 && this.decoded && isDittoable(this.protocol, this.bypassed);
         if (!showSends && !showDittos) return nothing;
         return html`
             ${showSends

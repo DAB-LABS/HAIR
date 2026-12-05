@@ -371,9 +371,9 @@ def test_the_ditto_knob_offers_jvc():
         text, re.S,
     )
     assert match, "DITTO_PROTOCOLS moved; this test reads it by shape"
-    assert set(re.findall(r'"([A-Z0-9]+)"', match.group(1))) == {
-        "NEC", "APPLE", "JVC",
-    }
+    assert {"NEC", "APPLE", "JVC"} <= set(
+        re.findall(r'"([A-Z0-9]+)"', match.group(1))
+    )
 
 
 # ---------------------------------------------------------------------------

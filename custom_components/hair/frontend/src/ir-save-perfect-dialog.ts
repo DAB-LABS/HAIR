@@ -1351,6 +1351,7 @@ export class IrSavePerfectDialog extends LitElement {
                     .sendCount=${row.send_count}
                     .repeatCount=${row.ditto_count}
                     .decoded=${!!row.protocol}
+                    .protocol=${row.protocol}
                     .bypassed=${row.bypass}
                 ></ir-tx-knobs>
                 <span class="pill-slot">

@@ -1,8 +1,8 @@
 """A ditto count reaches the encoder only where a ditto exists (GH #356).
 
 Every command stores a Ditto count, 1 by default, and the panel offers
-the box only for the protocols whose repeat is a real ditto: NEC, Apple
-and JVC (``DITTO_PROTOCOLS`` in ir-tx-knobs.ts). For every other
+the box only for the protocols whose repeat is a real ditto: NEC, Apple,
+JVC and Kaseikyo (``DITTO_PROTOCOLS`` in ir-tx-knobs.ts). For every other
 protocol the box is greyed and says the count never reaches the wire.
 
 The send did not agree. It handed the count to every encoder, and on
@@ -28,9 +28,11 @@ from custom_components.hair.const import CommandCategory
 from custom_components.hair.device_manager import DeviceManager
 from custom_components.hair.entity_factory import EntityFactory
 from custom_components.hair.ir_command import (
+    DITTO_BIT_FAMILIES,
     DITTO_PROTOCOLS,
     build_decoded_command,
     raw_to_pronto,
+    takes_dittos,
 )
 from custom_components.hair.models import IRCommand, IRDevice
 from custom_components.hair.send_plan import build_like_send_path
@@ -56,7 +58,7 @@ def _leaders(timings: list[int]) -> int:
 
 
 # Made up, per protocol where 0x12/0x34 is out of its range.
-_FIELDS = {"RCA": (0xF, 0x2A)}
+_FIELDS = {"RCA": (0xF, 0x2A), "KASEIKYO48": (0x2002, 0x00040100)}
 
 
 def _frame(protocol: str, repeat_count: int = 0) -> list[int]:
@@ -113,17 +115,54 @@ def test_jvc_still_gets_its_headerless_repeats():
     assert len(_frame("JVC", 1)) == 69
 
 
-def test_the_send_and_the_panel_name_the_same_protocols():
-    """The panel offers the Ditto box from ir-tx-knobs.ts; the send
-    honours the count from ir_command.py. One list, read twice."""
+def test_kaseikyo_keeps_its_short_repeat_frame():
+    """Kaseikyo's repeat is a 4-entry repeat frame, NEC's shape, in HAIR's
+    encoder and the library's alike (review of #358, finding 1). Its
+    labels carry the bit count, so the rule reads the family."""
+    assert len(_frame("KASEIKYO48")) == 99
+    assert len(_frame("KASEIKYO48", 1)) == 103
+    assert len(_frame("KASEIKYO48", 3)) == 111
+    assert _frame("KASEIKYO48", 1)[-3:] == [3368, -3368, 421]
+
+
+def test_the_library_kaseikyo_repeats_the_same_way():
+    """The class that would win if the library's decoder were adopted."""
+    from infrared_protocols.commands.kaseikyo import KaseikyoCommand
+
+    command = KaseikyoCommand(address=0x2002, data=bytes([0x01, 0x04, 0x00]))
+    plain = len(command.get_raw_timings())
+    command.repeat_count = 1
+    assert len(command.get_raw_timings()) == plain + 4
+
+
+@pytest.mark.parametrize(
+    ("label", "takes"),
+    [
+        ("NEC", True), ("APPLE", True), ("JVC", True),
+        ("KASEIKYO48", True), ("KASEIKYO56", True),
+        ("NEC42", False), ("NEC42EXT", False), ("SAMSUNG32", False),
+        ("SONY12", False), ("RC5", False), (None, False), ("", False),
+    ],
+)
+def test_which_labels_take_dittos(label, takes):
+    assert takes_dittos(label) is takes
+
+
+def _panel_set(name: str) -> set[str]:
     text = (SRC / "ir-tx-knobs.ts").read_text(encoding="utf-8")
     match = re.search(
-        r"DITTO_PROTOCOLS: ReadonlySet<string> = new Set\(\[(.*?)\]\)",
-        text, re.S,
+        name + r": ReadonlySet<string> = new Set\(\[(.*?)\]\)", text, re.S
     )
-    assert match, "DITTO_PROTOCOLS moved; this test reads it by shape"
-    panel = set(re.findall(r'"([A-Z0-9]+)"', match.group(1)))
-    assert panel == set(DITTO_PROTOCOLS)
+    assert match, f"{name} moved; this test reads it by shape"
+    return set(re.findall(r'"([A-Z0-9]+)"', match.group(1)))
+
+
+def test_the_send_and_the_panel_name_the_same_protocols():
+    """The panel offers the Ditto box from ir-tx-knobs.ts; the send
+    honours the count from ir_command.py. One list, read twice, and the
+    same bit-count families."""
+    assert _panel_set("DITTO_PROTOCOLS") == set(DITTO_PROTOCOLS)
+    assert _panel_set("DITTO_BIT_FAMILIES") == set(DITTO_BIT_FAMILIES)
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,7 @@ from custom_components.hair.mint import mint_command
 from custom_components.hair.models import IRCommand, IRDevice, UnknownSignal
 from custom_components.hair.protocol_decode import try_decode_identity
 from custom_components.hair.send_plan import (
+    SPACING_BLOCK_DRIFT_US,
     build_like_send_path,
     estimate_spacing_ms,
     plausible_block_us,
@@ -444,9 +445,10 @@ class TestCommandsThroughTheEditor:
 
     @pytest.mark.asyncio
     async def test_a_row_whose_ditto_knob_is_off(self, rig):
-        """A Sony row keeps a ditto count the knob is off for. The count
-        adds nothing to its block (#356), and the length asked about is
-        still the one Save leaves in place and the send builds."""
+        """A Sony row keeps a ditto count the knob is off for. The greyed
+        box changes nothing, and the stored count is never sent (#358):
+        the block the send builds is the one a count of 0 builds, and the
+        editor agrees with it."""
         row = _sony_row(send_count=3, repeat_count=1)
         device = _device(rig, row)
         ed = _command_editor(rig, device, row)
@@ -455,7 +457,13 @@ class TestCommandsThroughTheEditor:
         ed.set_count(4)
         ed.type(300)
         await ed.save()
-        _agree(ed, row, await _command_sends(rig, device, row))
+        assert row.repeat_count == 1, "the greyed box changed nothing"
+        sent = await _command_sends(rig, device, row)
+        _agree(ed, row, sent)
+        bare = dataclasses.replace(row, repeat_count=0)
+        assert sent[1] == block_duration_us(
+            build_like_send_path(bare).get_raw_timings()
+        ), "the count added nothing to the air"
 
     @pytest.mark.asyncio
     async def test_a_typed_number_is_kept_for_the_code_as_it_is(self, rig):
@@ -516,16 +524,17 @@ class TestTheDoorWithoutTheEditor:
 
     @pytest.mark.asyncio
     async def test_a_ditto_change_from_an_api_caller_keeps_the_gap(self, rig):
-        """M2 through the door alone: Sony x3, ditto 1 to 4, the spacing
-        sent back unchanged and no length. The record stays, and the gap
-        is kept. (The block no longer moves on Sony, #356; on NEC it does,
-        and test_send_spacing_restated pins that case.)"""
-        row = _sony_row(send_count=3, repeat_count=1)
+        """M2 through the door alone: Apple x3, ditto 1 to 4, the spacing
+        sent back unchanged and no length. Apple's dittos are sent, so the
+        block moves; the record stays, and the gap is kept."""
+        row = _apple_row(send_count=3, repeat_count=1)
         device = _device(rig, row)
-        before = row.send_spacing_ms * 1000 - row.send_spacing_block_us
+        recorded = row.send_spacing_block_us
+        before = row.send_spacing_ms * 1000 - recorded
         await self._update(rig, device, row, repeat_count=4,
                            send_spacing_ms=row.send_spacing_ms)
         spacing, block = await _command_sends(rig, device, row)
+        assert abs(block - recorded) > SPACING_BLOCK_DRIFT_US, "the block moved"
         assert abs((spacing * 1000 - block) - before) <= 1_000
 
     @pytest.mark.asyncio

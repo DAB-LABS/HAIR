@@ -32,6 +32,7 @@ from custom_components.hair.mint import mint_command
 from custom_components.hair.models import IRCommand, IRDevice, UnknownSignal
 from custom_components.hair.protocol_decode import try_decode_identity
 from custom_components.hair.send_plan import (
+    SPACING_BLOCK_DRIFT_US,
     build_like_send_path,
     effective_spacing_ms,
     estimate_spacing_ms,
@@ -540,7 +541,10 @@ class TestTheRecord:
         )
 
         manager = _make_device_manager(fake_hass)
-        row = _sony_row(send_count=3, repeat_count=1)
+        # NEC, whose Ditto count is sent, so the change moves the block
+        # and the test can fail (a Sony row's count no longer reaches
+        # the air, #358, and kept nothing to check).
+        row = _nec_row(send_count=3, repeat_count=1)
         recorded = row.send_spacing_block_us
         before = _silence_ms(row)
         device = IRDevice(name="TV", emitter_entity_ids=["infrared.e"])
@@ -548,6 +552,8 @@ class TestTheRecord:
         manager._store.add_device(device)
         await manager.async_update_command(device.id, row.id, repeat_count=4)
         assert row.send_spacing_block_us == recorded
+        moved = block_duration_us(build_like_send_path(row).get_raw_timings())
+        assert abs(moved - recorded) > SPACING_BLOCK_DRIFT_US, "the block moved"
         assert abs(_silence_ms(row) - before) <= 1
 
     @staticmethod
