@@ -123,9 +123,9 @@ class TestTheDialog:
         text = _dialog()
         render = text[text.index("private _renderBody()"):]
         assert (
-            render.index("_renderPowerCard()")
-            < render.index("_renderSpeedCycleSection()")
-            < render.index("_renderConvertSection()")
+            render.index("_renderPowerRows()")
+            < render.index("_renderSpeedCycleRows()")
+            < render.index('class="group-more"')
         )
 
     def test_it_saves_all_three_settings_through_the_device_update(self):
@@ -142,9 +142,9 @@ class TestTheDialog:
 
     def test_it_says_the_speed_is_hairs_own_count(self):
         text = _dialog()
-        section = text[text.index("private _renderSpeedCycleSection()"):]
-        section = section[: section.index("</section>")]
-        assert 't("devsettings.speed_cycle_drift")' in section
+        section = text[text.index("private _renderSpeedCycleRows()"):]
+        section = section[: section.index("\n    }\n")]
+        assert 't("devsettings.speed_cycle_drift_short")' in section
         # The turn-on choice only shows when off is not a step.
         assert "this._cycleIncludesOff" in section
 

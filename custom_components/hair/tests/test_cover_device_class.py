@@ -13,7 +13,7 @@ and closed words from that. Nothing else about the cover changes.
   shows it at once. Each refuses an unknown kind and writes nothing.
 - Make a Remote and Make a Device carry it across, as they carry a
   fan's speed cycle.
-- The panel: a Cover card in each settings dialog, the rules in
+- The panel: a Cover group in each settings dialog, the rules in
   ``cover-class.ts`` (run under node), and the strings in every locale
   (Traditional Chinese has them in English until they are translated).
 """
@@ -431,8 +431,8 @@ class TestThePanel:
             "            patch.cover_device_class = coverClassForSave(this._coverClass);"
         ) in save
         body = _method(text, "private _renderBody()")
-        assert 't("devsettings.cover_title")' in body
-        assert "t(coverClassLabelKey(this._coverClass))" in body
+        assert '<div class="grp">${t("devsettings.cover_title")}</div>' in body
+        assert "renderCoverClassField(" in body
 
     def test_both_dialogs_share_the_field(self):
         for name in (DEVICE_DIALOG, REMOTE_DIALOG):
@@ -442,13 +442,14 @@ class TestThePanel:
         field = _read("ir-cover-class-field.ts")
         assert "COVER_DEVICE_CLASSES.map(" in field
         assert 't("devsettings.cover_class_label")' in field
-        assert 't("devsettings.cover_class_help")' in field
+        assert 't("devsettings.cover_class_help_short")' in field
+        assert '<div class="rowc section-cover">' in field
 
-    def test_the_remote_dialog_gets_the_card_for_a_screen(self):
+    def test_the_remote_dialog_gets_the_group_for_a_screen(self):
         text = _read(REMOTE_DIALOG)
         has = _method(text, "private get _hasCover()")
         assert 'return this.remote.device_type === "screen";' in has
-        assert 'class="card card-cover ${this._coverOpen ? "open" : ""}"' in text
+        assert '<section class="group-cover" ?hidden=${!this._hasCover}>' in text
         assert "?hidden=${!this._hasCover}" in text
         first = _method(text, "firstUpdated(): void {")
         assert "coverClassShown(this.remote.cover_device_class)" in first

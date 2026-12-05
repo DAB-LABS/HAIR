@@ -1,8 +1,9 @@
 """The panel side of a typed Remote's state source.
 
-- One Power section for every settings dialog: the Device's fields
-  moved into ir-power-source-section.ts, and both dialogs use it.
-- The Remote's settings get the Power card only for a typed Remote whose
+- One Power section for every settings dialog: the Device's source rows
+  live in ir-power-source-section.ts, its picker in ir-sensor-picker.ts,
+  and both dialogs use them.
+- The Remote's settings get the Power group only for a typed Remote whose
   type has power, and Save only with it.
 - The Remote's words say "press" where the Device's say "send".
 - Nothing copies a power source between a Device and its Remote.
@@ -51,15 +52,17 @@ class TestOnePowerSection:
     def test_the_section_owns_the_picker_and_the_rules(self):
         text = _read(POWER)
         for method in (
-            "private _renderSourceField",
-            "private _renderSourcePanel",
-            "private _pickerEvent",
+            "private _sourceGroups",
+            "private _pickSource",
             "get validationError()",
             "patch(): PowerSource",
-            "get summary(): string",
         ):
             assert method in text, method
         assert '@customElement("ir-power-source-section")' in text
+        assert "<ir-sensor-picker" in text
+        picker = _read("ir-sensor-picker.ts")
+        for method in ("private _renderField", "private _renderPanel", "private _pickerEvent"):
+            assert method in picker, method
 
     def test_the_dialogs_save_through_it(self):
         device = _method(_read(DEVICE), "private async _save")
@@ -67,26 +70,25 @@ class TestOnePowerSection:
         remote = _method(_read(REMOTE), "private async _save")
         assert "this.api.setTriggerRemotePower(this.remote.id, power.patch())" in remote
 
-    def test_the_section_inherits_the_accent(self):
-        """The element takes the card rules but not the :host accent, so
-        the dialog's light or dark value reaches it."""
-        text = _read(POWER)
-        assert "settingsSectionStyles," in text
-        assert "sectionAccentHost" not in text
-        for name in (DEVICE, REMOTE):
-            assert "sectionAccentHost," in _read(name), name
+    def test_the_section_takes_the_dialogs_rows(self):
+        """The element's rows are the dialog's: the same shared styles,
+        and no accent anywhere."""
+        for name in (POWER, DEVICE, REMOTE, "ir-sensor-picker.ts"):
+            text = _read(name)
+            assert "settingsSectionStyles," in text, name
+            assert "sectionAccentHost" not in text, name
 
 
 class TestTheRemotesDialog:
-    def test_the_power_card_shows_for_a_remote_that_can_use_it(self):
+    def test_the_power_group_shows_for_a_remote_that_can_use_it(self):
         text = _read(REMOTE)
         assert "return this.remote.power_eligible === true;" in _method(
             text, "private get _hasPower()"
         )
-        assert 'class="card card-power ${this._powerOpen ? "open" : ""}"' in text
+        assert '<section class="group-power" ?hidden=${!this._hasPower}>' in text
         assert "?hidden=${!this._hasPower}" in text
 
-    def test_save_comes_with_the_power_or_the_cover_card(self):
+    def test_save_comes_with_the_power_or_the_cover_group(self):
         text = _read(REMOTE)
         footer = text[text.index('<div class="dialog-actions">'):]
         footer = footer[: footer.index("</ha-dialog>")]
@@ -98,12 +100,8 @@ class TestTheRemotesDialog:
     def test_its_words_are_the_remotes(self):
         assert "                                  forRemote\n" in _read(REMOTE)
         text = _read(POWER)
-        for key in (
-            "devsettings.power_intro_remote",
-            "devsettings.settle_help_remote",
-            "devsettings.sum_power_none_remote",
-        ):
-            assert f'"{key}"' in text, key
+        assert '"devsettings.power_source_none_help_remote"' in text
+        assert '"devsettings.power_source_none_help"' in text
 
     def test_a_save_refreshes_the_remotes(self):
         assert 'new CustomEvent("remote-power-changed", {' in _read(REMOTE)

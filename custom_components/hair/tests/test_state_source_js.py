@@ -1,4 +1,4 @@
-"""The device settings dialog's state source picker (GH #232).
+"""The settings dialogs' Power state picker (GH #232).
 
 The rules live in ``state-source.ts``: which entities the picker
 offers and in which group, what a search leaves, how long the settle
@@ -7,7 +7,8 @@ and what a save sends. This transpiles it
 with the repo's own TypeScript and runs it under node, in the house
 pattern of ``test_speed_cycle_settings_js.py``. The dialog is a lit
 component node cannot render, so its wiring is checked by reading the
-source.
+source: the source rows in ``ir-power-source-section.ts`` and the picker
+they share with the room sensors in ``ir-sensor-picker.ts``.
 
 The node half is SKIPPED when the frontend toolchain is not installed;
 the source half always runs.
@@ -153,7 +154,7 @@ for (const [query, current] of [
 ]) {
     search[`${query}|${current}`] = ids(filterSourceGroups(all, query, current));
 }
-const same = filterSourceGroups(all, "", null) === all;
+const same = JSON.stringify(filterSourceGroups(all, "", null)) === JSON.stringify(all);
 const twins = ids(stateSourceCandidates({
     "binary_sensor.b": st("TV"), "binary_sensor.a": st("TV"),
 }, {}, null));
@@ -198,16 +199,20 @@ def _device_dialog() -> str:
     return (SRC / "ir-device-settings-dialog.ts").read_text(encoding="utf-8")
 
 
+def _picker() -> str:
+    return (SRC / "ir-sensor-picker.ts").read_text(encoding="utf-8")
+
+
 def _panel() -> str:
-    text = _dialog()
-    body = text[text.index("private _renderSourcePanel"):]
+    text = _picker()
+    body = text[text.index("private _renderPanel"):]
     return body[: body.index("\n    }\n")]
 
 
 def _power_section() -> str:
     text = _dialog()
-    body = text[text.index("private _renderPowerSection()"):]
-    return body[: body.index("private _renderSourceField")]
+    body = text[text.index("    render() {"):]
+    return body[: body.index("\n    }\n")]
 
 
 POWER = ["sensor.amp_watts", "sensor.heater_kw", "sensor.tv_plug_power"]
@@ -443,19 +448,20 @@ class TestTheDialog:
         groups = groups[: groups.index("\n    }\n")]
         assert "stateSourceCandidates(" in groups
         assert "this.hass?.entities" in groups
-        assert "this._sourceGroups()" in _power_section()
+        assert 't("devsettings.power_group_label"), items: groups.power' in groups
+        assert "items: groups.onOff" in groups
+        assert ".groups=${this._sourceGroups()}" in _power_section()
         assert "_candidateSensors" not in text
 
     def test_the_search_filters_the_list(self):
-        section = _power_section()
-        assert "<select" not in section
-        call = section[section.index("filterSourceGroups("):]
-        call = re.sub(r"\s+", "", call[: call.index(");")])
-        assert call == (
-            "filterSourceGroups(groups,this._picker.query,"
-            "this._sensorChoice||null,"
-        )
+        assert "<select" not in _power_section()
+        picker = _picker()
+        shown = picker[picker.index("private _shown("):]
+        shown = re.sub(r"\s+", "", shown[: shown.index("\n    }\n")])
+        assert "constcurrent=keep?this.value||null:null;" in shown
+        assert "filterCandidates(g.items,query,current)" in shown
         panel = _panel()
+        assert "this._shown(this._picker.query, true)" in panel
         assert 'class="source-search"' in panel
         assert 't("devsettings.source_search")' in panel
         assert 't("devsettings.source_no_match")' in panel
@@ -464,27 +470,28 @@ class TestTheDialog:
         panel = _panel()
         search = panel.index('class="source-search"')
         none = panel.index('t("devsettings.sensor_none")')
-        power = panel.index('t("devsettings.power_group_label")')
-        on_off = panel.index('t("devsettings.onoff_group_label")')
-        hint = panel.index('t("devsettings.onoff_group_hint")')
-        assert search < none < power < on_off < hint
-        assert "shown.power.map(" in panel[power:on_off]
-        assert "shown.onOff.map(" in panel[on_off:]
+        groups = panel.index("this.groups.map(")
+        assert search < none < groups
+        section = _dialog()
+        groups = section[section.index("private _sourceGroups"):]
+        assert groups.index('t("devsettings.power_group_label")') < groups.index(
+            't("devsettings.onoff_group_label")'
+        ) < groups.index('t("devsettings.onoff_group_hint")')
 
     def test_a_heading_shows_only_over_rows(self):
         panel = _panel()
-        assert "${shown.power.length\n" in panel
-        assert "${shown.onOff.length\n" in panel
+        assert "if (!items.length) return \"\";" in panel
+        assert "if (!group.label) {" in panel
 
     def test_rows_take_the_capture_switch_shape(self):
-        text = _dialog()
-        row = text[text.index("private _renderSourceRow"):]
+        text = _picker()
+        row = text[text.index("private _renderRow"):]
         row = row[: row.index("\n    }\n")]
         assert 'role="option"' in row
         assert "aria-selected=" in row
-        assert "this._renderSourceDot(entityId)" in row
+        assert "this._renderDot(entityId)" in row
         assert 'class="iname"' in row and 'class="iid"' in row
-        dot = text[text.index("private _renderSourceDot"):]
+        dot = text[text.index("private _renderDot"):]
         dot = dot[: dot.index("\n    }\n")]
         # Dull in the list, bright on the closed field (chip and dot
         # audit, owner 2026-11-14 19:15 PT).
@@ -493,18 +500,19 @@ class TestTheDialog:
 
     def test_the_wattage_fields_hide_for_an_on_off_source(self):
         section = _power_section()
-        grid = section.index('class="pair-grid field"')
-        gate = section.rindex("${sensorPicked", 0, grid)
-        assert section[gate:grid].startswith("${sensorPicked && !onOff")
+        rows = section.index('t("devsettings.off_below_row")')
+        gate = section.rindex("${id", 0, rows)
+        assert section[gate:rows].startswith("${id && !onOff")
 
-    def test_the_readout_and_settle_stay_with_their_on_off_text(self):
+    def test_the_reading_sits_beside_the_picker(self):
         section = _power_section()
-        assert "this._renderLiveReadout(liveState, onOff)" in section
-        assert '"devsettings.onoff_explainer"' in section
-        assert '"devsettings.power_explainer"' in section
-        assert '"devsettings.settle_help_onoff"' in section
-        assert '"devsettings.settle_help_onoff_remote"' in section
-        assert '"devsettings.settle_help"' in section
+        assert "readoutText(this.hass?.states?.[id], onOff)" in section
+        assert section.index("<ir-sensor-picker") < section.index("readoutText(")
+        text = _dialog()
+        readout = text[text.index("export function readoutText"):]
+        readout = readout[: readout.index("\n}\n")]
+        assert 't("devsettings.readout_state", { value: state.state })' in readout
+        assert 't("devsettings.readout_unavailable")' in readout
 
     def test_validation_skips_the_thresholds_for_an_on_off_source(self):
         text = _dialog()
@@ -527,7 +535,7 @@ class TestTheDialog:
         assert "value === settleDefaultFor(this._sensorChoice)" in save
         assert "DEFAULT_SETTLE_S" not in text
         assert "String(settleDefaultFor(source.power_sensor_entity_id))" in text
-        assert "max=${settleCapFor(this._sensorChoice)}" in _power_section()
+        assert "max=${settleCapFor(id)}" in _power_section()
 
     def test_the_save_uses_the_shared_patch(self):
         text = _dialog()

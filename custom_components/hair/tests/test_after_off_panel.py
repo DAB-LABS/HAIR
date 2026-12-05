@@ -1,13 +1,13 @@
-"""The Power card's "Confirm off" group: the after-off command.
+"""The Power group's "Confirm off" row: the after-off command.
 
-One sentence in line with its checkbox, "Send [command] [seconds]
+One sentence after its checkbox, "Send [command] [seconds]
 seconds after Off", both dropdowns: "Off" (what the device sends for
 off) first and pre-selected, then every other command, the device's own
 off left out so Off never shows twice; and the wait from a fixed list
 with 1 second pre-selected. The dropdowns are greyed while the box is unticked. The
 sentence is one translated template with two placeholders, so each
-locale puts them where its grammar wants them. Under it: the help line,
-a line when a Remote is pinned to the Device (relayed presses go out
+locale puts them where its grammar wants them. Under it: a line when a
+Remote is pinned to the Device (relayed presses go out
 once, as heard; nothing is greyed for a pin), and a line when a picked
 command is gone.
 
@@ -190,32 +190,33 @@ def _method(text: str, name: str) -> str:
     return " ".join(text[start:end].split())
 
 
-def test_the_group_sits_between_turns_on_and_power_state():
-    card = _method(DIALOG.read_text(encoding="utf-8"), "private _renderPowerCard()")
+def test_the_row_sits_between_the_power_button_rows_and_the_source():
+    rows = _method(DIALOG.read_text(encoding="utf-8"), "private _renderPowerRows()")
     order = [
-        't("devsettings.power_group_turns_on")',
+        't("devsettings.power_toggles_row")',
+        't("devsettings.wake_with_on_row")',
         "this._renderAfterOff()",
-        't("devsettings.power_group_state")',
         "<ir-power-source-section",
     ]
-    positions = [card.index(piece) for piece in order]
+    positions = [rows.index(piece) for piece in order]
     assert positions == sorted(positions)
 
 
-def test_the_sentence_is_in_line_with_the_checkbox_and_the_lines_follow():
+def test_the_sentence_follows_the_checkbox_and_the_lines_follow():
     group = _method(DIALOG.read_text(encoding="utf-8"), "private _renderAfterOff()")
     order = [
+        '<label class="lab" for="after-off"',
         't("devsettings.power_group_confirm_off")',
-        '<label class="check-row after-off-row">',
+        'id="after-off"',
         'class="after-off"',
         'sentenceParts(t("devsettings.after_off_sentence"))',
-        "</label>",
-        't("devsettings.after_off_help")',
         't("devsettings.after_off_pinned")',
         't("devsettings.after_off_gone")',
     ]
     positions = [group.index(piece) for piece in order]
     assert positions == sorted(positions)
+    # One line of help at most: the old "pressed twice" line is gone.
+    assert "after_off_help" not in group
     assert "command: this._renderAfterOffCommand()" in group
     assert "seconds: this._renderAfterOffGap()" in group
 

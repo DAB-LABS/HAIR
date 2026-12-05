@@ -168,13 +168,56 @@ export function filterSourceGroups(
     query: string,
     current: string | null,
 ): SourceGroups {
+    return {
+        power: filterCandidates(groups.power, query, current),
+        onOff: filterCandidates(groups.onOff, query, current),
+    };
+}
+
+/** One list narrowed to a search, by the rule filterSourceGroups
+ * follows: any picker's groups are filtered this way. */
+export function filterCandidates(
+    list: SourceCandidate[],
+    query: string,
+    current: string | null,
+): SourceCandidate[] {
     const q = query.trim().toLocaleLowerCase();
-    if (!q) return groups;
-    const keep = (c: SourceCandidate) =>
-        c.entityId === current ||
-        c.name.toLocaleLowerCase().includes(q) ||
-        c.entityId.toLocaleLowerCase().includes(q);
-    return { power: groups.power.filter(keep), onOff: groups.onOff.filter(keep) };
+    if (!q) return list;
+    return list.filter(
+        (c) =>
+            c.entityId === current ||
+            c.name.toLocaleLowerCase().includes(q) ||
+            c.entityId.toLocaleLowerCase().includes(q),
+    );
+}
+
+/**
+ * The sensors of one device class a room-sensor picker offers, sorted
+ * by name: the `sensor.` entities whose device_class matches. The saved
+ * sensor always stays selectable, so reopening the dialog never drops
+ * it.
+ */
+export function sensorsOfClass(
+    states: Record<string, SourceStateShape>,
+    deviceClass: string,
+    current: string | null,
+): SourceCandidate[] {
+    const out: SourceCandidate[] = [];
+    for (const [entityId, st] of Object.entries(states)) {
+        if (!entityId.startsWith("sensor.")) continue;
+        if (st.attributes.device_class !== deviceClass) continue;
+        out.push({ entityId, name: st.attributes.friendly_name ?? entityId });
+    }
+    if (current && !out.some((c) => c.entityId === current)) {
+        out.push({
+            entityId: current,
+            name: states[current]?.attributes.friendly_name ?? current,
+        });
+    }
+    out.sort(
+        (a, b) => a.name.localeCompare(b.name) || a.entityId.localeCompare(b.entityId),
+    );
+    return out;
 }
 
 /** The four power fields a save sends for the chosen source. */
@@ -252,11 +295,13 @@ export interface PickerStep {
 /** The options in the list, in order: None, the power sensors, then the
  * on/off entities. */
 export function pickerOptions(shown: SourceGroups): string[] {
-    return [
-        "",
-        ...shown.power.map((c) => c.entityId),
-        ...shown.onOff.map((c) => c.entityId),
-    ];
+    return pickerOptionsOf([shown.power, shown.onOff]);
+}
+
+/** The options of any picker's list, in order: None, then each group's
+ * entities in turn. */
+export function pickerOptionsOf(groups: readonly SourceCandidate[][]): string[] {
+    return ["", ...groups.flatMap((group) => group.map((c) => c.entityId))];
 }
 
 /** The keys that open the closed field. */
