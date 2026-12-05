@@ -36,6 +36,10 @@
 #     RF receiver, and a 433.92 MHz send from this board was heard whole by
 #     another receiver. IR send was not part of this run. Rolling codes are
 #     heard, never sent.
+#   - No IR hold receiver here: the four channels already use all 512 RMT
+#     symbols, and making room means cutting the IR receiver to 256 (long
+#     air-conditioner presses are cut) or dropping an RF channel. For holds,
+#     use athom-rf-ir-remote-minimal.yaml.
 #   - BLE proxy, climate IR, and improv are included. Remove any sections
 #     you do not need.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
