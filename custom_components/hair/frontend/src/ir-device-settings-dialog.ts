@@ -21,11 +21,12 @@
  * screen (its kind of cover, GH #313), and `[]` for everything else
  * (other) -- a matrix AC device gets both power and climate.
  *
- * Each section is a card that opens (settings-section-styles.ts holds
- * the rule and the one accent): its name over a one-line summary of
- * what is set. The first card a device gets opens with the dialog,
- * and so does one holding a validation problem, whose summary then
- * says the problem. Make a Remote is a card with its button on it.
+ * The sections are one plain list (settings-section-styles.ts holds
+ * the rule): a grey heading per group, then one row per setting, its
+ * label on the left and its control on the right. Nothing folds, so
+ * every setting a device has is on screen, and a validation problem
+ * shows under the row it is about. Make a Remote is the last group's
+ * row, with its button.
  *
  * STRINGS: commit 5 shipped every user-facing string here as a plain
  * English literal rather than routing through t()/en.json, since
@@ -46,13 +47,15 @@
  * dialog's content is swapped wholesale mid-transition instead of
  * toggled with `?hidden`.
  *
- * THE POWER SECTION'S FIELDS (the state source picker, the readout,
- * the thresholds and the settle time) are ir-power-source-section.ts,
- * which the Remote settings dialog uses too; this dialog adds the
- * matrix Power button tick above them. The climate pickers are plain
- * <select>s, filtering on device_class "temperature" or "humidity"
- * (see _candidatesByDeviceClass); a stored sensor the filter no longer
- * matches is still offered, so it is never lost.
+ * THE POWER GROUP'S SOURCE ROWS (the Power source picker and its
+ * reading, the thresholds and the Power settle time) are
+ * ir-power-source-section.ts, which the Remote settings dialog uses
+ * too; this dialog adds the matrix Power button rows and Confirm off
+ * above them. The room sensors use the same picker
+ * (ir-sensor-picker.ts), offering the sensors whose device_class is
+ * "temperature" or "humidity" (state-source.ts sensorsOfClass); a
+ * stored sensor the filter no longer matches is still offered, so it
+ * is never lost.
  */
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "./decorators.js";
@@ -88,23 +91,15 @@ import {
     hasSpeedCycle,
     speedStepsForSave,
 } from "./speed-cycle-settings.js";
-import {
-    sectionAccentHost,
-    settingsSectionStyles,
-} from "./settings-section-styles.js";
+import { settingsSectionStyles } from "./settings-section-styles.js";
 import {
     type IrPowerSourceSection,
-    renderLiveReadout,
+    renderReadout,
 } from "./ir-power-source-section.js";
+import "./ir-sensor-picker.js";
+import { sensorsOfClass, type SourceStateShape } from "./state-source.js";
 
 export type SettingsSectionId = "power" | "climate" | "speed_cycle" | "cover";
-
-/** The cards that open, in the order they are drawn
- * (settings-section-styles.ts): where the state comes from, how the
- * device is driven, what kind of cover it is, then other remotes. Make a Remote, an action,
- * follows them and does not open. */
-type CardKey = SettingsSectionId | "relay";
-const CARD_ORDER: readonly CardKey[] = ["power", "climate", "speed_cycle", "cover", "relay"];
 
 const POWER_ELIGIBLE_TYPES: ReadonlySet<DeviceTypeId> = new Set([
     "ac",
@@ -140,23 +135,6 @@ export function settingsSections(
         sections.push("cover");
     }
     return sections;
-}
-
-interface SensorCandidate {
-    entityId: string;
-    name: string;
-}
-
-/** Sensor "attributes" shape read by _candidatesByDeviceClass
- * (climate); the state source's picker reads the same shape through
- * state-source.ts. */
-interface SensorStateShape {
-    state?: string;
-    attributes: {
-        friendly_name?: string;
-        device_class?: string;
-        unit_of_measurement?: string;
-    };
 }
 
 @customElement("ir-device-settings-dialog")
@@ -195,13 +173,6 @@ export class IrDeviceSettingsDialog extends LitElement {
     @state() private _modes: Record<string, PinMode> = {};
     @state() private _busy = false;
     @state() private _error: string | null = null;
-    /** The cards that are open. Any number can be; Save saves every
-     * section, open or not. */
-    @state() private _open: ReadonlySet<CardKey> = new Set();
-
-    updated(): void {
-        this.toggleAttribute("dark", Boolean(this.hass?.themes?.darkMode));
-    }
 
     firstUpdated(): void {
         this._powerToggles = this.device.power_toggles === true;
@@ -228,80 +199,41 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._cycleTurnOn =
             config?.speed_cycle_turn_on === "speed_1" ? "speed_1" : "resume";
         this._coverClass = coverClassShown(config?.cover_device_class);
-        // The first card opens, and so does one holding a problem.
-        const first = CARD_ORDER.find((key) => this._cardShows(key));
-        const problem = this._problemCard();
-        this._open = new Set(
-            [first, problem].filter((key): key is CardKey => !!key),
-        );
     }
 
-    /** Whether a card is drawn for this device at all. */
-    private _cardShows(key: CardKey): boolean {
+    /** Whether a group is drawn for this device at all. */
+    private _shows(key: SettingsSectionId | "relay"): boolean {
         if (key === "relay") return this._showsRelay();
         return settingsSections(this.device).includes(key);
     }
 
-    /** The card whose fields hold the validation problem, if any. */
-    private _problemCard(): CardKey | null {
-        if (!this._validationError) return null;
+    /** The sensors of one device class a room-sensor picker offers
+     * (climate-sensors.md): device_class only, no unit-based fallback,
+     * since temperature and humidity sensors reliably declare it. */
+    private _sensorsOfClass(deviceClass: string, current: string | null) {
+        return sensorsOfClass(
+            (this.hass?.states ?? {}) as Record<string, SourceStateShape>,
+            deviceClass,
+            current,
+        );
+    }
+
+    /** The speed cycle's problem, shown under its Speeds row. */
+    private get _speedError(): string | null {
         return settingsSections(this.device).includes("speed_cycle") &&
             Number.isNaN(speedStepsForSave(this._speedSteps))
-            ? "speed_cycle"
-            : "power";
-    }
-
-    private _toggleCard(key: CardKey): void {
-        const open = new Set(this._open);
-        if (open.has(key)) open.delete(key);
-        else open.add(key);
-        this._open = open;
-    }
-
-    /** Climate's picker filter (climate-sensors.md): device_class
-     * only, no unit-based fallback -- temperature/humidity sensors
-     * reliably declare device_class, unlike the power-ish sensors the
-     * method above has to guess at from W/kW when it's missing. Same
-     * "keep the currently-configured one selectable" safety net. */
-    private _candidatesByDeviceClass(
-        deviceClass: string,
-        current: string | null,
-    ): SensorCandidate[] {
-        const states = (this.hass?.states ?? {}) as Record<
-            string,
-            SensorStateShape
-        >;
-        const out: SensorCandidate[] = [];
-        for (const [entityId, st] of Object.entries(states)) {
-            if (!entityId.startsWith("sensor.")) continue;
-            if (st.attributes.device_class !== deviceClass) continue;
-            out.push({
-                entityId,
-                name: st.attributes.friendly_name ?? entityId,
-            });
-        }
-        if (current && !out.some((c) => c.entityId === current)) {
-            out.push({
-                entityId: current,
-                name: states[current]?.attributes.friendly_name ?? current,
-            });
-        }
-        out.sort((a, b) => a.name.localeCompare(b.name));
-        return out;
+            ? t("devsettings.validation_speed_steps")
+            : null;
     }
 
     private get _validationError(): string | null {
-        if (
-            settingsSections(this.device).includes("speed_cycle") &&
-            Number.isNaN(speedStepsForSave(this._speedSteps))
-        ) {
-            return t("devsettings.validation_speed_steps");
-        }
+        const speed = this._speedError;
+        if (speed) return speed;
         if (!settingsSections(this.device).includes("power")) return null;
         return this._power?.validationError ?? null;
     }
 
-    /** The Power card's fields (ir-power-source-section.ts). */
+    /** The Power group's source rows (ir-power-source-section.ts). */
     private get _power(): IrPowerSourceSection | null {
         return this.renderRoot?.querySelector("ir-power-source-section") ?? null;
     }
@@ -354,14 +286,6 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._close();
     }
 
-    private _onTemperatureChoiceChanged(e: Event): void {
-        this._temperatureChoice = (e.target as HTMLSelectElement).value;
-    }
-
-    private _onHumidityChoiceChanged(e: Event): void {
-        this._humidityChoice = (e.target as HTMLSelectElement).value;
-    }
-
     /** The Remotes this device is pinned to (GH #183). */
     private _pinningRemotes(): TriggerRemoteInfo[] {
         return this.triggerRemotes.filter((r) =>
@@ -378,7 +302,7 @@ export class IrDeviceSettingsDialog extends LitElement {
             : this.device.power_is_toggle === true;
     }
 
-    /** Whether the pins section shows: some Remote pins this device
+    /** Whether the pinned remotes group shows: some Remote pins this device
      * (GH #294; it showed only on toggle-power devices before). Outside
      * the settingsSections() list on purpose: it reads Remotes, and the
      * gear no longer depends on sections. */
@@ -489,39 +413,50 @@ export class IrDeviceSettingsDialog extends LitElement {
             <div ?hidden=${!this._error}>
                 <ha-alert alert-type="error">${this._error}</ha-alert>
             </div>
-            ${this._renderCard(
-                "power",
-                t("devsettings.power_title"),
-                this._powerSummary(),
-                this._renderPowerCard(),
-            )}
-            ${this._renderCard(
-                "climate",
-                t("devsettings.climate_section_label"),
-                this._climateSummary(),
-                this._renderClimateSection(),
-            )}
-            ${this._renderCard(
-                "speed_cycle",
-                t("devsettings.speed_cycle_section_label"),
-                this._speedCycleSummary(),
-                this._renderSpeedCycleSection(),
-            )}
-            ${this._renderCard(
-                "cover",
-                t("devsettings.cover_title"),
-                t(coverClassLabelKey(this._coverClass)),
-                this._renderCoverSection(),
-            )}
-            ${this._renderCard(
-                "relay",
-                t("devsettings.relay_section_label"),
-                this._pinningRemotes()
-                    .map((remote) => remote.name)
-                    .join(", "),
-                this._renderRelaySection(),
-            )}
-            ${this._renderConvertSection()}
+            <div class="list">
+                <section class="group-power" ?hidden=${!this._shows("power")}>
+                    <div class="grp">${t("devsettings.power_title")}</div>
+                    ${this._renderPowerRows()}
+                </section>
+                <section class="group-climate" ?hidden=${!this._shows("climate")}>
+                    <div class="grp">${t("devsettings.room_sensors_label")}</div>
+                    ${this._renderClimateRows()}
+                </section>
+                <section
+                    class="group-speed-cycle"
+                    ?hidden=${!this._shows("speed_cycle")}
+                >
+                    <div class="grp">${t("devsettings.speed_cycle_section_label")}</div>
+                    ${this._renderSpeedCycleRows()}
+                </section>
+                <section class="group-cover" ?hidden=${!this._shows("cover")}>
+                    <div class="grp">${t("devsettings.cover_title")}</div>
+                    ${renderCoverClassField(
+                        this._coverClass,
+                        this._busy,
+                        (kind) => (this._coverClass = kind),
+                    )}
+                </section>
+                <section class="group-relay" ?hidden=${!this._shows("relay")}>
+                    <div class="grp">${t("devsettings.relay_section_label")}</div>
+                    ${this._renderRelayRows()}
+                </section>
+                <section class="group-more">
+                    <div class="grp">${t("devsettings.more_label")}</div>
+                    <div class="rowc section-convert">
+                        <span class="lab">${t("devsettings.make_remote_source")}</span>
+                        <span class="val">
+                            <button
+                                class="action-btn convert-btn"
+                                @click=${this._requestMakeRemote}
+                            >
+                                ${t("devsettings.make_remote_title")}
+                            </button>
+                            <span class="now">${t("devsettings.make_remote_text")}</span>
+                        </span>
+                    </div>
+                </section>
+            </div>
             <div class="dialog-actions">
                 <button
                     class="action-btn delete-btn"
@@ -549,103 +484,68 @@ export class IrDeviceSettingsDialog extends LitElement {
         `;
     }
 
-    /** "Make a Remote" mirror-door row (s10, s10's .sd-section.convert):
-     *  wired since signpost 3 Track 3.5 (owner-directed 2026-08-15) to
-     *  hair/device/make-remote via ir-device-list.ts's
-     *  <ir-promote-remote-dialog> (sourceDeviceId mode) -- the gap
-     *  flagged at the Track 3.4 checkpoint (Track 2.2 covered
-     *  Sniffer/Clipper/Plucker/Closet-wig sources but never a live
-     *  Device's own commands) is now closed. This dialog only asks
-     *  for the mint (_requestMakeRemote) and gets out of the way, same
-     *  dual-entry shape as Duplicate/Delete above. */
-    private _renderConvertSection() {
-        return html`
-            <div class="card card-action section-convert">
-                <div class="card-row">
-                    <div class="card-text">
-                        <h3 class="card-heading card-title">
-                            ${t("devsettings.make_remote_title")}
-                        </h3>
-                        <span class="card-sum">
-                            ${t("devsettings.make_remote_desc")}
-                        </span>
-                    </div>
-                    <button
-                        class="action-btn convert-btn card-action-btn"
-                        @click=${this._requestMakeRemote}
-                    >
-                        ${t("devsettings.make_remote_btn")}
-                    </button>
-                </div>
-            </div>
-        `;
-    }
-
-    /** Whether the "wake with On" tick shows (GH #323): a matrix with its
+    /** Whether the "wake with On" row shows (GH #323): a matrix with its
      * own "on" code, and not while the one-Power-button tick is on,
      * whose path already sends its power code first. */
     private _showsWakeWithOn(): boolean {
         return this.device.matrix?.has_on === true && !this._powerToggles;
     }
 
-    /** The Power card's body, in two groups. "How the unit turns on":
-     * a matrix Device's Power button tick and, when its file has an
-     * "on" code, the wake tick. "Power state": the source and what is
-     * read from it, which every settings dialog with a Power section
-     * shares (ir-power-source-section.ts). A device with nothing in the
-     * first group (no matrix) shows the source alone, as before, with
-     * no group headings. */
-    private _renderPowerCard() {
-        const turnsOn = Boolean(this.device.matrix);
+    /** A row whose value is a checkbox and the grey words after it. The
+     * row label and the words both label the box. */
+    private _tickRow(
+        id: string,
+        label: string,
+        words: string,
+        checked: boolean,
+        onChange: (checked: boolean) => void,
+    ) {
         return html`
-            ${turnsOn
-                ? html`
-                      <section class="settings-section section-power power-group">
-                          <h4 class="power-group-head">
-                              ${t("devsettings.power_group_turns_on")}
-                          </h4>
-                          <label class="check-row">
-                              <input
-                                  type="checkbox"
-                                  .checked=${this._powerToggles}
-                                  @change=${(e: Event) =>
-                                      (this._powerToggles = (
-                                          e.target as HTMLInputElement
-                                      ).checked)}
-                                  ?disabled=${this._busy}
-                              />
-                              <span>${t("devsettings.power_toggles_label")}</span>
-                          </label>
-                          <p class="section-explainer">
-                              ${t("devsettings.power_toggles_help")}
-                          </p>
-                          ${this._showsWakeWithOn()
-                              ? html`
-                                    <label class="check-row">
-                                        <input
-                                            type="checkbox"
-                                            class="wake-with-on"
-                                            .checked=${this._wakeWithOn}
-                                            @change=${(e: Event) =>
-                                                (this._wakeWithOn = (
-                                                    e.target as HTMLInputElement
-                                                ).checked)}
-                                            ?disabled=${this._busy}
-                                        />
-                                        <span>${t("devsettings.wake_with_on_label")}</span>
-                                    </label>
-                                    <p class="section-explainer">
-                                        ${t("devsettings.wake_with_on_help")}
-                                    </p>
-                                `
-                              : ""}
-                      </section>
-                  `
+            <div class="rowc">
+                <label class="lab" for=${id}>${label}</label>
+                <span class="val">
+                    <label class="tick">
+                        <input
+                            id=${id}
+                            class=${id}
+                            type="checkbox"
+                            .checked=${checked}
+                            @change=${(e: Event) =>
+                                onChange((e.target as HTMLInputElement).checked)}
+                            ?disabled=${this._busy}
+                        />
+                        ${words ? html`<span class="now">${words}</span>` : ""}
+                    </label>
+                </span>
+            </div>
+        `;
+    }
+
+    /** The Power group: a matrix Device's Power button rows (one Power
+     * button and, when its file has an "on" code, wake with On), then
+     * Confirm off, then the source rows every settings dialog with a
+     * Power group shares (ir-power-source-section.ts). */
+    private _renderPowerRows() {
+        return html`
+            ${this.device.matrix
+                ? this._tickRow(
+                      "power-toggles",
+                      t("devsettings.power_toggles_row"),
+                      t("devsettings.power_toggles_text"),
+                      this._powerToggles,
+                      (on) => (this._powerToggles = on),
+                  )
+                : ""}
+            ${this._showsWakeWithOn()
+                ? this._tickRow(
+                      "wake-with-on",
+                      t("devsettings.wake_with_on_row"),
+                      t("devsettings.wake_with_on_text"),
+                      this._wakeWithOn,
+                      (on) => (this._wakeWithOn = on),
+                  )
                 : ""}
             ${this._renderAfterOff()}
-            <h4 class="power-group-head power-group-divided">
-                ${t("devsettings.power_group_state")}
-            </h4>
             <ir-power-source-section
                 .hass=${this.hass}
                 .source=${this.device}
@@ -655,13 +555,13 @@ export class IrDeviceSettingsDialog extends LitElement {
         `;
     }
 
-    /** How the unit turns off: the after-off command, as one sentence
-     * in line with its checkbox, "Send [command] [seconds] seconds after
-     * Off". The sentence is one translated template, so each locale puts
-     * the two dropdowns where its grammar wants them; they are greyed
-     * while the box is unticked. A Device's setting, so it is never
-     * greyed for a pinned Remote; presses a pinned Remote relays are sent
-     * once, as heard, and the line under it says so. */
+    /** Confirm off: the after-off command, as one sentence after its
+     * checkbox, "Send [command] [seconds] seconds after Off". The
+     * sentence is one translated template, so each locale puts the two
+     * dropdowns where its grammar wants them; they are greyed while the
+     * box is unticked. A Device's setting, so it is never greyed for a
+     * pinned Remote; presses a pinned Remote relays are sent once, as
+     * heard, and the line under it says so. */
     private _renderAfterOff() {
         const pinned = this._pinningRemotes().length > 0;
         const gone =
@@ -671,12 +571,13 @@ export class IrDeviceSettingsDialog extends LitElement {
             seconds: this._renderAfterOffGap(),
         };
         return html`
-            <section class="settings-section section-power power-group after-off-group">
-                <h4 class="power-group-head">
-                    ${t("devsettings.power_group_confirm_off")}
-                </h4>
-                <label class="check-row after-off-row">
+            <div class="rowc after-off-row">
+                <label class="lab" for="after-off"
+                    >${t("devsettings.power_group_confirm_off")}</label
+                >
+                <span class="val after-off-sentence">
                     <input
+                        id="after-off"
                         type="checkbox"
                         class="after-off"
                         .checked=${this._afterOff}
@@ -684,26 +585,23 @@ export class IrDeviceSettingsDialog extends LitElement {
                             (this._afterOff = (e.target as HTMLInputElement).checked)}
                         ?disabled=${this._busy}
                     />
-                    <span class="after-off-sentence">
-                        ${sentenceParts(t("devsettings.after_off_sentence")).map((part) =>
-                            "slot" in part
-                                ? (slots[part.slot] ?? "")
-                                : html`<span>${part.text}</span>`,
-                        )}
-                    </span>
-                </label>
-                <p class="section-explainer">${t("devsettings.after_off_help")}</p>
+                    ${sentenceParts(t("devsettings.after_off_sentence")).map((part) =>
+                        "slot" in part
+                            ? (slots[part.slot] ?? "")
+                            : html`<span>${part.text}</span>`,
+                    )}
+                </span>
                 ${pinned
-                    ? html`<p class="section-explainer after-off-pinned">
+                    ? html`<p class="help after-off-pinned">
                           ${t("devsettings.after_off_pinned")}
                       </p>`
                     : ""}
                 ${gone
-                    ? html`<p class="section-explainer after-off-gone">
+                    ? html`<p class="help after-off-gone">
                           ${t("devsettings.after_off_gone")}
                       </p>`
                     : ""}
-            </section>
+            </div>
         `;
     }
 
@@ -723,6 +621,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         return html`<span class="select-wrap after-off-select">
             <select
                 class="after-off-command"
+                aria-label=${t("devsettings.power_group_confirm_off")}
                 .value=${this._afterOffCommand}
                 @change=${(e: Event) =>
                     (this._afterOffCommand = (e.target as HTMLSelectElement).value)}
@@ -753,6 +652,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         return html`<span class="select-wrap after-off-select">
             <select
                 class="after-off-gap"
+                aria-label=${t("devsettings.power_group_confirm_off")}
                 .value=${String(this._afterOffGapMs)}
                 @change=${(e: Event) =>
                     (this._afterOffGapMs = Number(
@@ -773,167 +673,83 @@ export class IrDeviceSettingsDialog extends LitElement {
         </span>`;
     }
 
-    /**
-     * One card (settings-section-styles.ts): a heading button with the
-     * section's name over its summary, and the section's fields under
-     * it while open. A card this device does not get stays in the DOM,
-     * hidden, like every other part of this dialog; so do a closed
-     * card's fields, so the state source picker keeps its elements.
-     */
-    private _renderCard(
-        key: CardKey,
-        title: string,
-        summary: string,
-        body: unknown,
-    ) {
-        const open = this._open.has(key);
-        return html`
-            <div
-                class="card card-${key} ${open ? "open" : ""}"
-                ?hidden=${!this._cardShows(key)}
-            >
-                <h3 class="card-heading">
-                    <button
-                        type="button"
-                        class="card-head"
-                        aria-expanded=${open ? "true" : "false"}
-                        aria-controls="card-body-${key}"
-                        @click=${() => this._toggleCard(key)}
-                    >
-                        <span class="card-text">
-                            <span class="card-title">${title}</span>
-                            <span class="card-sum">${summary}</span>
-                        </span>
-                        <span class="card-fold" aria-hidden="true"></span>
-                    </button>
-                </h3>
-                <div class="card-body" id="card-body-${key}" ?hidden=${!open}>
-                    ${body}
-                </div>
-            </div>
-        `;
-    }
-
-    /** What a closed card says. A card holding the validation problem
-     * says the problem instead. */
-    private _powerSummary(): string {
-        if (this._problemCard() === "power") return this._validationError ?? "";
-        return this._power?.summary ?? "";
-    }
-
-    private _climateSummary(): string {
-        const readings = [this._temperatureChoice, this._humidityChoice]
-            .filter((id) => !!id)
-            .map((id) => {
-                const state = this.hass?.states?.[id];
-                const unit = state?.attributes?.unit_of_measurement ?? "";
-                const raw = parseFloat(state?.state ?? "");
-                if (Number.isNaN(raw)) {
-                    return state?.attributes?.friendly_name ?? id;
-                }
-                return unit ? `${raw} ${unit}` : `${raw}`;
-            });
-        return readings.length
-            ? readings.join(" · ")
-            : t("devsettings.sum_climate_none");
-    }
-
-    private _speedCycleSummary(): string {
-        if (this._problemCard() === "speed_cycle") {
-            return this._validationError ?? "";
-        }
-        if (!this._speedSteps) return t("devsettings.sum_speed_unset");
-        return [
-            t("devsettings.sum_speed_count", { count: this._speedSteps }),
-            this._cycleIncludesOff
-                ? t("devsettings.sum_speed_off")
-                : t(
-                      this._cycleTurnOn === "speed_1"
-                          ? "devsettings.speed_cycle_turn_on_speed_1"
-                          : "devsettings.speed_cycle_turn_on_resume",
-                  ),
-        ].join(" · ");
-    }
-
-    /** Pinned remotes (GH #294, GH #183): per Remote pinning this
-     * device, one menu: send every press, send every press but Power (a
-     * toggle-power device only), or track only and send nothing. The
-     * line under it says what the choice does. */
-    private _renderRelaySection() {
+    /** Pinned remotes (GH #294, GH #183): one row per Remote pinning
+     * this device, its name and one menu: send every press, send every
+     * press but Power (a toggle-power device only), or track only and
+     * send nothing. What the choice does is the menu's tooltip. */
+    private _renderRelayRows() {
         const toggles = this._toggles();
         const choices = pinModeChoices(toggles);
-        return html`
-            <section class="settings-section section-relay">
-                ${this._pinningRemotes().map((remote) => {
-                    const mode = pinModeShown(this._modes[remote.id] ?? "send", toggles);
-                    return html`
-                        <div class="field pin-row">
-                            <label for=${`pin-${remote.id}`}
-                                >${t("devsettings.pin_remote_label")}
-                                <span class="pin-remote-name">${remote.name}</span></label
+        return this._pinningRemotes().map((remote) => {
+            const mode = pinModeShown(this._modes[remote.id] ?? "send", toggles);
+            return html`
+                <div class="rowc pin-row">
+                    <label class="lab pin-remote-name" for=${`pin-${remote.id}`}
+                        >${remote.name}</label
+                    >
+                    <span class="val">
+                        <span class="select-wrap">
+                            <select
+                                id=${`pin-${remote.id}`}
+                                title=${t(`devsettings.pin_mode_${mode}_desc`)}
+                                .value=${mode}
+                                @change=${(e: Event) =>
+                                    (this._modes = {
+                                        ...this._modes,
+                                        [remote.id]: (e.target as HTMLSelectElement)
+                                            .value as PinMode,
+                                    })}
+                                ?disabled=${this._busy}
                             >
-                            <div class="select-wrap">
-                                <select
-                                    id=${`pin-${remote.id}`}
-                                    .value=${mode}
-                                    @change=${(e: Event) =>
-                                        (this._modes = {
-                                            ...this._modes,
-                                            [remote.id]: (e.target as HTMLSelectElement)
-                                                .value as PinMode,
-                                        })}
-                                    ?disabled=${this._busy}
-                                >
-                                    ${choices.map(
-                                        (choice) => html`<option
-                                            value=${choice}
-                                            ?selected=${mode === choice}
-                                        >
-                                            ${t(`devsettings.pin_mode_${choice}`)}
-                                        </option>`,
-                                    )}
-                                </select>
-                                <span class="select-chevron" aria-hidden="true"></span>
-                            </div>
-                            <p class="section-explainer pin-desc">
-                                ${t(`devsettings.pin_mode_${mode}_desc`)}
-                            </p>
-                        </div>
-                    `;
-                })}
-            </section>
-        `;
+                                ${choices.map(
+                                    (choice) => html`<option
+                                        value=${choice}
+                                        ?selected=${mode === choice}
+                                    >
+                                        ${t(`devsettings.pin_mode_${choice}`)}
+                                    </option>`,
+                                )}
+                            </select>
+                            <span class="select-chevron" aria-hidden="true"></span>
+                        </span>
+                    </span>
+                </div>
+            `;
+        });
     }
 
     /** Fan speed cycle (GH Discussion #201): the number of speeds the
      * one button steps through, whether off is one of them, and where
-     * turning the fan on lands when it is not. The last line is the
+     * turning the fan on lands when it is not. The help line is the
      * honest part: HAIR counts presses, it does not read the speed. */
-    private _renderSpeedCycleSection() {
+    private _renderSpeedCycleRows() {
+        const problem = this._speedError;
+        const drift = html`<p class="help">
+            ${t("devsettings.speed_cycle_drift_short")}
+        </p>`;
         return html`
-            <section class="settings-section section-speed-cycle">
-                <p class="section-explainer">
-                    ${t("devsettings.speed_cycle_intro")}
-                </p>
-
-                <div class="field">
-                    <label>${t("devsettings.speed_steps_label")}</label>
+            <div class="rowc">
+                <label class="lab" for="speed-steps">${t("devsettings.speeds_row")}</label>
+                <span class="val">
                     <input
+                        id="speed-steps"
                         type="number"
                         min=${MIN_SPEED_STEPS}
                         max=${MAX_SPEED_STEPS}
                         step="1"
                         .value=${this._speedSteps}
                         @input=${(e: Event) =>
-                            (this._speedSteps = (
-                                e.target as HTMLInputElement
-                            ).value)}
+                            (this._speedSteps = (e.target as HTMLInputElement).value)}
                         ?disabled=${this._busy}
                     />
-                </div>
-
-                <label class="check-row">
+                </span>
+                ${problem ? html`<p class="help err" role="alert">${problem}</p>` : ""}
+            </div>
+            <div class="rowc">
+                <label class="lab" for="speed-off">${t("devsettings.speed_off_row")}</label>
+                <span class="val">
                     <input
+                        id="speed-off"
                         type="checkbox"
                         .checked=${this._cycleIncludesOff}
                         @change=${(e: Event) =>
@@ -942,263 +758,130 @@ export class IrDeviceSettingsDialog extends LitElement {
                             ).checked)}
                         ?disabled=${this._busy}
                     />
-                    <span>${t("devsettings.speed_cycle_off_label")}</span>
-                </label>
-
-                ${this._cycleIncludesOff
-                    ? ""
-                    : html`
-                      <div class="field">
-                          <label>${t("devsettings.speed_cycle_turn_on_label")}</label>
-                          <div class="select-wrap">
-                              <select
-                                  .value=${this._cycleTurnOn}
-                                  @change=${(e: Event) =>
-                                      (this._cycleTurnOn = (
-                                          e.target as HTMLSelectElement
-                                      ).value as SpeedCycleTurnOn)}
-                                  ?disabled=${this._busy}
-                              >
-                                  <option
-                                      value="resume"
-                                      ?selected=${this._cycleTurnOn === "resume"}
+                </span>
+                ${this._cycleIncludesOff ? drift : ""}
+            </div>
+            ${this._cycleIncludesOff
+                ? ""
+                : html`
+                      <div class="rowc">
+                          <label class="lab" for="speed-turn-on"
+                              >${t("devsettings.speed_cycle_turn_on_label")}</label
+                          >
+                          <span class="val">
+                              <span class="select-wrap">
+                                  <select
+                                      id="speed-turn-on"
+                                      .value=${this._cycleTurnOn}
+                                      @change=${(e: Event) =>
+                                          (this._cycleTurnOn = (
+                                              e.target as HTMLSelectElement
+                                          ).value as SpeedCycleTurnOn)}
+                                      ?disabled=${this._busy}
                                   >
-                                      ${t("devsettings.speed_cycle_turn_on_resume")}
-                                  </option>
-                                  <option
-                                      value="speed_1"
-                                      ?selected=${this._cycleTurnOn === "speed_1"}
-                                  >
-                                      ${t("devsettings.speed_cycle_turn_on_speed_1")}
-                                  </option>
-                              </select>
-                              <span class="select-chevron" aria-hidden="true"></span>
-                          </div>
+                                      <option
+                                          value="resume"
+                                          ?selected=${this._cycleTurnOn === "resume"}
+                                      >
+                                          ${t("devsettings.speed_cycle_turn_on_resume")}
+                                      </option>
+                                      <option
+                                          value="speed_1"
+                                          ?selected=${this._cycleTurnOn === "speed_1"}
+                                      >
+                                          ${t("devsettings.speed_cycle_turn_on_speed_1")}
+                                      </option>
+                                  </select>
+                                  <span class="select-chevron" aria-hidden="true"></span>
+                              </span>
+                          </span>
+                          ${drift}
                       </div>
-                      `}
-
-                <p class="section-explainer">
-                    ${t("devsettings.speed_cycle_drift")}
-                </p>
-            </section>
+                  `}
         `;
     }
 
-    /** A screen's kind of cover (GH #313): the shared menu
-     * (ir-cover-class-field.ts). */
-    private _renderCoverSection() {
-        return renderCoverClassField(
-            this._coverClass,
-            this._busy,
-            (kind) => (this._coverClass = kind),
-        );
-    }
-
-    /** No per-field explainer here (design ruling 2026-08-09, matches
-     * the power section's own post-launch trim) -- field labels carry
-     * the whole story. Two independent pickers: either can be picked,
-     * changed, or cleared without touching the other, so there is no
-     * shared "sensorPicked" gate the way power's threshold pair has
-     * one. */
-    private _renderClimateSection() {
-        const tempCandidates = this._candidatesByDeviceClass(
-            "temperature",
-            this.device.temperature_sensor_entity_id,
-        );
-        const humidityCandidates = this._candidatesByDeviceClass(
-            "humidity",
-            this.device.humidity_sensor_entity_id,
-        );
-        const tempPicked = !!this._temperatureChoice;
-        const humidityPicked = !!this._humidityChoice;
-        const tempState = tempPicked
-            ? this.hass?.states?.[this._temperatureChoice]
-            : undefined;
-        const humidityState = humidityPicked
-            ? this.hass?.states?.[this._humidityChoice]
-            : undefined;
+    /** Room sensors (climate-sensors.md): two pickers, each with its
+     * reading beside it. Either can be picked, changed, or cleared
+     * without touching the other. */
+    private _renderClimateRows() {
+        const row = (
+            id: string,
+            label: string,
+            deviceClass: string,
+            stored: string | null | undefined,
+            value: string,
+            onPick: (entityId: string) => void,
+        ) => html`
+            <div class="rowc">
+                <span class="lab" id=${`${id}-label`}>${label}</span>
+                <span class="val">
+                    <ir-sensor-picker
+                        class=${id}
+                        .hass=${this.hass}
+                        .groups=${[{ items: this._sensorsOfClass(deviceClass, stored ?? null) }]}
+                        .value=${value}
+                        .label=${label}
+                        .busy=${this._busy}
+                        @value-changed=${(e: CustomEvent<{ value: string }>) =>
+                            onPick(e.detail.value)}
+                    ></ir-sensor-picker>
+                    ${value ? renderReadout(this.hass?.states?.[value]) : ""}
+                </span>
+            </div>
+        `;
         return html`
-            <section class="settings-section section-climate">
-                <p class="section-explainer">
-                    ${t("devsettings.climate_intro")}
-                </p>
-
-                <div class="field">
-                    <label>${t("devsettings.temp_sensor_label")}</label>
-                    <div class="select-wrap">
-                        <select
-                            .value=${this._temperatureChoice}
-                            @change=${this._onTemperatureChoiceChanged}
-                            ?disabled=${this._busy}
-                        >
-                            <option value="">${t("devsettings.sensor_none")}</option>
-                            ${tempCandidates.map(
-                                (c) => html`
-                                    <option
-                                        value=${c.entityId}
-                                        ?selected=${this._temperatureChoice === c.entityId}
-                                    >
-                                        ${c.name}
-                                    </option>
-                                `,
-                            )}
-                        </select>
-                        <span class="select-chevron" aria-hidden="true"></span>
-                    </div>
-                </div>
-                ${tempPicked
-                    ? html`
-                          <div class="live-readout">
-                              ${renderLiveReadout(tempState)}
-                          </div>
-                      `
-                    : ""}
-
-                <div class="field">
-                    <label>${t("devsettings.humidity_sensor_label")}</label>
-                    <div class="select-wrap">
-                        <select
-                            .value=${this._humidityChoice}
-                            @change=${this._onHumidityChoiceChanged}
-                            ?disabled=${this._busy}
-                        >
-                            <option value="">${t("devsettings.sensor_none")}</option>
-                            ${humidityCandidates.map(
-                                (c) => html`
-                                    <option
-                                        value=${c.entityId}
-                                        ?selected=${this._humidityChoice === c.entityId}
-                                    >
-                                        ${c.name}
-                                    </option>
-                                `,
-                            )}
-                        </select>
-                        <span class="select-chevron" aria-hidden="true"></span>
-                    </div>
-                </div>
-                ${humidityPicked
-                    ? html`
-                          <div class="live-readout">
-                              ${renderLiveReadout(humidityState)}
-                          </div>
-                      `
-                    : ""}
-            </section>
+            ${row(
+                "temperature-sensor",
+                t("devsettings.temperature_row"),
+                "temperature",
+                this.device.temperature_sensor_entity_id,
+                this._temperatureChoice,
+                (id) => (this._temperatureChoice = id),
+            )}
+            ${row(
+                "humidity-sensor",
+                t("devsettings.humidity_row"),
+                "humidity",
+                this.device.humidity_sensor_entity_id,
+                this._humidityChoice,
+                (id) => (this._humidityChoice = id),
+            )}
         `;
     }
 
     static styles = [
         dialogStyles,
+        settingsSectionStyles,
         css`
             ha-alert {
                 display: block;
                 margin: 8px 0;
             }
-            /* The after-off sentence: words and two dropdowns in line
-             * with the checkbox, wrapping on a narrow dialog. The box
-             * stays by the first line when it wraps. */
-            /* Two classes, to win over the card's shared .check-row,
-             * which centres its box and comes later in the styles. */
-            .check-row.after-off-row {
-                align-items: flex-start;
-            }
-            .check-row.after-off-row > input {
-                margin-top: 11px;
-            }
+            /* Confirm off's sentence: the box, words and two dropdowns
+               in one flow that wraps between them on a narrow dialog. */
             .after-off-sentence {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 6px 8px;
-                min-width: 0;
+                gap: 6px;
             }
-            .after-off-select {
-                display: inline-block;
-                max-width: 100%;
-            }
-            .after-off-select select {
-                width: auto;
-                max-width: 100%;
+            /* A long command name is cut short rather than pushing the
+               sentence onto a second line. */
+            .val .after-off-command {
+                max-width: 96px;
             }
             /* Destructive alone on the left, constructive pair on the
-             * right, with a growing spacer between (punch list item
-             * 20). The grey Close is gone: the dialog's own X already
-             * closes it, and two close doors on one popup read as
-             * clutter -- Escape and the X both still work. The
-             * grouping lives in the markup rather than in a
-             * justify-content mode, so the footer says its own shape:
-             * Delete, gap, Duplicate, Save. */
-            /* Duplicate: outlined GREEN_PEAK (#43a047 -- see
-             * ir-origin-colors.ts's GREEN_PEAK comment; same token
-             * ir-header-chip-group.ts's Emitters:/Receivers: groups
-             * use, confirmed against s10's own .btn-outline-green, not
-             * invented for this button). The footer keeps its own
-             * colours; the sections take theirs from
-             * settings-section-styles.ts. */
-            .duplicate-btn {
-                background: none;
-                border-color: #43a047;
-                color: #43a047;
-            }
-            .duplicate-btn:hover:not(:disabled) {
-                background: rgba(67, 160, 71, 0.14);
-            }
-            /* Delete: outlined ember -- the same #e65100
-             * ir-icons.ts's .trash-btn convention already uses on
-             * hover, colored at rest here per s10. */
-            .delete-btn {
-                background: none;
-                border-color: #e65100;
-                color: #e65100;
-            }
-            .delete-btn:hover:not(:disabled) {
-                background: rgba(230, 81, 0, 0.14);
-            }
-
-            /* Pinned remotes: "Pinned remote:" muted, the remote's name
-             * in full text colour, the menu under it, and the line that
-             * says what the choice does. Scoped so it wins over the
-             * shared bold field label (settings-section-styles.ts). */
-            .settings-section .field.pin-row > label {
-                font-weight: 400;
-                color: var(--secondary-text-color);
-            }
-            .pin-remote-name {
-                color: var(--primary-text-color);
-                font-weight: 500;
-                margin-left: 4px;
-            }
-            .pin-desc {
-                margin: 6px 0 0;
-            }
-            /* The Power card's two groups (GH #323): a quiet small-caps
-             * heading in the text colours the cards already use, and a
-             * thin divider above the second. No new colour values. */
-            .power-group-head {
-                margin: 0 0 8px;
-                font-size: 0.7rem;
-                font-weight: 600;
-                text-transform: uppercase;
-                letter-spacing: 0.06em;
-                color: var(--secondary-text-color);
-            }
-            .power-group-divided {
-                margin-top: 4px;
-                padding-top: 12px;
-                border-top: 1px solid var(--divider-color);
-            }
-            .save-btn {
+               right, with a growing spacer between. The dialog's own X
+               closes it. Greys but for Save, which keeps the panel's
+               green as the one primary button. */
+            .dialog-actions .save-btn {
                 background: #3f8a4b;
-                color: #fff;
                 border-color: #3f8a4b;
+                color: #fff;
             }
-            .save-btn:hover:not(:disabled) {
+            .dialog-actions .save-btn:hover:not(:disabled) {
+                background: #3f8a4b;
                 opacity: 0.9;
             }
         `,
-        sectionAccentHost,
-        settingsSectionStyles,
     ];
 }
 

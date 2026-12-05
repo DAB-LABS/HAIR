@@ -6,8 +6,9 @@ the bottom of the window) with a search on top. How the two answer
 clicks and keys is ``pickerStep`` in ``state-source.ts``, and where the
 list goes is ``placePanel``: this transpiles that module with the
 repo's own TypeScript and runs both under node, in the house pattern of
-``test_state_source_js.py``. The dialog only carries out what a step
-asks, which is checked by reading its source.
+``test_state_source_js.py``. The picker element (``ir-sensor-picker.ts``,
+shared by the power state and the room sensors) only carries out what a
+step asks, which is checked by reading its source.
 
 The node half is SKIPPED when the frontend toolchain is not installed;
 the source half always runs.
@@ -378,8 +379,8 @@ class TestPlacement:
 
 
 def _dialog() -> str:
-    """The Power section every settings dialog shares."""
-    return (SRC / "ir-power-source-section.ts").read_text(encoding="utf-8")
+    """The sensor picker every settings dialog shares."""
+    return (SRC / "ir-sensor-picker.ts").read_text(encoding="utf-8")
 
 
 def _method(name: str) -> str:
@@ -396,51 +397,52 @@ def _arrow(name: str) -> str:
 
 class TestTheDialogWiring:
     def test_the_closed_field_is_a_combobox(self):
-        field = _method("private _renderSourceField")
+        field = _method("private _renderField")
         for attr in (
             'role="combobox"',
             'aria-haspopup="listbox"',
             'aria-expanded=${open ? "true" : "false"}',
             'aria-controls="source-listbox"',
-            'aria-labelledby="source-label"',
-            'tabindex=${this._busy ? "-1" : "0"}',
+            "aria-label=${this.label}",
+            'tabindex=${this.busy ? "-1" : "0"}',
             'class="select-chevron"',
         ):
             assert attr in field, attr
         assert '{ kind: "field-click" }' in field
         assert 'kind: "field-key", key: e.key' in field
-        # The chosen source as a row shows it, or None.
+        # One line: the name, or None; the entity id is in the tooltip.
         assert 't("devsettings.sensor_none")' in field
-        assert 'class="iname"' in field and 'class="iid"' in field
-        # The chosen source is the one in use: a bright dot.
-        assert "this._renderSourceDot(id, true)" in field
+        assert 'class="iname"' in field and 'class="iid"' not in field
+        assert "title=${id ? `${name} · ${id}` : name}" in field
+        # The chosen source is the one in use: a bright dot; None has none.
+        assert '${id ? this._renderDot(id, true) : ""}' in field
 
     def test_the_list_renders_only_while_open(self):
         text = _dialog()
-        assert (
-            "${this._picker.open ? this._renderSourcePanel(shown) : \"\"}"
-            in text
-        )
+        assert '${this._picker.open ? this._renderPanel() : ""}' in text
         assert '<input\n                        class="source-search"' not in text
 
     def test_the_list_floats_with_the_popover_styles(self):
-        panel = _method("private _renderSourcePanel")
+        panel = _method("private _renderPanel")
         assert 'class="action-popover source-panel' in panel
         assert "popoverStyles," in _dialog()
+        # In the top layer, so no dialog surface clips it.
+        assert 'popover="manual"' in panel
+        assert "panel.showPopover();" in _method("protected updated()")
         assert 'id="source-listbox"' in panel and 'role="listbox"' in panel
         assert "aria-activedescendant=" in panel
         assert '{ kind: "panel-key", key: e.key }' in panel
         assert 'kind: "query"' in panel
 
     def test_headings_are_not_options(self):
-        panel = _method("private _renderSourcePanel")
+        panel = _method("private _renderPanel")
         for heading in re.findall(r'<div class="source-group"[^>]*>', panel):
             assert 'aria-hidden="true"' in heading
             assert "option" not in heading
-        assert panel.count('role="group"') == 2
+        assert panel.count('role="group"') == 1
 
     def test_rows_are_options_that_do_not_take_focus(self):
-        row = _method("private _renderSourceRow")
+        row = _method("private _renderRow")
         assert 'role="option"' in row and "aria-selected=" in row
         assert "<button" not in row
         assert "@pointerdown=${(e: Event) => e.preventDefault()}" in row
@@ -450,14 +452,14 @@ class TestTheDialogWiring:
         body = _method("private _pickerEvent")
         assert "pickerStep(this._picker, event, chosen," in body
         assert "dom.preventDefault();" in body and "dom.stopPropagation();" in body
-        assert "if (step.pick !== undefined) this._pickSource(step.pick);" in body
+        assert "if (step.pick !== undefined) this._pick(step.pick);" in body
         assert ".source-search\")?.focus()" in body
         assert ".source-field\")?.focus()" in body
 
     def test_it_is_placed_before_its_first_render(self):
         body = _method("private _pickerEvent")
         opening = body[body.index("if (!wasOpen && step.state.open)"):]
-        assert opening.index("this._panel = placePanel(") < opening.index(
+        assert opening.index("this._panel = placePanel(this._panelBox(field)") < opening.index(
             "this._startPanelTracking()"
         )
 

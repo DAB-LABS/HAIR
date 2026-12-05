@@ -182,14 +182,17 @@ class TestTheDotRule:
         editor = _read("ir-signal-editor.ts")
         assert "${this._rxDot(current.entityId, true)}" in editor
         assert "${this._rxDot(c.entityId)}" in editor
-        settings = _read("ir-power-source-section.ts")
-        assert "this._renderSourceDot(id, true)" in settings
-        assert "this._renderSourceDot(entityId)" in settings
+        settings = _read("ir-sensor-picker.ts")
+        assert "${id ? this._renderDot(id, true) : \"\"}" in settings
+        assert "${this._renderDot(entityId)}" in settings
 
-    def test_the_readout_dot_is_the_online_green(self):
+    def test_a_reading_is_grey_words_and_the_dot_is_the_pickers(self):
+        """The settings rows' reading has no dot of its own: the picker
+        beside it shows the health dot."""
         settings = _read("settings-section-styles.ts")
-        assert "background: ${ONLINE_VAR};" in _block(settings, ".readout-live")
+        assert "readout-live" not in settings and "readout-dot" not in settings
         assert "#66bb6a" not in settings
+        assert "color: var(--secondary-text-color);" in _block(settings, ".now")
 
 
 class TestOnePickerChip:

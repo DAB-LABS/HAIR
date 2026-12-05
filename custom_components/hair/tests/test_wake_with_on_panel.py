@@ -1,11 +1,10 @@
-"""The Power card's wake tick and its two groups (GH #323), pinned in the
-source, so it runs without the frontend toolchain.
+"""The Power group's wake row (GH #323), pinned in the source, so it
+runs without the frontend toolchain.
 
-The tick shows only for a matrix whose file has an "on" code, and not
-while "This device has one Power button" is ticked. A matrix device's
-card opens with "How the unit turns on"; every device then has "How the
-unit turns off" (the after-off command, test_after_off_panel.py) and
-"Power state".
+The row shows only for a matrix whose file has an "on" code, and not
+while "One Power button" is ticked. A matrix device's Power group opens
+with its Power button rows; every device then has Confirm off (the
+after-off command, test_after_off_panel.py) and the source rows.
 """
 from __future__ import annotations
 
@@ -18,10 +17,10 @@ SRC = Path(__file__).parent.parent / "frontend" / "src"
 DIALOG = SRC / "ir-device-settings-dialog.ts"
 LOCALES = sorted((SRC / "locales").glob("*.json"))
 KEYS = (
-    "devsettings.power_group_turns_on",
-    "devsettings.power_group_state",
-    "devsettings.wake_with_on_label",
-    "devsettings.wake_with_on_help",
+    "devsettings.power_toggles_row",
+    "devsettings.power_toggles_text",
+    "devsettings.wake_with_on_row",
+    "devsettings.wake_with_on_text",
 )
 
 
@@ -49,28 +48,25 @@ def test_absent_reads_as_ticked_and_it_saves_only_with_an_on_code():
     )
 
 
-def test_the_card_is_two_groups_in_order():
-    card = _method(DIALOG.read_text(encoding="utf-8"), "private _renderPowerCard()")
+def test_the_rows_come_in_order():
+    rows = _method(DIALOG.read_text(encoding="utf-8"), "private _renderPowerRows()")
     order = [
-        't("devsettings.power_group_turns_on")',
-        't("devsettings.power_toggles_label")',
-        't("devsettings.wake_with_on_label")',
-        't("devsettings.wake_with_on_help")',
-        't("devsettings.power_group_state")',
+        "${this.device.matrix",
+        't("devsettings.power_toggles_row")',
+        't("devsettings.power_toggles_text")',
+        "${this._showsWakeWithOn()",
+        't("devsettings.wake_with_on_row")',
+        't("devsettings.wake_with_on_text")',
         "<ir-power-source-section",
     ]
-    positions = [card.index(piece) for piece in order]
+    positions = [rows.index(piece) for piece in order]
     assert positions == sorted(positions)
-    # The first group, and both headings, only for a matrix device.
-    assert "const turnsOn = Boolean(this.device.matrix);" in card
-    assert "<h3" not in card
+    assert "<h3" not in rows
 
 
 def test_no_new_colour_values():
-    flat = _flat(DIALOG)
-    start = flat.index(".power-group-head {")
-    block = flat[start:flat.index(".save-btn {", start)]
-    assert "#" not in block and "rgb" not in block
+    rows = _method(DIALOG.read_text(encoding="utf-8"), "private _tickRow(")
+    assert "#" not in rows and "rgb" not in rows
 
 
 @pytest.mark.parametrize("path", LOCALES, ids=lambda p: p.stem)
@@ -80,11 +76,7 @@ def test_every_locale_has_the_strings(path):
         assert data[key].strip(), key
 
 
-def test_the_english_label_is_the_owners_words_with_its_quotes():
+def test_the_english_words():
     data = json.loads((SRC / "locales" / "en.json").read_text(encoding="utf-8"))
-    assert data["devsettings.wake_with_on_label"] == (
-        'Unit requires "power on" to wake from "off" state'
-    )
-    assert data["devsettings.wake_with_on_help"] == (
-        "HAIR sends On first, then your mode or temperature."
-    )
+    assert data["devsettings.wake_with_on_row"] == "Wake with On"
+    assert data["devsettings.wake_with_on_text"] == "before a mode or temperature"

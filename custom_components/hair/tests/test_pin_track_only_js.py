@@ -101,9 +101,10 @@ class TestTheDialog:
         dialog = _flat("ir-device-settings-dialog.ts")
         assert "const choices = pinModeChoices(toggles);" in dialog
         assert '${t(`devsettings.pin_mode_${choice}`)}' in dialog
-        assert '${t(`devsettings.pin_mode_${mode}_desc`)}' in dialog
-        assert 'type="checkbox"' not in dialog.split("_renderRelaySection")[2].split(
-            "_renderSpeedCycleSection"
+        # What the choice does is the menu's tooltip.
+        assert 'title=${t(`devsettings.pin_mode_${mode}_desc`)}' in dialog
+        assert 'type="checkbox"' not in dialog.split("private _renderRelayRows")[1].split(
+            "private _renderSpeedCycleRows"
         )[0]
 
     def test_saving_writes_each_changed_pin_after_the_device(self):

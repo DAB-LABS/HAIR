@@ -5,22 +5,23 @@
  * rather than a "kind" prop on the Device dialog. The Remote's name and
  * receivers live in its header, not here.
  *
- * Its sections are cards (settings-section-styles.ts), as the Device
- * dialog's are:
+ * Its settings are the Device dialog's plain list
+ * (settings-section-styles.ts): a grey heading per group, one row per
+ * setting.
  *   - Power, for a typed Remote whose type has power (a media player,
- *     fan, light or switch): the Device's own fields
+ *     fan, light or switch): the Device's own source rows
  *     (ir-power-source-section.ts), so a state source corrects the
  *     Remote's entity as it corrects a Device's. It is never copied to
  *     or from a Device; each is set on its own.
  *   - Cover, for a Remote typed as a screen: its kind of cover (GH
- *     #313), the Device dialog's menu (ir-cover-class-field.ts). Made
+ *     #313), the Device dialog's row (ir-cover-class-field.ts). Made
  *     from a Device, a Remote starts with the Device's kind.
- *   - Make a Device, a card with its button: this dialog only asks for
- *     the mint (request-make-device) and ir-device-list.ts's
+ *   - Make a Device, the last group's row, with its button: this dialog only
+ *     asks for the mint (request-make-device) and ir-device-list.ts's
  *     <ir-promote-dialog> makes it.
  *
  * The footer is the Device dialog's: Delete on the left; Duplicate and,
- * with the Power or the Cover card, Save on the right. A Remote with nothing to
+ * with the Power or the Cover group, Save on the right. A Remote with nothing to
  * save here gets no Save. Delete and Duplicate dispatch request-delete
  * and request-duplicate, so the Remote card's own flows do the work.
  */
@@ -30,16 +31,9 @@ import { t } from "./localize.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
 import type { HairApi } from "./api.js";
 import type { CoverDeviceClass, TriggerRemoteInfo } from "./types.js";
-import {
-    coverClassForSave,
-    coverClassLabelKey,
-    coverClassShown,
-} from "./cover-class.js";
+import { coverClassForSave, coverClassShown } from "./cover-class.js";
 import { renderCoverClassField } from "./ir-cover-class-field.js";
-import {
-    sectionAccentHost,
-    settingsSectionStyles,
-} from "./settings-section-styles.js";
+import { settingsSectionStyles } from "./settings-section-styles.js";
 import type { IrPowerSourceSection } from "./ir-power-source-section.js";
 import "./ir-power-source-section.js";
 
@@ -51,28 +45,21 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
 
     @state() private _busy = false;
     @state() private _error: string | null = null;
-    /** The Power and Cover cards start open. A Remote gets one of them
-     * at most: a screen has no power. */
-    @state() private _powerOpen = true;
-    @state() private _coverOpen = true;
     @state() private _coverClass: CoverDeviceClass = "shade";
 
     firstUpdated(): void {
         this._coverClass = coverClassShown(this.remote.cover_device_class);
     }
 
-    updated(): void {
-        this.toggleAttribute("dark", Boolean(this.hass?.themes?.darkMode));
-    }
-
-    /** A typed Remote whose type has power gets the Power card, and Save
-     * with it. */
+    /** A typed Remote whose type has power gets the Power group, and
+     * Save with it. */
     private get _hasPower(): boolean {
         return this.remote.power_eligible === true;
     }
 
-    /** A Remote typed as a screen gets the Cover card, and Save with
-     * it. */
+    /** A Remote typed as a screen gets the Cover group, and Save with
+     * it. A Remote gets one of the two at most: a screen has no
+     * power. */
     private get _hasCover(): boolean {
         return this.remote.device_type === "screen";
     }
@@ -124,7 +111,6 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
         const validation = power?.validationError;
         if (validation) {
             this._error = validation;
-            this._powerOpen = true;
             return;
         }
         this._busy = true;
@@ -172,34 +158,9 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                 <div ?hidden=${!this._error}>
                     <ha-alert alert-type="error">${this._error}</ha-alert>
                 </div>
-                <div
-                    class="card card-power ${this._powerOpen ? "open" : ""}"
-                    ?hidden=${!this._hasPower}
-                >
-                    <h3 class="card-heading">
-                        <button
-                            type="button"
-                            class="card-head"
-                            aria-expanded=${this._powerOpen ? "true" : "false"}
-                            aria-controls="card-body-power"
-                            @click=${() => (this._powerOpen = !this._powerOpen)}
-                        >
-                            <span class="card-text">
-                                <span class="card-title"
-                                    >${t("devsettings.power_title")}</span
-                                >
-                                <span class="card-sum"
-                                    >${problem ?? power?.summary ?? ""}</span
-                                >
-                            </span>
-                            <span class="card-fold" aria-hidden="true"></span>
-                        </button>
-                    </h3>
-                    <div
-                        class="card-body"
-                        id="card-body-power"
-                        ?hidden=${!this._powerOpen}
-                    >
+                <div class="list">
+                    <section class="group-power" ?hidden=${!this._hasPower}>
+                        <div class="grp">${t("devsettings.power_title")}</div>
                         ${this._hasPower
                             ? html`<ir-power-source-section
                                   .hass=${this.hass}
@@ -209,36 +170,9 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                                   @power-source-change=${() => this.requestUpdate()}
                               ></ir-power-source-section>`
                             : ""}
-                    </div>
-                </div>
-                <div
-                    class="card card-cover ${this._coverOpen ? "open" : ""}"
-                    ?hidden=${!this._hasCover}
-                >
-                    <h3 class="card-heading">
-                        <button
-                            type="button"
-                            class="card-head"
-                            aria-expanded=${this._coverOpen ? "true" : "false"}
-                            aria-controls="card-body-cover"
-                            @click=${() => (this._coverOpen = !this._coverOpen)}
-                        >
-                            <span class="card-text">
-                                <span class="card-title"
-                                    >${t("devsettings.cover_title")}</span
-                                >
-                                <span class="card-sum"
-                                    >${t(coverClassLabelKey(this._coverClass))}</span
-                                >
-                            </span>
-                            <span class="card-fold" aria-hidden="true"></span>
-                        </button>
-                    </h3>
-                    <div
-                        class="card-body"
-                        id="card-body-cover"
-                        ?hidden=${!this._coverOpen}
-                    >
+                    </section>
+                    <section class="group-cover" ?hidden=${!this._hasCover}>
+                        <div class="grp">${t("devsettings.cover_title")}</div>
                         ${this._hasCover
                             ? renderCoverClassField(
                                   this._coverClass,
@@ -246,25 +180,22 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                                   (kind) => (this._coverClass = kind),
                               )
                             : ""}
-                    </div>
-                </div>
-                <div class="card card-action section-convert">
-                    <div class="card-row">
-                        <div class="card-text">
-                            <h3 class="card-heading card-title">
-                                ${t("devsettings.make_device_title")}
-                            </h3>
-                            <span class="card-sum">
-                                ${t("devsettings.make_device_desc")}
+                    </section>
+                    <section class="group-more">
+                        <div class="grp">${t("devsettings.more_label")}</div>
+                        <div class="rowc section-convert">
+                            <span class="lab">${t("devsettings.make_device_source")}</span>
+                            <span class="val">
+                                <button
+                                    class="action-btn convert-btn"
+                                    @click=${this._requestMakeDevice}
+                                >
+                                    ${t("devsettings.make_device_title")}
+                                </button>
+                                <span class="now">${t("devsettings.make_device_text")}</span>
                             </span>
                         </div>
-                        <button
-                            class="action-btn convert-btn card-action-btn"
-                            @click=${this._requestMakeDevice}
-                        >
-                            ${t("devsettings.make_device_btn")}
-                        </button>
-                    </div>
+                    </section>
                 </div>
                 <div class="dialog-actions">
                     <button
@@ -298,43 +229,26 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
 
     static styles = [
         dialogStyles,
+        settingsSectionStyles,
         css`
             ha-alert {
                 display: block;
                 margin: 8px 0;
             }
-            /* The same footer as the Device settings dialog, so the two
-             * read as one family: Delete alone on the left, the
-             * constructive side on the right. Save shows only with the
-             * Power or the Cover card; the shape is the rule, not the
-             * button count. */
-            .duplicate-btn {
-                background: none;
-                border-color: #43a047;
-                color: #43a047;
-            }
-            .duplicate-btn:hover:not(:disabled) {
-                background: rgba(67, 160, 71, 0.14);
-            }
-            .delete-btn {
-                background: none;
-                border-color: #e65100;
-                color: #e65100;
-            }
-            .delete-btn:hover:not(:disabled) {
-                background: rgba(230, 81, 0, 0.14);
-            }
-            .save-btn {
+            /* The Device settings dialog's footer, so the two read as one
+               family: Delete alone on the left, the constructive side on
+               the right, greys but for Save. Save shows only with the
+               Power or the Cover group. */
+            .dialog-actions .save-btn {
                 background: #3f8a4b;
-                color: #fff;
                 border-color: #3f8a4b;
+                color: #fff;
             }
-            .save-btn:hover:not(:disabled) {
+            .dialog-actions .save-btn:hover:not(:disabled) {
+                background: #3f8a4b;
                 opacity: 0.9;
             }
         `,
-        sectionAccentHost,
-        settingsSectionStyles,
     ];
 }
 

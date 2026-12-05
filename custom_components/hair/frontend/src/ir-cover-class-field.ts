@@ -1,9 +1,9 @@
 /**
- * The Cover card's fields (GH #313), shared by the Device settings
+ * The Cover group's row (GH #313), shared by the Device settings
  * dialog (a screen) and the Remote settings dialog (a Remote typed as a
  * screen): one menu of the kinds of cover, in the backend's order, and
  * the line under it that says what the choice changes. The rules are
- * cover-class.ts.
+ * cover-class.ts; the row is the dialogs' (settings-section-styles.ts).
  */
 import { html } from "lit";
 import { t } from "./localize.js";
@@ -16,10 +16,10 @@ export function renderCoverClassField(
     onChange: (kind: CoverDeviceClass) => void,
 ) {
     return html`
-        <section class="settings-section section-cover">
-            <div class="field">
-                <label for="cover-class">${t("devsettings.cover_class_label")}</label>
-                <div class="select-wrap">
+        <div class="rowc section-cover">
+            <label class="lab" for="cover-class">${t("devsettings.cover_class_label")}</label>
+            <span class="val">
+                <span class="select-wrap">
                     <select
                         id="cover-class"
                         .value=${chosen}
@@ -39,9 +39,9 @@ export function renderCoverClassField(
                         )}
                     </select>
                     <span class="select-chevron" aria-hidden="true"></span>
-                </div>
-                <p class="section-explainer">${t("devsettings.cover_class_help")}</p>
-            </div>
-        </section>
+                </span>
+            </span>
+            <p class="help">${t("devsettings.cover_class_help_short")}</p>
+        </div>
     `;
 }
