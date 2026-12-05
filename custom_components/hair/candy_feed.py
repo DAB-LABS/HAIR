@@ -75,6 +75,9 @@ KNOWN_FROM_SNIFFER = "sniffer"
 STAGE_PRESS = "press"
 STAGE_FRAME = "frame"
 STAGE_STATIC = "static"
+# An infrared frame from a hold ear (hold_ear.py): timing only, never a
+# press, a row or a code.
+STAGE_HOLD = "hold"
 
 CandyListener = Callable[[dict[str, Any]], None]
 
@@ -225,6 +228,43 @@ def ditto_event(
         "pronto": pronto,
         "raw": timings,
         "ditto": True,
+        "echo": None,
+        "echo_of": None,
+        "echo_via": None,
+    }
+
+
+def hold_event(
+    *,
+    ts: float,
+    entity_id: str | None,
+    name: str | None,
+    raw: list[int] | None,
+    carrier_hz: int | None = None,
+) -> dict[str, Any]:
+    """A frame a paired hold ear handed over, printed before it leaves
+    the capture path. No verdict: HAIR does not look it up."""
+    timings = [int(v) for v in (raw or [])]
+    return {
+        "ts": ts,
+        "dir": "rx",
+        "entity_id": entity_id,
+        "name": name,
+        "medium": MEDIUM_IR,
+        "stage": STAGE_HOLD,
+        "verdict": None,
+        "known_from": None,
+        "known_name": None,
+        "protocol": None,
+        "address": None,
+        "command": None,
+        "fingerprint": None,
+        "covers": None,
+        "carrier_hz": int(carrier_hz) if carrier_hz else None,
+        "frames": frame_count(timings),
+        "pronto": None,
+        "raw": timings,
+        "ditto": False,
         "echo": None,
         "echo_of": None,
         "echo_via": None,

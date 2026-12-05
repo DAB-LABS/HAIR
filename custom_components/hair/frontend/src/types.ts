@@ -1276,6 +1276,9 @@ export interface ReceiverInfo {
     name: string;
     /** What the receiver hears; hair/receivers always sends it. */
     medium?: Medium;
+    /** A hold ear (listed only when asked for): the receiver it times
+     *  holds for. Never offered in a picker. */
+    hold_for?: string;
 }
 
 /** Error codes the receiver doors send with a reason of their own, so
@@ -1423,6 +1426,18 @@ export interface CaptureReceiverRow {
     /** As on RfReceiverItem: codes two family shapes fit. 0 / null for IR. */
     ambiguous_radio: number;
     ambiguous_window_opened_at: string | null;
+    /** Hold timing (hold_ear.py), on an always-on infrared receiver's
+     *  status row: the receiver it times holds for (chosen or
+     *  recognized), what it could time them for, what HAIR suggests,
+     *  whether HAIR thinks it is a hold receiver that is off (the cue),
+     *  and, on a main receiver, the receiver timing its holds. */
+    hold_for?: string | null;
+    hold_choices?: { entity_id: string; name: string }[];
+    hold_suggested?: string | null;
+    hold_likely?: boolean;
+    /** Its pill shows the stopwatch: it is, or could be, a hold receiver. */
+    hold_candidate?: boolean;
+    hold_ear?: string | null;
 }
 
 // ---------------------------------------------------------------------------
