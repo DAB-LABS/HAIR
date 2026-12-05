@@ -54,7 +54,7 @@ Or find it by hand:
 ## Requirements
 
 - Home Assistant **2026.6** or later.
-- **To capture (RX):** an integration exposing HA's native `InfraredReceiverEntity` or, for radio remotes, a receiver on the `radio_frequency` platform (Home Assistant 2026.11 and later). ESPHome IR receivers work day one; SMLIGHT Ultima receivers work natively since HA 2026.7; MQTT IR hubs work since HA 2026.8, though most only listen inside a short learn-mode window that has to be re-armed; a Broadlink listens with [BroadSniff](https://github.com/DAB-LABS/broadsniff) installed beside it (see [The receiver row](#the-receiver-row)); any other adopter works automatically.
+- **To capture (RX):** an integration exposing HA's native `InfraredReceiverEntity` or, for radio remotes, a receiver on the `radio_frequency` platform (Home Assistant 2026.11 and later; an ESPHome radio receiver from 2026.12). ESPHome IR receivers work day one; SMLIGHT Ultima receivers work natively since HA 2026.7; MQTT IR hubs work since HA 2026.8, though most only listen inside a short learn-mode window that has to be re-armed; a Broadlink listens with [BroadSniff](https://github.com/DAB-LABS/broadsniff) installed beside it (see [The receiver row](#the-receiver-row)); any other adopter works automatically.
 - **To send (TX):** at least one integration on HA's native `infrared` platform, such as ESPHome, [Tuya Local](https://github.com/make-all/tuya-local), Broadlink, SMLIGHT, or MQTT, or, for radio remotes, a transmitter on the `radio_frequency` platform, such as a Broadlink RM pro or RM4 pro or an ESPHome radio transmitter.
 
 These integrations have adopted the `infrared` platform:
@@ -72,7 +72,7 @@ The `radio_frequency` platform carries 433 MHz and other RF remotes, and HAIR he
 | Integration | TX | RX |
 |---|---|---|
 | [Broadlink](https://www.home-assistant.io/integrations/broadlink/) | Yes, on an RM pro or RM4 pro | As a [capture device](#the-receiver-row), with [BroadSniff](https://github.com/DAB-LABS/broadsniff) |
-| [ESPHome](https://esphome.io/) | Yes | Yes |
+| [ESPHome](https://esphome.io/) | Yes | Yes, from Home Assistant 2026.12 |
 
 See [Radio remotes](docs/rf.md).
 

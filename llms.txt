@@ -29,7 +29,9 @@ Key components:
   the consumer standards can be snapped to the nearest one (30, 33, 36, 38, 40, or
   56 kHz). The Sniffer hears infrared receivers and, on Home Assistant 2026.11
   and later, radio receivers on the radio_frequency platform: a Broadlink RM pro
-  or RM4 pro through BroadSniff, or an ESPHome radio receiver. A radio row carries its band, and its protocol pill names
+  or RM4 pro through BroadSniff, or an ESPHome radio receiver (Home Assistant
+  2026.12 and later; on 2026.11 Home Assistant's ESPHome integration creates the
+  radio transmitter but not the receiver, with no message). A radio row carries its band, and its protocol pill names
   the remote's chip family (EV1527, PT2262, HT12E, HT6P20 or KeeLoq) when HAIR
   recognizes it; an unrecognized radio code shows no pill. A receiver that can
   be retuned (a CC1101) shows where it listens on its Sniffer pill and can be
@@ -956,7 +958,8 @@ Receiver architecture:
   config carries a machine-readable header (device, GPIO map, tested versions,
   contributor) for easy discovery. Two-tier convention per device: minimal
   (just the IR pieces) and full (preserves device-specific features like touch
-  pads and status LEDs). Radio: esp32-cc1101-rf-proxy is a DIY ESP32 + CC1101
+  pads and status LEDs). Radio: athom-rf-ir-remote hears 433.92 MHz in minimal
+  and hears and sends in full. esp32-cc1101-rf-proxy is a DIY ESP32 + CC1101
   build that receives from 300 to 928 MHz (with the chip's gaps), retuned from
   its Listen frequency number, and transmits where HAIR asks (retuned per
   send; requests in the gaps are refused). Minimal and full variants.

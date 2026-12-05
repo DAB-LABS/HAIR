@@ -4,19 +4,21 @@ Curated, HAIR-tested ESPHome configurations for common IR and RF hardware. Each 
 
 ## Available configs
 
-| Device | Board | Variant | HAIR | HA Core | ESPHome | Contributor | Path |
-|---|---|---|---|---|---|---|---|
-| Athom RF IR Remote | esp32dev | minimal | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [athom-rf-ir-remote/](athom-rf-ir-remote/) |
-| Athom RF IR Remote | esp32dev | full | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [athom-rf-ir-remote/](athom-rf-ir-remote/) |
-| ESP32 + CC1101 RF proxy | esp32dev | minimal | config and compile check | config and compile check | 2026.11.2 | DAB-LABS | [esp32-cc1101-rf-proxy/](esp32-cc1101-rf-proxy/) |
-| ESP32 + CC1101 RF proxy | esp32dev | full | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [esp32-cc1101-rf-proxy/](esp32-cc1101-rf-proxy/) |
-| Generic ESP32-C3 dev kit | esp32-c3-devkitm-1 | minimal | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [generic-esp32-c3/](generic-esp32-c3/) |
-| Generic ESP32 doit dev kit | esp32doit-devkit-v1 | minimal | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [generic-esp32-doit/](generic-esp32-doit/) |
-| KinCony KC868-AGv3 | esp32-s3-devkitc-1 | minimal | pending | pending | 2026.9.1 | DAB-LABS | [kincony-kc868-agv3/](kincony-kc868-agv3/) |
-| M5Stack IR Unit | esp32-s3-devkitc-1 | minimal | 0.3.4 | 2026.6.1 | 2026.9.1 | JenSte | [m5stack-ir-unit/](m5stack-ir-unit/) |
-| M5Stack IR Unit | esp32-s3-devkitc-1 | full | 0.3.4 | 2026.6.1 | 2026.9.1 | JenSte | [m5stack-ir-unit/](m5stack-ir-unit/) |
-| XIAO Smart IR Mate | seeed_xiao_esp32c3 | minimal | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [xiao-ir-mate/](xiao-ir-mate/) |
-| XIAO Smart IR Mate | seeed_xiao_esp32c3 | full | 0.1.2 | 2026.5.2 | 2026.9.1 | @Didgeridrew | [xiao-ir-mate/](xiao-ir-mate/) |
+| Device | Board | Variant | IR | RF | HAIR | HA Core | ESPHome | Contributor | Path |
+|---|---|---|---|---|---|---|---|---|---|
+| Athom RF IR Remote | esp32dev | minimal | TX+RX | RX (433.92) | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [athom-rf-ir-remote/](athom-rf-ir-remote/) |
+| Athom RF IR Remote | esp32dev | full | TX+RX | TX+RX (433.92) | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [athom-rf-ir-remote/](athom-rf-ir-remote/) |
+| ESP32 + CC1101 RF proxy | esp32dev | minimal | - | TX+RX (300 to 928, with gaps) | config and compile check | config and compile check | 2026.11.2 | DAB-LABS | [esp32-cc1101-rf-proxy/](esp32-cc1101-rf-proxy/) |
+| ESP32 + CC1101 RF proxy | esp32dev | full | - | TX+RX (300 to 928, with gaps) | 1.6.0 | 2026.12.0b2 | 2026.11.2 | DAB-LABS | [esp32-cc1101-rf-proxy/](esp32-cc1101-rf-proxy/) |
+| Generic ESP32-C3 dev kit | esp32-c3-devkitm-1 | minimal | TX+RX | - | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [generic-esp32-c3/](generic-esp32-c3/) |
+| Generic ESP32 doit dev kit | esp32doit-devkit-v1 | minimal | TX+RX | - | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [generic-esp32-doit/](generic-esp32-doit/) |
+| KinCony KC868-AGv3 | esp32-s3-devkitc-1 | minimal | TX+RX | RF on board, no RF config yet | pending | pending | 2026.9.1 | DAB-LABS | [kincony-kc868-agv3/](kincony-kc868-agv3/) |
+| M5Stack IR Unit | esp32-s3-devkitc-1 | minimal | TX+RX | - | 0.3.4 | 2026.6.1 | 2026.9.1 | JenSte | [m5stack-ir-unit/](m5stack-ir-unit/) |
+| M5Stack IR Unit | esp32-s3-devkitc-1 | full | TX+RX | - | 0.3.4 | 2026.6.1 | 2026.9.1 | JenSte | [m5stack-ir-unit/](m5stack-ir-unit/) |
+| XIAO Smart IR Mate | seeed_xiao_esp32c3 | minimal | TX+RX | - | 0.1.2 | 2026.5.2 | 2026.9.1 | DAB-LABS | [xiao-ir-mate/](xiao-ir-mate/) |
+| XIAO Smart IR Mate | seeed_xiao_esp32c3 | full | TX+RX | - | 0.1.2 | 2026.5.2 | 2026.9.1 | @Didgeridrew | [xiao-ir-mate/](xiao-ir-mate/) |
+
+IR and RF say what each config sets up: TX sends, RX hears. RF frequencies are in MHz.
 
 ## How to pick a config
 
@@ -27,6 +29,21 @@ Curated, HAIR-tested ESPHome configurations for common IR and RF hardware. Each 
 **I want an RF receiver that tunes most sub-GHz bands:** The [ESP32 + CC1101 RF proxy](esp32-cc1101-rf-proxy/) is a DIY build of an ESP32 dev board and a CC1101 module. It listens and sends from 300 to 928 MHz (with two gaps), sending wherever HAIR asks. RF only, no IR.
 
 **I have not bought anything yet:** [Recommended IR hardware](../docs/recommended-hardware.md) compares the boards above and a few more, with prices and where to buy.
+
+## Which config for RF
+
+Two boards here have RF configs, and they suit different remotes:
+
+- **The Athom RF IR Remote** hears and sends at 433.92 MHz only. Its radio is fixed in hardware, so `frequency:` on its RF entities is a label for Home Assistant and tunes nothing. The minimal config hears RF; the full config hears and sends.
+- **The ESP32 + CC1101** listens anywhere from 300 to 348, 387 to 464 and 779 to 928 MHz, and sends wherever HAIR asks, retuning for each send. HAIR refuses a send in the chip's gaps before it goes out. It's a DIY build, RF only.
+
+What each needs:
+
+- **Home Assistant 2026.12 or later to hear RF** from either board. On Home Assistant 2026.11 the board shows its RF transmitter but not its RF receiver, and nothing says why: Home Assistant's ESPHome integration only creates RF receivers from 2026.12. Update Home Assistant; the receiver appears without reflashing.
+- **Home Assistant 2026.11 or later to send RF** from HAIR.
+- **ESPHome** as each config's `min_version` says: 2026.9.1 for the Athom, 2026.11.0 for the CC1101. RF needs ESPHome 2026.5 or later in any config of your own.
+
+RF in HAIR is beta. Rolling-code remotes, such as most car keys and modern garage doors, are heard and never sent. [Radio remotes](../docs/rf.md) has the rest.
 
 ## Receiver timing
 
