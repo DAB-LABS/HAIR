@@ -372,7 +372,11 @@ Key components:
   repeat_count (NEC dittos) render through one component, ir-tx-knobs, on
   device command rows, Mirror rows, Sniffer signals and Clipper signals. The
   ditto glyph is suppressed on a bypassed row because raw replay never emits
-  dittos. send_count is NOT a field on the Command: neither build_command nor
+  dittos, and on a protocol whose repeat is a whole frame. A Ditto count
+  reaches the encoder only for NEC, Apple, JVC and Kaseikyo (KASEIKYO48 and
+  the like): ir_command.takes_dittos, at build_decoded_command, the one door
+  every rebuild passes; the panel's isDittoable reads the same list, and the
+  Mirror records the dittos actually sent (0 for a raw send). send_count is NOT a field on the Command: neither build_command nor
   build_decoded_command accepts one, and all three transmit paths keep it as a
   local loop bound, so every record_send call site passes it explicitly and an
   AST test in test_mirror.py fails if one stops. A Mirror row records the

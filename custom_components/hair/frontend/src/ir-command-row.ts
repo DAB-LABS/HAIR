@@ -481,6 +481,7 @@ export class IrCommandRow extends LitElement {
                                       .decoded=${!!this.command
                                           .decoded_protocol &&
                                       this.command.decode_covers !== false}
+                                      .protocol=${this.command.decoded_protocol}
                                       .bypassed=${!!this.command.tx_force_raw}
                                   ></ir-tx-knobs>`
                                 : ""}

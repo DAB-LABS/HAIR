@@ -1462,6 +1462,7 @@ export class IrClips extends LitElement {
                             .spacingMs=${sig.send_spacing_ms ?? null}
                             .repeatCount=${sig.repeat_count}
                             .decoded=${!!sig.decoded_protocol}
+                            .protocol=${sig.decoded_protocol}
                             .bypassed=${!!sig.tx_force_raw}
                             .sendsKey=${"mirror.sends_times"}
                         ></ir-tx-knobs>

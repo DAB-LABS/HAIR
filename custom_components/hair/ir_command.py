@@ -472,18 +472,41 @@ def snap_pronto(pronto: str, target_frequency: int) -> str:
     return raw_to_pronto(raw, frequency=target_frequency)
 
 
-# THE PROTOCOLS WHOSE REPEAT IS A DITTO (GH #356). NEC and Apple append
-# the short repeat frame, and JVC the frame without its leader: what a
-# handset sends while the button stays down, never a second press.
-# Every other encoder repeats by sending the WHOLE frame again, and a
-# device can read that as a second press: a toggle (Eject, Menu, Power)
-# then undoes itself. Whole frames are Send count's job, so the Ditto
-# count stays stored on those rows and never reaches the air.
+# THE PROTOCOLS WHOSE REPEAT IS A DITTO (GH #356). NEC, Apple and
+# Kaseikyo append a short repeat frame, and JVC the frame without its
+# leader: what a handset sends while the button stays down, never a
+# second press. Most other encoders (Samsung32, Sony, Sharp, RC-5, RC-6,
+# Marantz, RCA, NEC42, TDC-38) repeat by sending the WHOLE frame again,
+# and a device can read that as a second press: a toggle (Eject, Menu,
+# Power) then undoes itself. Whole frames are Send count's job, so the
+# Ditto count stays stored on those rows and never reaches the air.
+# (Nokia32 and Dyson ignore the count either way.)
+#
+# Kaseikyo's labels carry the frame's bit count (KASEIKYO48), so its
+# family is matched the way ``protocol_decode.get_spec`` reads a
+# variant: the family name followed by digits only. That rule is kept
+# to the families listed in DITTO_BIT_FAMILIES, so NEC42, a family of
+# its own, never reads as NEC.
 #
 # This is the same list the panel offers the Ditto box for
-# (DITTO_PROTOCOLS in frontend/src/ir-tx-knobs.ts), so a box greyed out
-# there is a count that does nothing here. A test keeps the two equal.
-DITTO_PROTOCOLS: frozenset[str] = frozenset({"NEC", "APPLE", "JVC"})
+# (DITTO_PROTOCOLS and DITTO_BIT_FAMILIES in frontend/src/ir-tx-knobs.ts),
+# so a box greyed out there is a count that does nothing here. A test
+# keeps the two equal.
+DITTO_PROTOCOLS: frozenset[str] = frozenset({"NEC", "APPLE", "JVC", "KASEIKYO"})
+DITTO_BIT_FAMILIES: frozenset[str] = frozenset({"KASEIKYO"})
+
+
+def takes_dittos(protocol: str | None) -> bool:
+    """Does a row decoded as ``protocol`` send its Ditto count?"""
+    label = (protocol or "").upper()
+    if not label:
+        return False
+    if label in DITTO_PROTOCOLS:
+        return True
+    return any(
+        label.startswith(family) and label[len(family):].isdigit()
+        for family in DITTO_BIT_FAMILIES
+    )
 
 
 def build_decoded_command(
@@ -520,7 +543,7 @@ def build_decoded_command(
     )
     if cmd is None:
         return None
-    if repeat_count and (decoded_protocol or "").upper() in DITTO_PROTOCOLS:
+    if repeat_count and takes_dittos(decoded_protocol):
         cmd.repeat_count = repeat_count
     return cmd
 

@@ -3910,7 +3910,12 @@ class SignalMonitor:
             # The effective knobs for THIS test send. send_count is the
             # loop bound resolved just above; it never reaches ir_cmd.
             send_count=send_count,
-            repeat_count=signal.repeat_count or 0,
+            # The dittos that go out: the rebuilt command's (0 on a
+            # protocol that repeats whole frames, #358), and none for a
+            # code sent as captured, whose repeats are in its bytes.
+            repeat_count=(
+                (getattr(ir_cmd, "repeat_count", 0) or 0) if decoded_tx else 0
+            ),
             # How long the air is busy, and the shape it is busy with.
             air_s=air_s,
             burst=burst,

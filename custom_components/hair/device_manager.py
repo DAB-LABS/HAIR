@@ -1264,6 +1264,11 @@ class DeviceManager:
                 frequency=carrier_or_default(command.frequency),
                 repeat_count=command.repeat_count or 0,
             )
+            # A code sent as captured carries its repeats in its bytes,
+            # and the count adds none. Said on the command, which is
+            # what the Mirror records the send's dittos from, so it
+            # never shows dittos that did not go out (review of #358).
+            ir_cmd.repeat_count = 0
 
         from .send_plan import effective_spacing_ms
         from .send_signal import ORIGIN_MANAGER

@@ -1492,6 +1492,7 @@ export class IrMirror extends LitElement {
                               .spacingMs=${sig.send_spacing_ms ?? null}
                               .repeatCount=${repeatCount}
                               .decoded=${!!sig.decoded_protocol}
+                              .protocol=${sig.decoded_protocol}
                               .sendsKey=${"mirror.sends_times"}
                           ></ir-tx-knobs>`}
                 </div>
