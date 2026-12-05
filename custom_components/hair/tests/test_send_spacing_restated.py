@@ -198,8 +198,16 @@ class TestTheLargestFittingSpacing:
         )
 
     def test_the_candle_at_ten_sends(self):
-        """The Amazon Candles "On" capture rebuilt as RC-5 with one
-        ditto, 138.0 ms: 318 fits at x10, which the old search missed."""
+        """The Amazon Candles "On" capture as RC-5 with its frame sent
+        twice, 138.0 ms: 318 fits at x10, which the old search missed.
+
+        The two frames are the RC-5 encoder's own repeat, asked of the
+        encoder directly: since #356 a row's Ditto count no longer
+        reaches a whole-frame protocol, so the row itself builds one
+        frame. The block is what this pins, not where it came from."""
+        from custom_components.hair.protocol_decode import (
+            build_protocol_command,
+        )
         from custom_components.hair.send_plan import (
             _largest_fitting_spacing_ms,
         )
@@ -208,12 +216,13 @@ class TestTheLargestFittingSpacing:
             (FIXTURES / "grouping" / "candle-on-air.json").read_text()
         )
         code = capture["code"]
-        row = mint_command(
-            name="On", protocol="PRONTO", code=code, send_count=10,
-            repeat_count=1,
-            identity=try_decode_identity(ProntoCommand(code).get_raw_timings()),
+        identity = try_decode_identity(ProntoCommand(code).get_raw_timings())
+        assert identity is not None and identity.protocol == "RC5"
+        inner = build_protocol_command(
+            identity.protocol, identity.address, identity.command,
+            extras=identity.extras,
         )
-        inner = build_like_send_path(row)
+        inner.repeat_count = 1
         block = block_duration_us(inner.get_raw_timings())
         assert _largest_fitting_spacing_ms(block, 10) == 318
         assert realised_air_ms(inner, 10, 318) <= SEND_AIR_TIME_MAX_MS
@@ -262,6 +271,21 @@ def _sony_row(frames: int = 1, **knobs):
     )
 
 
+def _nec_row(**knobs):
+    """A made-up NEC row, whose Ditto count is a real ditto."""
+    from custom_components.hair.ir_command import build_decoded_command
+
+    pytest.importorskip("infrared_protocols")
+    raw = build_decoded_command("NEC", 0x10, 0x20).get_raw_timings()
+    code = raw_to_pronto(list(raw), frequency=38000)
+    return mint_command(
+        name="Volume", protocol="PRONTO", code=code, raw_timings=list(raw),
+        frequency=38000,
+        identity=try_decode_identity(ProntoCommand(code).get_raw_timings()),
+        **knobs,
+    )
+
+
 class TestRule1TheRecord:
     def test_mint_records_the_block_it_estimated_against(self):
         row = _sony_row(send_count=3, repeat_count=2)
@@ -280,12 +304,26 @@ class TestRule1TheRecord:
         assert abs(_silence_ms(row) - before) <= 1
 
     def test_a_repeat_count_change_keeps_the_silence(self):
-        row = _sony_row(send_count=3, repeat_count=1)
+        """On NEC a Ditto count is real, so a change moves the block."""
+        row = _nec_row(send_count=3, repeat_count=1)
         before = _silence_ms(row)
         row.repeat_count = 4
         block_after = block_duration_us(build_like_send_path(row).get_raw_timings())
         assert abs(block_after - row.send_spacing_block_us) > 2_000
         assert abs(_silence_ms(row) - before) <= 1
+
+    def test_a_repeat_count_change_on_sony_moves_nothing(self):
+        """Sony repeats the whole frame, which is Send count's job: the
+        Ditto count never reaches its block (#356), so the block and the
+        stored spacing stay as they were."""
+        row = _sony_row(send_count=3, repeat_count=1)
+        stored = row.send_spacing_ms
+        row.repeat_count = 4
+        block_after = block_duration_us(build_like_send_path(row).get_raw_timings())
+        assert block_after == row.send_spacing_block_us
+        assert effective_spacing_ms(
+            stored, build_like_send_path(row), 3, row.send_spacing_block_us
+        ) == stored
 
     def test_an_unchanged_block_sends_the_stored_value(self):
         row = _sony_row(send_count=3, send_spacing_ms=300)

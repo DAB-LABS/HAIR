@@ -147,6 +147,9 @@ class TestWhatADittoDoesToTheBlock:
     ir-tx-knobs.ts that the original reading came from carries the same
     correction, so the two cannot drift apart again.
 
+    Since #356 HAIR hands the count only to NEC, Apple and JVC, so on
+    Sharp and Sony the block below simply does not grow.
+
     What matters for send spacing is the same either way, and is what
     this pins: whatever repeat_count does, it does it INSIDE the block
     the encoder returns. So a block measured after the build already

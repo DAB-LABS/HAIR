@@ -521,13 +521,15 @@ class TestRegistryIntegration:
 
         assert build_protocol_command("RCA", 0xF, 0x2A).modulation == 38000
 
-    def test_repeat_count_threads_to_tx(self):
+    def test_the_ditto_count_does_not_reach_tx(self):
+        """RCA repeats the whole frame, which is Send count's job, so a
+        row's Ditto count builds one frame (#356)."""
         from custom_components.hair.ir_command import build_decoded_command
 
         cmd = build_decoded_command("RCA", 0xF, 0x2A, repeat_count=3)
         assert cmd is not None
-        assert cmd.repeat_count == 3
-        assert len(cmd.get_raw_timings()) == 4 * 52
+        assert cmd.repeat_count == 0
+        assert len(cmd.get_raw_timings()) == 52
 
     @_needs_library
     def test_no_upstream_rca_module_today(self):
