@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "マッピングをクリアしました",
     "devdetail.mapping_failed": "マッピングに失敗しました：{message}",
     "devdetail.sent_cmd": "「{name}」を送信しました",
+    "devdetail.sent_cmd_skipped": "「{name}」を送信しました。{transmitters} は {band} MHz で送信できません。",
     "devdetail.send_failed": "送信に失敗しました：{message}",
     "devdetail.cmd_updated": "コマンドを更新しました",
     "devdetail.cmd_updated_repointed": "コマンドを更新しました。トリガー {names} を再ポイントしました。",

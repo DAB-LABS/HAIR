@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Mapeamento limpo",
     "devdetail.mapping_failed": "Falha no mapeamento: {message}",
     "devdetail.sent_cmd": "\"{name}\" enviado",
+    "devdetail.sent_cmd_skipped": "\"{name}\" enviado. {transmitters} não consegue enviar em {band} MHz.",
     "devdetail.send_failed": "Falha ao enviar: {message}",
     "devdetail.cmd_updated": "Comando atualizado",
     "devdetail.cmd_updated_repointed": "Comando atualizado. Gatilho {names} redirecionado.",

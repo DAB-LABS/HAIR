@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Toewijzing gewist",
     "devdetail.mapping_failed": "Toewijzing mislukt: {message}",
     "devdetail.sent_cmd": "\"{name}\" verzonden",
+    "devdetail.sent_cmd_skipped": "\"{name}\" verzonden. {transmitters} kan niet op {band} MHz zenden.",
     "devdetail.send_failed": "Verzenden mislukt: {message}",
     "devdetail.cmd_updated": "Commando bijgewerkt",
     "devdetail.cmd_updated_repointed": "Commando bijgewerkt. Trigger {names} opnieuw gericht.",

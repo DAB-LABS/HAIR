@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Mappatura cancellata",
     "devdetail.mapping_failed": "Mappatura non riuscita: {message}",
     "devdetail.sent_cmd": "\"{name}\" inviato",
+    "devdetail.sent_cmd_skipped": "\"{name}\" inviato. {transmitters} non può trasmettere a {band} MHz.",
     "devdetail.send_failed": "Invio non riuscito: {message}",
     "devdetail.cmd_updated": "Comando aggiornato",
     "devdetail.cmd_updated_repointed": "Comando aggiornato. Trigger {names} ripuntato.",

@@ -146,3 +146,21 @@ export function deviceRefusal(
 
 /** The round 1 name, kept for its callers. */
 export const rfRefusal = sendRefusal;
+
+/** A device Test that went out, naming each RF transmitter on the device
+ *  that could not take the band: the locale key and its values, or null
+ *  when every transmitter took it. Pure, for the node tests. */
+export function sentSkippedKey(
+    command: string,
+    skipped: { name: string; band: string }[] | undefined,
+): { key: string; params: Record<string, string> } | null {
+    if (!skipped || skipped.length === 0) return null;
+    return {
+        key: "devdetail.sent_cmd_skipped",
+        params: {
+            name: command,
+            transmitters: skipped.map((s) => s.name).join(", "),
+            band: skipped[0].band,
+        },
+    };
+}

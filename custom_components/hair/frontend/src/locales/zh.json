@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "已清除映射",
     "devdetail.mapping_failed": "映射失败：{message}",
     "devdetail.sent_cmd": "已发送“{name}”",
+    "devdetail.sent_cmd_skipped": "已发送“{name}”。{transmitters} 无法以 {band} MHz 发送。",
     "devdetail.send_failed": "发送失败：{message}",
     "devdetail.cmd_updated": "命令已更新",
     "devdetail.cmd_updated_repointed": "命令已更新。触发器 {names} 已重新指向。",

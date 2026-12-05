@@ -701,6 +701,19 @@ RF_NO_RANGES = "no_ranges"
 # and core would otherwise refuse a row learned at 433.84 MHz on a puck
 # declared at 433.92. Under the 500 kHz between 433.42 and 433.92.
 RF_SEND_SUBSTITUTE_TOLERANCE_HZ = 400_000
+# A CC1101 tunes 300 to 348, 387 to 464 and 779 to 928 MHz (TI CC1101
+# datasheet, "Frequency bands"). ESPHome hands Home Assistant one range
+# per radio entity, so a CC1101 config can only declare the whole span,
+# and a send asked for in a gap goes nowhere while HAIR calls it sent. An
+# ESPHome transmitter that declares exactly this span is read as these
+# three bands (rf_send.transmitter_ranges). Anything else it declares is
+# trusted as it stands.
+CC1101_SPAN_HZ = (300_000_000, 928_000_000)
+CC1101_BANDS_HZ = (
+    (300_000_000, 348_000_000),
+    (387_000_000, 464_000_000),
+    (779_000_000, 928_000_000),
+)
 # A radio row's sends when nothing measured its repeats; a measured
 # count seeds from rf_repeats_observed, never below RF_MIN_SEND_COUNT.
 RF_DEFAULT_SEND_COUNT = 4

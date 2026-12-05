@@ -434,6 +434,7 @@
     "devdetail.mapping_cleared": "Mappage effacé",
     "devdetail.mapping_failed": "Échec du mappage : {message}",
     "devdetail.sent_cmd": "\"{name}\" envoyé",
+    "devdetail.sent_cmd_skipped": "\"{name}\" envoyé. {transmitters} ne peut pas émettre à {band} MHz.",
     "devdetail.send_failed": "Échec de l'envoi : {message}",
     "devdetail.cmd_updated": "Commande mise à jour",
     "devdetail.cmd_updated_repointed": "Commande mise à jour. Déclencheur {names} re-pointé.",

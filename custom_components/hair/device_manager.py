@@ -1104,6 +1104,7 @@ class DeviceManager:
         pinned: bool = False,
         origin: str | None = None,
         group_label: str | None = None,
+        rf_skipped: list[dict[str, str]] | None = None,
     ) -> Any:
         """Send a stored IR command via all configured emitters (broadcast).
 
@@ -1111,6 +1112,9 @@ class DeviceManager:
         one back through this method, and the run's ``GroupResult`` is
         returned; every other command returns None. ``group_label`` is
         the group a step belongs to, for the Mirror's label.
+        ``rf_skipped``, when given, gathers each radio transmitter that was
+        up but could not take the code's band while another sent it, for
+        the panel's Test line.
 
         Uses ``homeassistant.components.infrared.async_send_command``
         (HA 2026.4+) which accepts an ``infrared_protocols.Command``
@@ -1159,6 +1163,7 @@ class DeviceManager:
                     device, command, origin or ORIGIN_MANAGER
                 ),
                 group_label=group_label,
+                rf_skipped=rf_skipped,
             )
             return None
 
@@ -1709,6 +1714,7 @@ class DeviceManager:
         pinned: bool = False,
         sent: Any | None = None,
         group_label: str | None = None,
+        rf_skipped: list[dict[str, str]] | None = None,
     ) -> set[str]:
         """The radio twin of ``_async_broadcast`` (RF send, T1).
 
@@ -1774,11 +1780,36 @@ class DeviceManager:
         self._note_air_end(device.id, plan.air_s)
         for entity_id in plan.landed:
             self._dismiss_emitter_notification(entity_id)
+        if rf_skipped is not None:
+            rf_skipped.extend(self._band_skips(plan, command))
         if sent is not None:
             from .send_signal import SIGNAL_DEVICE_SENT
 
             async_dispatcher_send(self._hass, SIGNAL_DEVICE_SENT, sent)
         return plan.landed
+
+    def _band_skips(self, plan: Any, command: IRCommand) -> list[dict[str, str]]:
+        """Transmitters that were up but could not take the band."""
+        from .const import RF_FREQUENCY_UNSUPPORTED
+        from .rf_band import band_label
+
+        frequency_hz = getattr(command, "rf_frequency_hz", None)
+        if not frequency_hz:
+            return []
+        skips: list[dict[str, str]] = []
+        for entity_id, fit in plan.fits.items():
+            if fit.ok or fit.code != RF_FREQUENCY_UNSUPPORTED:
+                continue
+            state = self._hass.states.get(entity_id)
+            name = (
+                (state.attributes or {}).get("friendly_name") if state is not None else None
+            ) or entity_id
+            skips.append({
+                "entity_id": entity_id,
+                "name": str(name),
+                "band": band_label(frequency_hz),
+            })
+        return skips
 
     async def async_send_matrix_cell(
         self,

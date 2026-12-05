@@ -1251,9 +1251,13 @@ async def ws_send_command(
     )
     from .grouped import GroupResult, GroupRunError
 
+    # A radio transmitter that was up but could not take the band while
+    # another sent the code: the Test line names it.
+    rf_skipped: list[dict[str, str]] = []
     try:
         outcome = await manager.async_send_command(
             msg["device_id"], msg["command_id"], heard_future=heard_future,
+            rf_skipped=rf_skipped,
         )
     except GroupRunError as err:
         heard_future.cancel()
@@ -1295,9 +1299,10 @@ async def ws_send_command(
     except (TimeoutError, asyncio.CancelledError):
         heard_future.cancel()
         heard = False
-    connection.send_result(
-        msg["id"], {"sent": True, "heard": heard, "receiver": receiver}
-    )
+    result: dict[str, Any] = {"sent": True, "heard": heard, "receiver": receiver}
+    if rf_skipped:
+        result["skipped"] = rf_skipped
+    connection.send_result(msg["id"], result)
 
 
 # --- Grouped commands (grouped-signals.md) ---------------------------------

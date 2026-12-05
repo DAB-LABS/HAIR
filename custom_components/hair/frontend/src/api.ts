@@ -306,7 +306,9 @@ export class HairApi {
 
     /** Transmit one command. ``heard`` reports whether the Mirror
      * caught this send's own echo within its wait -- the TEST button's
-     * SENT . HEARD reading. A send nothing hears is still a send. */
+     * SENT . HEARD reading. A send nothing hears is still a send.
+     * ``skipped`` names each RF transmitter that was up but could not
+     * take the code's band while another sent it. */
     sendCommand(
         deviceId: string,
         commandId: string,
@@ -315,12 +317,14 @@ export class HairApi {
         heard: boolean;
         receiver: string | null;
         group?: GroupRunResult;
+        skipped?: SkippedTransmitter[];
     }> {
         return this.hass.connection.sendMessagePromise<{
             sent: boolean;
             heard: boolean;
             receiver: string | null;
             group?: GroupRunResult;
+            skipped?: SkippedTransmitter[];
         }>({
             type: "hair/command/send",
             device_id: deviceId,
@@ -2170,6 +2174,14 @@ export class HairApi {
  * forty-block file does not paint a paragraph. The count is always
  * exact; when the list is capped, the key carries the remainder.
  */
+/** An RF transmitter that was up but could not take a code's band while
+ *  another transmitter on the device sent it (the Test line). */
+export interface SkippedTransmitter {
+    entity_id: string;
+    name: string;
+    band: string;
+}
+
 export interface LandedNotice {
     key: string;
     params: Record<string, string | number>;

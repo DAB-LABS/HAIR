@@ -31,9 +31,10 @@
 #     frequency refuses anything in the gaps.
 #   - Sends go out on the frequency HAIR asks for: the CC1101 retunes before
 #     each send, then goes back to the Listen frequency. A request in one of
-#     the gaps is refused in the log and nothing is sent, but Home Assistant
-#     and HAIR are still told it went out; only the ESPHome log shows the
-#     refusal. A send with no frequency goes out on the Listen frequency.
+#     the gaps is refused in the log and nothing is sent. HAIR refuses such
+#     a send before it leaves; anything else that sends through Home
+#     Assistant is still told it went out, and only the ESPHome log shows
+#     the refusal. A send with no frequency goes out on the Listen frequency.
 #     Only send on frequencies that are legal where you live.
 #   - The antenna and the module's matching decide how well each band works.
 #     A 433 MHz module hears 315 and 303.875 too, just less well.

@@ -23,7 +23,10 @@ fixed there and works. So a fixed transmitter within
 ``RF_SEND_SUBSTITUTE_TOLERANCE_HZ`` sends at its own value and says so;
 a range that holds the row's Hz sends it; everything else is refused
 before core is asked. A row with no frequency is never sent at a
-default.
+default. ESPHome declares one range per transmitter, so a CC1101 can
+only declare its whole span, gaps included; HAIR reads that span as the
+chip's three bands, so a send in a gap is refused rather than sent to
+nothing.
 
 THE COUNT. A send is ``send_count`` frames, bounded by the air-time cap.
 Core's ``repeat_count`` is the repeats after the first, so it is
@@ -39,6 +42,8 @@ from typing import Any
 
 from .const import (
     ASSIGN_SERVICE_TIMEOUT_S,
+    CC1101_BANDS_HZ,
+    CC1101_SPAN_HZ,
     MAX_SEND_COUNT,
     MEDIUM_RF,
     RF_ASSUMED_FRAME_GAP_US,
@@ -233,10 +238,12 @@ def _component(hass: Any) -> Any:
 
 
 def transmitter_ranges(hass: Any, entity_id: str) -> list[tuple[int, int]] | None:
-    """The transmitter's declared ranges; None when radio is not loaded.
+    """The transmitter's ranges; None when radio is not loaded.
 
     An entity the component does not know (removed, or not a
-    transmitter) declares nothing: an empty list.
+    transmitter) declares nothing: an empty list. An ESPHome transmitter
+    that declares exactly the CC1101's span is read as the chip's three
+    bands (``CC1101_BANDS_HZ``); anything else is read as declared.
     """
     component = _component(hass)
     if component is None:
@@ -249,7 +256,19 @@ def transmitter_ranges(hass: Any, entity_id: str) -> list[tuple[int, int]] | Non
     except Exception:  # a platform bug must not break the picker
         _LOGGER.debug("No frequency ranges from %s", entity_id, exc_info=True)
         return []
-    return [(int(low), int(high)) for low, high in (ranges or [])]
+    declared = [(int(low), int(high)) for low, high in (ranges or [])]
+    if declared == [CC1101_SPAN_HZ] and _platform(hass, entity_id) == "esphome":
+        # ESPHome carries one range per entity, so a CC1101 can only
+        # declare its whole span: read it as the chip's three bands, and
+        # a send in a gap is refused here, before the air.
+        return list(CC1101_BANDS_HZ)
+    return declared
+
+
+def _platform(hass: Any, entity_id: str) -> str | None:
+    from . import send_plan
+
+    return send_plan.emitter_platform(hass, entity_id)
 
 
 def transmitter_fit(
