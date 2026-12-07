@@ -31,7 +31,7 @@
     "device_automation": {
         "trigger_type": {
             "button_pressed": "按下 {subtype}",
-            "state_heard": "聽到狀態"
+            "state_heard": "已收到指令"
         }
     },
     "entity": {
