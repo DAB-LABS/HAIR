@@ -83,7 +83,9 @@ def _manager() -> MagicMock:
     return mgr
 
 
-async def _restored_entity(entity_cls, device, last_state, manager=None):
+async def _restored_entity(
+    entity_cls, device, last_state, manager=None, extra_data=None,
+):
     """Construct an entity, stub async_get_last_state, and run
     _async_restore_state() directly -- no dispatcher wiring needed
     since restore doesn't touch it.
@@ -100,7 +102,7 @@ async def _restored_entity(entity_cls, device, last_state, manager=None):
     entity.async_write_ha_state = MagicMock()
     entity.hass = MagicMock()
     entity.async_get_last_state = AsyncMock(return_value=last_state)
-    entity.async_get_last_extra_data = AsyncMock(return_value=None)
+    entity.async_get_last_extra_data = AsyncMock(return_value=extra_data)
     await entity._async_restore_state()
     return entity, mgr
 
@@ -231,6 +233,23 @@ async def test_preset_climate_restores_off_does_not_set_last_active():
     entity, _ = await _restored_entity(HAIRClimateEntity, _preset_climate_device(), last)
     assert entity.hvac_mode == HVACMode.OFF
     assert entity._last_active_hvac_mode is None
+
+
+@pytest.mark.asyncio
+async def test_preset_climate_restored_off_reads_last_active_from_its_payload():
+    # The state says only "off": the mode it was last on in comes from
+    # the entity's own payload, for the next "on" to go back to.
+    last = State("climate.x", "off", {})
+    extra = _ClimateExtraStoredData(
+        native_target_temperature=21.0, last_active_hvac_mode="heat",
+    )
+    entity, mgr = await _restored_entity(
+        HAIRClimateEntity, _preset_climate_device(), last, extra_data=extra,
+    )
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity._last_active_hvac_mode == HVACMode.HEAT
+    assert entity.extra_restore_state_data.last_active_hvac_mode == HVACMode.HEAT
+    mgr.async_send_command.assert_not_called()
 
 
 @pytest.mark.asyncio

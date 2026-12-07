@@ -172,6 +172,9 @@ class _ClimateExtraStoredData(ExtraStoredData):
     # payload written before they existed still reads.
     wanted_fan: str | None = None
     wanted_swing: str | None = None
+    # The mode an entity restored OFF turns back on into, and whose fan
+    # and swing lists it offers while off. The state only says "off".
+    last_active_hvac_mode: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -191,6 +194,7 @@ class _ClimateExtraStoredData(ExtraStoredData):
             native_target_temperature=float(raw) if raw is not None else None,
             wanted_fan=_text("wanted_fan"),
             wanted_swing=_text("wanted_swing"),
+            last_active_hvac_mode=_text("last_active_hvac_mode"),
         )
 
 
@@ -462,6 +466,31 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                 self._fan_mode = restored_fan
         if restored_mode != HVACMode.OFF:
             self._last_active_hvac_mode = restored_mode
+        else:
+            # Restored OFF: the state does not say which mode it was on
+            # in last. Without it, the lists offered while off, and an
+            # "on" that goes back to the last mode, used the first mode,
+            # which may offer no fan at all, until it was turned on once.
+            self._last_active_hvac_mode = await self._restore_last_active_mode()
+
+    async def _restore_last_active_mode(self) -> HVACMode | None:
+        """The mode this entity was last on in, from its own payload.
+        None when it wrote none, or when the mode is no longer one this
+        entity offers (a re-fit, a re-adopt, a changed mapping)."""
+        extra = await self.async_get_last_extra_data()
+        stored = (
+            _ClimateExtraStoredData.from_dict(extra.as_dict())
+            if extra is not None else None
+        )
+        if stored is None or stored.last_active_hvac_mode is None:
+            return None
+        try:
+            mode = HVACMode(stored.last_active_hvac_mode)
+        except ValueError:
+            return None
+        if mode == HVACMode.OFF or mode not in self.hvac_modes:
+            return None
+        return mode
 
     async def _restore_native_temperature(self, last_state: State) -> float | None:
         """The restored target temperature, in THIS entity's native
@@ -512,6 +541,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         )
         return _ClimateExtraStoredData(
             target, wanted_fan=self._wanted_fan, wanted_swing=self._wanted_swing,
+            last_active_hvac_mode=self._last_active_hvac_mode,
         )
 
     def _capture_active_mode(self) -> None:
