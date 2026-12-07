@@ -56,7 +56,7 @@
                 "state_attributes": {
                     "event_type": {
                         "state": {
-                            "ir_command_received": "已接收"
+                            "ir_command_received": "已收到"
                         }
                     }
                 }
