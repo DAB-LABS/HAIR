@@ -8063,6 +8063,9 @@ async def _arm_listen(
     def _finish() -> None:
         state["done"] = True
         monitor.unsubscribe(_on_signal)
+        closed = getattr(monitor, "listen_closed", None)
+        if closed is not None:
+            closed(state.pop("listen", None))
         timer = state.pop("timer", None)
         if timer is not None:
             timer.cancel()
@@ -8184,6 +8187,10 @@ async def _arm_listen(
         state["arm"] = arm
 
     monitor.subscribe(_on_signal)
+    # While it is open, what this receiver hears counts as recognised
+    # (the receiver callback's answer, Home Assistant 2027.1).
+    opened = getattr(monitor, "listen_opened", None)
+    state["listen"] = opened(receiver) if opened is not None else None
     state["timer"] = hass.loop.call_later(
         FITTING_LISTEN_TIMEOUT_S, _on_timeout
     )
