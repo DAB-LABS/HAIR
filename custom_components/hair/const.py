@@ -135,6 +135,11 @@ REPEAT_ATTRIBUTION_WINDOW = 1.0
 # HAIR recognized the frame. The echo of HAIR's own send counts as
 # recognized; this is the one switch if that should change.
 RECEIVER_ECHO_RECOGNIZED = True
+# The radio receiver callback's answer for the later frames of one press
+# (a held button, the repeats a remote sends anyway): the same as the
+# first frame's while this is True; False after the first when it is
+# False. One switch while the rule for repeats is settled.
+RF_RECEIVER_REPEATS_RECOGNIZED = True
 
 # Maximum delay (seconds) between two successive attributed dittos in the same
 # burst. NEC dittos arrive ~110ms apart; > 250ms means the burst is over and

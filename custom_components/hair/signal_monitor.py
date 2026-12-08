@@ -21,6 +21,7 @@ import copy
 import logging
 import math
 import time
+import types
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -71,10 +72,12 @@ from .const import (
     RECEIVER_HEARD_MIN_GAP_S,
     REPEAT_ATTRIBUTION_WINDOW,
     RF_BURST_HOLD_S,
+    RF_BURST_SILENCE_S,
     RF_GAP_MEASURED,
     RF_MIN_BODY_EDGES,
     RF_MIN_FRAMES,
     RF_PROTOCOL,
+    RF_RECEIVER_REPEATS_RECOGNIZED,
     RF_ROLLING_CODE,
     RF_ROLLING_CODE_MESSAGE,
     RF_UNREAD_MIN_EDGES,
@@ -728,6 +731,9 @@ class SignalMonitor:
         from .rf_replay import RollingReplay
 
         self._rf_replay = RollingReplay()
+        # When each radio code was last recognized on each receiver, for
+        # the receiver callback's answer to a press's later frames.
+        self._rf_recognized_at: dict[tuple[str, str], float] = {}
         # Security+ 1.0's two half-words, put back together per receiver
         # when they arrive as separate bursts (``rf_secplus``).
         from .rf_secplus import HalfHolder
@@ -2885,6 +2891,10 @@ class SignalMonitor:
         """
         if any(r is None or r == receiver_entity_id for r in self._listens.values()):
             return True
+        return self._hair_window_open(receiver_entity_id)
+
+    def _hair_window_open(self, receiver_entity_id: str | None) -> bool:
+        """A capture device's window HAIR opened on this receiver, still open."""
         if receiver_entity_id is None or receiver_entity_id not in self._windows_opened:
             return False
         from .receiver_window import is_capturing
@@ -2932,7 +2942,11 @@ class SignalMonitor:
         return False
 
     def recognizes(
-        self, n: NormalizedSignal, receiver_entity_id: str | None
+        self,
+        n: NormalizedSignal,
+        receiver_entity_id: str | None,
+        *,
+        windows: bool = True,
     ) -> bool:
         """Does this capture mean something the user set up in HAIR?
 
@@ -2947,12 +2961,16 @@ class SignalMonitor:
         standalone repeat frame never gets here: it answers False, as
         core's own NEC integrations do.
 
+        With ``windows`` False the open-window rule is skipped and only
+        the identity look-ups answer: the radio callback keeps its own
+        window rule (``_rf_answer``).
+
         Read only. Nothing here fires, claims, stamps or stores, so the
         pipeline that runs next is unchanged. A look-up that raises
         answers False.
         """
         try:
-            if self._listening_on(receiver_entity_id):
+            if windows and self._listening_on(receiver_entity_id):
                 return True
             if RECEIVER_ECHO_RECOGNIZED and self._echo_recognized(n, receiver_entity_id):
                 return True
@@ -3168,8 +3186,116 @@ class SignalMonitor:
                     rid, fingerprint, voted=False, reason=candy_feed.STATIC_LONE
                 )
 
-    def _on_rf_signal(self, signal: Any, receiver_entity_id: str) -> None:
-        """Handle a capture from a radio frequency receiver.
+    def _rf_window_open(self, receiver_entity_id: str) -> bool:
+        """A window HAIR opened on this radio receiver is open: its own
+        software window on an always-on receiver, or a capture window
+        HAIR opened on a windowed one. An infrared Listen never counts:
+        it has no use for a radio capture."""
+        if self.rf_always_on.attached(receiver_entity_id):
+            return self.rf_always_on.window_open(receiver_entity_id)
+        return self._hair_window_open(receiver_entity_id)
+
+    def _rf_answer(
+        self, analysis: Any, receiver_entity_id: str, *, frames: int | None = None
+    ) -> bool:
+        """Is this press, or this one frame of it, meant for HAIR?
+
+        The answer a radio receiver's callback returns (GH #368, Home
+        Assistant core#196465): from 2027.1 the receiver writes its own
+        state only when at least one subscriber says True. HAIR says True
+        for:
+
+        - a press whose identity HAIR knows (``recognizes`` without its
+          window rule: the echo of HAIR's own send, a trigger in scope, a
+          Device's command);
+        - a frame with at least ``RF_UNREAD_MIN_EDGES`` body edges while
+          a window HAIR opened is open on that receiver
+          (``_rf_window_open``), because the user asked HAIR to listen.
+          That bar is the whole noise rule inside a window: noise that
+          long answers True there, as an unread code does.
+
+        False for a rolling code heard before (a recording), a code only
+        the Sniffer knows, a shorter frame or a new code with no HAIR
+        window open, and noise outside a window.
+
+        ``frames`` is how many frames of this code the receiver's burst
+        holds so far, on a receiver that hands over one frame per capture.
+        Below ``RF_MIN_FRAMES`` the burst cannot vote yet, and a burst that
+        ends there is dropped as a lone frame, so the frame answers False
+        and a later frame of the same press answers for it.
+
+        The later frames of one press answer as the first True one did
+        while ``RF_RECEIVER_REPEATS_RECOGNIZED`` is True, and False when it
+        is not: a frame of the same code on the same receiver within
+        ``RF_BURST_SILENCE_S`` of the last recognized one is a repeat.
+
+        It only reads: no trigger fires, no hit counts and the rolling
+        memory doesn't move (the burst's own check records the press).
+        Anything that raises answers False.
+        """
+        from .rf_family import rolling_identity
+        from .rf_replay import REPLAY
+
+        try:
+            if frames is not None and frames < RF_MIN_FRAMES:
+                return False
+            now = time.monotonic()
+            rolling = rolling_identity(analysis.frame)
+            if rolling is not None and self._rf_replay.check(
+                rolling, now, record=False
+            ) == REPLAY:
+                return False
+            if (
+                analysis.body_edges >= RF_UNREAD_MIN_EDGES
+                and self._rf_window_open(receiver_entity_id)
+            ):
+                recognized = True
+            else:
+                n = _normalize_rf(types.SimpleNamespace(
+                    protocol=RF_PROTOCOL, raw_timings=list(analysis.frame), rf=analysis,
+                ))
+                # The infrared callback's read-only identity look-ups,
+                # without its window rule: an echo of HAIR's own send, a
+                # trigger in scope, a Device's command.
+                recognized = self.recognizes(n, receiver_entity_id, windows=False)
+            if not recognized:
+                return False
+            key = (receiver_entity_id, rolling.fingerprint if rolling else analysis.fingerprint)
+            last = self._rf_recognized_at.get(key)
+            self._rf_recognized_at[key] = now
+            if len(self._rf_recognized_at) > 256:
+                self._rf_recognized_at.pop(next(iter(self._rf_recognized_at)))
+            repeat = last is not None and now - last <= RF_BURST_SILENCE_S
+            return RF_RECEIVER_REPEATS_RECOGNIZED or not repeat
+        except Exception:
+            _LOGGER.debug(
+                "Could not tell the radio receiver %s whether a press was "
+                "HAIR's; answering no", receiver_entity_id, exc_info=True,
+            )
+            return False
+
+    def _rf_frame_answer(
+        self, piece: Any, parts: Any, receiver_entity_id: str, frames: int
+    ) -> bool:
+        """``_rf_answer`` for one frame held for a burst, read as a press
+        of its own. Guarded: a frame that cannot be read answers False and
+        still goes to its burst."""
+        from .rf_frames import capture_of_piece
+
+        try:
+            return self._rf_answer(
+                capture_of_piece(piece, parts), receiver_entity_id, frames=frames
+            )
+        except Exception:
+            _LOGGER.debug(
+                "Could not read a radio frame on %s for its answer",
+                receiver_entity_id, exc_info=True,
+            )
+            return False
+
+    def _on_rf_signal(self, signal: Any, receiver_entity_id: str) -> bool:
+        """Handle a capture from a radio frequency receiver, and say
+        whether it was meant for HAIR (``_rf_answer``, GH #368).
 
         The capture is cut into pieces and the pieces with a body are
         kept (``rf_frames``). Then one of two things, by what the
@@ -3191,8 +3317,19 @@ class SignalMonitor:
         decoders. Nothing on this path logs above debug or writes per
         capture: an always-on receiver reports several captures a second
         with nobody pressing anything.
+
+        The answer only reads, so the press itself is handled exactly as
+        before: a whole press answers for its vote, read before the press
+        goes on, and a frame held for a burst answers for itself (any of
+        the capture's frames), read after it joined its burst. A raise
+        while the press goes on is logged and costs no answer.
         """
-        from .rf_frames import bodied_pieces, frame_fingerprint, split_frames, vote
+        from .rf_frames import (
+            bodied_pieces,
+            frame_fingerprint,
+            split_frames,
+            vote,
+        )
         from .rf_secplus import pair_in_capture
 
         started = time.perf_counter_ns()
@@ -3222,7 +3359,7 @@ class SignalMonitor:
                     "Radio capture on %s had no frame with a body "
                     "(%d values); dropped", receiver_entity_id, len(timings),
                 )
-            return
+            return False
         # A capture holding a whole Security+ 1.0 press votes its two
         # halves apart and goes on as one word; anything else votes as one.
         analysis = pair_in_capture(bodied, vote, RF_MIN_FRAMES) or vote(bodied)
@@ -3234,10 +3371,17 @@ class SignalMonitor:
             # window (a one-frame-per-capture receiver) cancels it.
             self.rf_always_on.note_unread(receiver_entity_id, readable=False)
         if analysis is not None:
-            self._emit_rf(
-                analysis, signal, receiver_entity_id,
-                frames=len(bodied), raw=timings,
-            )
+            answer = self._rf_answer(analysis, receiver_entity_id)
+            try:
+                self._emit_rf(
+                    analysis, signal, receiver_entity_id,
+                    frames=len(bodied), raw=timings,
+                )
+            except Exception:
+                # Logged as core would log it, without losing the answer.
+                _LOGGER.exception(
+                    "Error handling a radio press on %s", receiver_entity_id
+                )
         else:
             assembler = self._rf_assembler(receiver_entity_id)
             if self._candy:
@@ -3256,8 +3400,18 @@ class SignalMonitor:
             else:
                 for piece, parts in bodied:
                     assembler.add(frame_fingerprint(parts), (piece, parts), signal)
+            # Read after the frames joined their bursts, so each knows how
+            # many frames of its code the burst holds.
+            answer = any(
+                self._rf_frame_answer(
+                    piece, parts, receiver_entity_id,
+                    assembler.frames_of(frame_fingerprint(parts)),
+                )
+                for piece, parts in bodied
+            )
         if always_on:
             self.rf_always_on.note_time(receiver_entity_id, started)
+        return answer
 
     def _emit_rf(
         self,
