@@ -1,4 +1,4 @@
-"""The infrared receiver callback answers whether HAIR recognised the frame.
+"""The infrared receiver callback answers whether HAIR recognized the frame.
 
 From Home Assistant 2027.1 an infrared receiver's state moves only when a
 subscriber's callback returns True. HAIR answers True for a capture that
@@ -62,7 +62,7 @@ def _n(timings=None):
     return sm.normalize(parsed)
 
 
-class TestWhatIsRecognised:
+class TestWhatIsRecognized:
     def test_an_unknown_code_is_not(self):
         monitor = _monitor()
         assert monitor.recognizes(_n(), RECEIVER) is False
@@ -140,16 +140,34 @@ class TestWhatIsRecognised:
         monitor.listen_closed(token)
         assert monitor.recognizes(_n(), RECEIVER) is False
 
-    def test_an_open_capture_window_on_the_receiver(self):
+    def test_a_capture_window_hair_opened_and_not_one_another_tool_opened(self):
         monitor = _monitor()
-        monitor._hass.states.get = lambda eid: (
-            SimpleNamespace(state="on", attributes={"capturing": True})
-            if eid == RECEIVER else None
+        capturing = {RECEIVER: True, OTHER: True}
+        monitor._hass.states.get = lambda eid: SimpleNamespace(
+            state="on", attributes={"capturing": capturing.get(eid, False)}
         )
+        # Open, but not by HAIR: nothing.
+        assert monitor.recognizes(_n(), RECEIVER) is False
+        monitor.window_opened(RECEIVER)
         assert monitor.recognizes(_n(), RECEIVER) is True
         assert monitor.recognizes(_n(), OTHER) is False
+        # It closed by itself; the next opening is not HAIR's.
+        capturing[RECEIVER] = False
+        assert monitor.recognizes(_n(), RECEIVER) is False
+        capturing[RECEIVER] = True
+        assert monitor.recognizes(_n(), RECEIVER) is False
+        monitor.window_opened(RECEIVER)
+        monitor.window_closed(RECEIVER)
+        assert monitor.recognizes(_n(), RECEIVER) is False
 
-    def test_a_look_up_that_raises_is_not_recognised(self):
+    def test_another_integrations_send_window_is_not_hairs_code(self):
+        monitor = _monitor()
+        monitor._foreign_pending["infrared.someone_elses_emitter"] = {
+            "expires": time.monotonic() + 5, "medium": "ir", "label": "x",
+        }
+        assert monitor.recognizes(_n(), RECEIVER) is False
+
+    def test_a_look_up_that_raises_is_not_recognized(self):
         monitor = _monitor()
         monitor._trigger_manager.recognizes.side_effect = RuntimeError("boom")
         assert monitor.recognizes(_n(), RECEIVER) is False
@@ -208,6 +226,27 @@ class TestTheCallback:
             assert monitor._on_received_signal(_signal(_nec()), RECEIVER) is False
         process.assert_called_once()
 
+    def test_a_fingerprint_that_raises_keeps_the_answer_and_the_pipeline(self):
+        monitor = _monitor()
+        monitor._trigger_manager.recognizes.return_value = True
+        real = sm.EventParser.device_fingerprint
+        calls = []
+
+        def second_call_raises(*args, **kwargs):
+            # The decode makes it once; the ditto sentinel's call raises.
+            calls.append(1)
+            if len(calls) > 1:
+                raise RuntimeError("x")
+            return real(*args, **kwargs)
+
+        with (
+            patch.object(sm.EventParser, "device_fingerprint", side_effect=second_call_raises),
+            patch.object(monitor, "_process_parsed_signal") as process,
+        ):
+            assert monitor._on_received_signal(_signal(_nec()), RECEIVER) is True
+        assert len(calls) == 2
+        process.assert_called_once()
+
     def test_a_signal_that_does_not_parse_is_false(self):
         monitor = _monitor()
         with patch.object(sm.EventParser, "parse_received_signal", return_value=None):
@@ -221,32 +260,34 @@ class TestTheCallback:
 
 
 class TestRepeatFrames:
-    def test_a_ditto_follows_its_recognised_press(self):
+    """A standalone repeat frame answers False, as core's NEC integrations
+    do (``NECCommand.from_raw_timings`` refuses fewer than 67 timings)."""
+
+    def test_a_ditto_after_a_recognized_press_is_false(self):
         monitor = _monitor()
         monitor._trigger_manager.recognizes.return_value = True
         with patch.object(monitor, "_process_parsed_signal"):
             assert monitor._on_received_signal(_signal(_nec()), RECEIVER) is True
-            assert monitor._on_received_signal(_signal(DITTO), RECEIVER) is True
-            assert monitor._on_received_signal(_signal(DITTO), RECEIVER) is True
-
-    def test_a_ditto_of_an_unknown_press_is_false(self):
-        monitor = _monitor()
-        with patch.object(monitor, "_process_parsed_signal"):
-            assert monitor._on_received_signal(_signal(_nec()), RECEIVER) is False
             assert monitor._on_received_signal(_signal(DITTO), RECEIVER) is False
 
-    def test_a_ditto_on_another_receiver_or_late_is_false(self):
+    def test_short_noise_never_answers_true(self):
         monitor = _monitor()
         monitor._trigger_manager.recognizes.return_value = True
-        now = SimpleNamespace(t=100.0)
-        with (
-            patch.object(monitor, "_process_parsed_signal"),
-            patch.object(sm, "monotonic", lambda: now.t),
-        ):
+        monitor._hair_store.match_command.return_value = ("dev", "cmd")
+        with patch.object(monitor, "_process_parsed_signal"):
             monitor._on_received_signal(_signal(_nec()), RECEIVER)
-            assert monitor._on_received_signal(_signal(DITTO), OTHER) is False
-            now.t += sm.DITTO_FOLLOWS_PRESS_S + 0.1
-            assert monitor._on_received_signal(_signal(DITTO), RECEIVER) is False
+            for noise in ([300, -300], [9000, -2250, 560], [560, -560, 560, -560, 560]):
+                assert monitor._on_received_signal(_signal(noise), RECEIVER) is False
+
+    def test_a_ditto_still_reaches_hairs_own_repeat_handling(self):
+        monitor = _monitor()
+        with (
+            patch.object(monitor, "_maybe_attribute_repeat_frame") as attribute,
+            patch.object(monitor, "_hold_ditto") as hold,
+        ):
+            monitor._on_received_signal(_signal(DITTO), RECEIVER)
+        attribute.assert_called_once()
+        hold.assert_called_once()
 
 
 class _Hass:
@@ -302,6 +343,9 @@ class TestTheListenDoor:
         src = (Path(__file__).parent.parent / "websocket_api.py").read_text(encoding="utf-8")
         body = src[src.index("async def _arm_listen("):]
         body = body[: body.index("\n@websocket_api")]
+        pill = src[src.index("async def ws_receiver_listen("):]
+        pill = pill[: pill.index("\n@websocket_api")]
+        assert '"window_opened" if msg["on"] else "window_closed"' in pill
         assert '"listen_opened"' in body and "opened(receiver)" in body
         assert '"listen_closed"' in body and 'closed(state.pop("listen", None))' in body
 
@@ -329,3 +373,157 @@ class TestTheListenDoor:
             assert opened == [ATHOM_RX] and closed == []
             conn.subscriptions[9]()
         assert closed == [1]
+
+
+def _ticket(n, **over):
+    now = time.monotonic()
+    ticket = {
+        "expires": now + 5, "armed_at": now, "medium": "ir",
+        "decoded_fp": None, "sig_fp": "nothing", "norm_fp": None, "row_key": "r",
+    }
+    ticket.update(over)
+    return ticket
+
+
+class TestTheEchoTiers:
+    """``_match_echo``'s identity tiers, read only."""
+
+    def test_by_decoded_identity_signal_fingerprint_and_burst(self):
+        n = _n()
+        for ticket in (
+            _ticket(n, decoded_fp=n.decoded_fingerprint),
+            _ticket(n, sig_fp=n.sig_fp),
+            _ticket(n, burst_sig_fp=n.sig_fp),
+        ):
+            monitor = _monitor()
+            monitor._echo_expectations.append(ticket)
+            assert monitor.recognizes(n, RECEIVER) is True, ticket
+
+    def test_the_tolerant_tier_only_for_a_capture_nothing_decoded(self):
+        n = _n()
+        monitor = _monitor()
+        monitor._echo_expectations.append(_ticket(n, norm_fp=n.norm_fp))
+        assert n.decoded_fingerprint is not None
+        assert monitor.recognizes(n, RECEIVER) is False
+        n.decoded_fingerprint = None
+        assert monitor.recognizes(n, RECEIVER) is True
+
+    def test_another_medium_is_not_an_echo(self):
+        n = _n()
+        monitor = _monitor()
+        monitor._echo_expectations.append(
+            _ticket(n, decoded_fp=n.decoded_fingerprint, medium="rf")
+        )
+        assert monitor.recognizes(n, RECEIVER) is False
+
+    def test_a_ticket_spent_for_this_receiver_after_its_guard_is_a_press(self):
+        n = _n()
+        monitor = _monitor()
+        now = time.monotonic()
+        monitor._echo_expectations.append(_ticket(
+            n, decoded_fp=n.decoded_fingerprint, claim_budget=1,
+            claims_left={RECEIVER: 0}, guard_until=now - 0.1,
+        ))
+        assert monitor.recognizes(n, RECEIVER) is False
+        # Another receiver still has its claim.
+        assert monitor.recognizes(n, OTHER) is True
+        # Inside the guard it is still ours.
+        monitor._echo_expectations[0]["guard_until"] = now + 1
+        assert monitor.recognizes(n, RECEIVER) is True
+
+
+class TestAHeldNecButton:
+    def test_a_held_button_answers_once_for_its_press(self):
+        monitor = _monitor()
+        monitor._trigger_manager.recognizes.return_value = True
+        now = SimpleNamespace(t=100.0)
+        answers = []
+        with (
+            patch.object(monitor, "_process_parsed_signal"),
+            patch.object(sm, "monotonic", lambda: now.t),
+            patch.object(sm.time, "monotonic", lambda: now.t),
+        ):
+            answers.append(monitor._on_received_signal(_signal(_nec()), RECEIVER))
+            for _ in range(6):  # about 0.65 s of dittos
+                now.t += 0.108
+                answers.append(monitor._on_received_signal(_signal(DITTO), RECEIVER))
+        assert answers == [True] + [False] * 6
+
+
+class TestTheAirConditionerRemote:
+    """``MatrixListener.recognizes`` on a real index (made-up codes)."""
+
+    def _ready(self, **remote_kw):
+        from custom_components.hair.models import TriggerRemote
+
+        from .test_matrix_listener import _listener_ready
+
+        remote = TriggerRemote(id="r1", name="Made-up AC", climate_matrix=True, **remote_kw)
+        hass, store, listener = _listener_ready(remote)
+        return remote, hass, store, listener
+
+    def _ask(self, listener, pronto, receiver="infrared.bedroom"):
+        from .test_matrix_listener import _identity
+
+        identity = _identity(pronto)
+        return listener.recognizes(
+            identity.fingerprint, identity.byte_hash, identity.decoded_fingerprint, receiver,
+        )
+
+    def test_a_cell_is_recognized_and_nothing_is_recorded(self):
+        from .test_matrix_listener import PRONTO_COOL_22
+
+        remote, hass, store, listener = self._ready()
+        before = dict(listener._recent_hits)
+        assert self._ask(listener, PRONTO_COOL_22) is True
+        assert listener._recent_hits == before
+        assert remote.last_heard is None
+        store.update_trigger_remote.assert_not_called()
+        hass.bus.async_fire.assert_not_called()
+
+    def test_another_receiver_than_the_remotes_scope(self):
+        from .test_matrix_listener import PRONTO_COOL_22
+
+        _remote, _hass, _store, listener = self._ready(receiver_scope=["infrared.bedroom"])
+        assert self._ask(listener, PRONTO_COOL_22, "infrared.bedroom") is True
+        assert self._ask(listener, PRONTO_COOL_22, "infrared.kitchen") is False
+
+    def test_an_index_not_built_answers_no_and_builds_nothing(self):
+        from .test_matrix_listener import PRONTO_COOL_22
+
+        remote, hass, _store, listener = self._ready()
+        listener._index_cache.pop(remote.id)
+        with patch.object(listener, "_schedule_index_build") as build:
+            assert self._ask(listener, PRONTO_COOL_22) is False
+        build.assert_not_called()
+        hass.async_create_task.assert_not_called()
+
+    def test_a_remote_that_is_not_a_matrix_is_skipped(self):
+        from .test_matrix_listener import PRONTO_COOL_22
+
+        remote, _hass, _store, listener = self._ready()
+        remote.climate_matrix = False
+        assert self._ask(listener, PRONTO_COOL_22) is False
+
+    def test_an_unrelated_code(self):
+        from .test_matrix_listener import PRONTO_DEV_22
+
+        _remote, _hass, _store, listener = self._ready()
+        assert self._ask(listener, PRONTO_DEV_22) is False
+
+
+class TestADeviceCommandOnARealStore:
+    def test_the_command_index_answers(self):
+        from custom_components.hair.models import IRCommand, IRDevice
+        from custom_components.hair.storage import HAIRStore
+
+        monitor = _monitor()
+        n = _n()
+        store = HAIRStore(MagicMock())
+        store._loaded = True
+        monitor._hair_store = store
+        assert monitor.recognizes(n, RECEIVER) is False
+        store.add_device(IRDevice(id="d", name="Made-up TV", commands=[
+            IRCommand(id="c", name="Volume Up", decoded_fingerprint=n.decoded_fingerprint),
+        ]))
+        assert monitor.recognizes(n, RECEIVER) is True

@@ -132,12 +132,9 @@ EMITTER_STAGGER_GAP_S = 0.3
 REPEAT_ATTRIBUTION_WINDOW = 1.0
 
 # The infrared receiver callback's answer (Home Assistant 2027.1): whether
-# HAIR recognised the frame. The echo of HAIR's own send counts as
-# recognised; this is the one switch if that should change.
+# HAIR recognized the frame. The echo of HAIR's own send counts as
+# recognized; this is the one switch if that should change.
 RECEIVER_ECHO_RECOGNIZED = True
-# A NEC ditto answers as its press did while it follows that press's
-# frames this closely (dittos come about every 110 ms while held).
-DITTO_FOLLOWS_PRESS_S = 0.3
 
 # Maximum delay (seconds) between two successive attributed dittos in the same
 # burst. NEC dittos arrive ~110ms apart; > 250ms means the burst is over and

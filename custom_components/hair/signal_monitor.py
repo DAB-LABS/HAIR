@@ -46,7 +46,6 @@ from . import candy_feed
 from .const import (
     ASSIGN_SERVICE_TIMEOUT_S,
     DEFAULT_CARRIER_FREQUENCY,
-    DITTO_FOLLOWS_PRESS_S,
     DITTO_INTER_FRAME_MAX_S,
     ECHO_GARBLE_SIMILARITY,
     EVENT_DISMISS_ACTIVITY,
@@ -801,15 +800,15 @@ class SignalMonitor:
         self._ditto_anchor: dict[
             str, tuple[str | None, float, str | None]
         ] = {}
-        # The receiver callback's answer (Home Assistant 2027.1): per
-        # receiver, whether its last main frame was recognised and when
-        # its last frame came, so a NEC ditto answers as its press did.
-        self._recognized_press: dict[str, tuple[bool, float]] = {}
         # HAIR listening right now: one entry per open Listen, Learn or
         # Fix window (websocket_api._arm_listen), naming its receiver,
         # or None for every receiver.
         self._listens: dict[int, str | None] = {}
         self._listen_seq = 0
+        # Capture devices whose window HAIR opened from the Sniffer's
+        # pill (websocket_api.ws_receiver_listen), until HAIR closes it
+        # or the window is seen closed.
+        self._windows_opened: set[str] = set()
         # Running ditto count in the current burst, per receiver; reset on each
         # new main frame.
         self._ditto_running_count: dict[str, int] = {}
@@ -1122,8 +1121,8 @@ class SignalMonitor:
         handle bound to the dead object would otherwise look "covered"
         forever. When it transitions back to available, subscribe fresh,
         which resolves the CURRENT entity object. Ordinary value updates
-        (every received signal bumps the receiver's state) return on the
-        cheap path.
+        (a received signal bumps the receiver's state; from Home Assistant
+        2027.1 only a recognized one) return on the cheap path.
         """
         data = event.data or {}
         entity_id = data.get("entity_id")
@@ -2869,28 +2868,46 @@ class SignalMonitor:
         if token is not None:
             self._listens.pop(token, None)
 
+    def window_opened(self, receiver_entity_id: str) -> None:
+        """HAIR opened a capture device's window at the user's request."""
+        self._windows_opened.add(receiver_entity_id)
+
+    def window_closed(self, receiver_entity_id: str) -> None:
+        """HAIR closed it."""
+        self._windows_opened.discard(receiver_entity_id)
+
     def _listening_on(self, receiver_entity_id: str | None) -> bool:
         """Is HAIR listening on this receiver because the user asked?
 
         An open HAIR listen on it (or on every receiver), or a capture
-        device's window that is open now, however it was opened.
+        device's window HAIR opened that is still open. A window another
+        tool opened does not count.
         """
         if any(r is None or r == receiver_entity_id for r in self._listens.values()):
             return True
-        if receiver_entity_id is None:
+        if receiver_entity_id is None or receiver_entity_id not in self._windows_opened:
             return False
         from .receiver_window import is_capturing
 
-        return is_capturing(self._hass.states.get(receiver_entity_id))
+        if is_capturing(self._hass.states.get(receiver_entity_id)):
+            return True
+        # Closed since HAIR opened it: the next opening is not ours.
+        self._windows_opened.discard(receiver_entity_id)
+        return False
 
-    def _echo_recognized(self, n: NormalizedSignal) -> bool:
-        """Would the echo claim take this capture? Read only.
+    def _echo_recognized(
+        self, n: NormalizedSignal, receiver_entity_id: str | None
+    ) -> bool:
+        """Would ``_match_echo`` claim this capture as HAIR's own send?
 
-        The identity test of ``_match_echo``'s tickets and its foreign
-        beacon windows, spending nothing: no claim budget, no heard-by, no
-        Mirror row. A ticket whose budget is spent still answers yes, the
-        same send coming back once more. The garbled-echo swallow is left
-        out: a mangled capture answers by the other look-ups.
+        Its ticket test, read only: identity, an armed and unexpired
+        ticket of the capture's medium, and either claims left for this
+        receiver or the post-send guard still open. A ticket spent for
+        this receiver after its guard is a press to the pipeline, and so
+        it answers no here too. Nothing is spent: no claim budget, no
+        heard-by, no Mirror row. Another integration's send window is not
+        HAIR's code and does not count, and neither does the garbled-echo
+        swallow: a mangled capture answers by the other look-ups.
         """
         now = monotonic()
         for exp in self._echo_expectations:
@@ -2908,11 +2925,11 @@ class SignalMonitor:
                 )
                 or n.sig_fp == exp.get("burst_sig_fp")
             ):
-                return True
-        return any(
-            now <= pending["expires"] and (pending.get("medium") or "ir") == n.medium
-            for pending in self._foreign_pending.values()
-        )
+                budget = max(1, int(exp.get("claim_budget") or 1))
+                left = (exp.get("claims_left") or {}).get(receiver_entity_id, budget)
+                if left > 0 or now < exp.get("guard_until", 0.0):
+                    return True
+        return False
 
     def recognizes(
         self, n: NormalizedSignal, receiver_entity_id: str | None
@@ -2926,7 +2943,9 @@ class SignalMonitor:
         (``RECEIVER_ECHO_RECOGNIZED``); would reach an enabled trigger in
         scope on that receiver; is one of a HAIR Device's commands; or is
         a cell of a matrix Remote that hears that receiver. False for
-        anything else, a code that is only a Sniffer row included.
+        anything else, a code that is only a Sniffer row included. A
+        standalone repeat frame never gets here: it answers False, as
+        core's own NEC integrations do.
 
         Read only. Nothing here fires, claims, stamps or stores, so the
         pipeline that runs next is unchanged. A look-up that raises
@@ -2935,7 +2954,7 @@ class SignalMonitor:
         try:
             if self._listening_on(receiver_entity_id):
                 return True
-            if RECEIVER_ECHO_RECOGNIZED and self._echo_recognized(n):
+            if RECEIVER_ECHO_RECOGNIZED and self._echo_recognized(n, receiver_entity_id):
                 return True
             if self._trigger_manager is not None and self._trigger_manager.recognizes(
                 n.sig_fp,
@@ -2967,19 +2986,6 @@ class SignalMonitor:
             _LOGGER.debug("Could not tell whether HAIR knows a capture", exc_info=True)
             return False
 
-    def _ditto_recognized(self, rid_key: str) -> bool:
-        """A ditto answers as the press it follows, on the same receiver."""
-        last = self._recognized_press.get(rid_key)
-        if last is None:
-            return False
-        known, at = last
-        now = monotonic()
-        if now - at > DITTO_FOLLOWS_PRESS_S:
-            self._recognized_press.pop(rid_key, None)
-            return False
-        self._recognized_press[rid_key] = (known, now)
-        return known
-
     def _on_received_signal(
         self, signal: Any, receiver_entity_id: str | None = None
     ) -> bool:
@@ -2990,10 +2996,13 @@ class SignalMonitor:
         closure so ditto attribution and location-aware triggers know which
         receiver captured the signal.
 
-        Returns whether HAIR recognised the frame (``recognizes``): from
-        Home Assistant 2027.1 the receiver's state moves only for True;
-        older versions ignore the value. Every capture still goes down
-        the pipeline, recognised or not.
+        Returns whether HAIR recognized the frame (``recognizes``): from
+        Home Assistant 2027.1 the receiver's state moves only when at
+        least one subscriber says True; older versions ignore the value.
+        A standalone repeat frame (a NEC ditto) answers False, as core's
+        own NEC integrations do: it carries no code, and its press has
+        already answered. Every capture still goes down the pipeline,
+        recognized or not.
         """
         rid_key = receiver_entity_id or "__legacy__"
         arrived_at = time.time()
@@ -3013,11 +3022,10 @@ class SignalMonitor:
                     ))
             self._maybe_attribute_repeat_frame(rid_key)
             self._hold_ditto(signal, receiver_entity_id, rid_key)
-            return self._ditto_recognized(rid_key)
+            return False
 
         parsed = EventParser.parse_received_signal(signal)
         if parsed is None:
-            self._recognized_press.pop(rid_key, None)
             return False
         # Decoded once, here: the answer reads it, and the pipeline takes
         # it as it is.
@@ -3028,7 +3036,6 @@ class SignalMonitor:
             recognized = self.recognizes(n, receiver_entity_id)
         except Exception:
             _LOGGER.debug("Could not answer for a capture", exc_info=True)
-        self._recognized_press[rid_key] = (recognized, monotonic())
 
         # Sentinel write BEFORE scheduling the async work, so a ditto arriving
         # between this callback and the async-task completion sees "main frame
@@ -3037,12 +3044,19 @@ class SignalMonitor:
         # persistence (or removes the anchor on an early return). The dev_fp is
         # computed here too; duplicates the normalize() call -- acceptable for
         # the race fix.
-        n_dev_fp = EventParser.device_fingerprint(
-            parsed.protocol,
-            EventParser.extract_device_address(parsed.protocol, parsed.code),
-            parsed.raw_timings,
-            code=parsed.code,
-        )
+        # Guarded since the callback answers Home Assistant: a fingerprint
+        # that cannot be made must not cost the capture its pipeline or
+        # its answer.
+        try:
+            n_dev_fp = EventParser.device_fingerprint(
+                parsed.protocol,
+                EventParser.extract_device_address(parsed.protocol, parsed.code),
+                parsed.raw_timings,
+                code=parsed.code,
+            )
+        except Exception:
+            _LOGGER.debug("No device fingerprint for a capture", exc_info=True)
+            n_dev_fp = None
         self._ditto_anchor[rid_key] = (None, time.monotonic(), n_dev_fp)
         self._ditto_running_count[rid_key] = 0
         self._last_ditto_monotonic.pop(rid_key, None)

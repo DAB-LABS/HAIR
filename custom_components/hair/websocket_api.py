@@ -1889,6 +1889,13 @@ async def ws_receiver_listen(
     except Exception as err:
         connection.send_error(msg["id"], "listen_failed", str(err))
         return
+    # While it is open, what this receiver hears counts as recognized
+    # (the receiver callback's answer, Home Assistant 2027.1).
+    data = _get_first_entry_data(hass)
+    monitor = data.get("signal_monitor") if data else None
+    note = getattr(monitor, "window_opened" if msg["on"] else "window_closed", None)
+    if note is not None:
+        note(msg["receiver_entity_id"])
     connection.send_result(msg["id"], {"on": msg["on"]})
 
 
@@ -8187,7 +8194,7 @@ async def _arm_listen(
         state["arm"] = arm
 
     monitor.subscribe(_on_signal)
-    # While it is open, what this receiver hears counts as recognised
+    # While it is open, what this receiver hears counts as recognized
     # (the receiver callback's answer, Home Assistant 2027.1).
     opened = getattr(monitor, "listen_opened", None)
     state["listen"] = opened(receiver) if opened is not None else None
