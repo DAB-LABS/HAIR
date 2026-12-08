@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A Samsung32 code goes out once. It used to go out twice, so a toggle such as Eject, Menu or Info undid itself. The same applies to every IR protocol whose repeat is a whole second frame: Sony, Sharp, RC5, RC6, Marantz, RCA, NEC42 and TDC-38. The Ditto count, which is greyed out for these protocols, was still adding a frame; it now applies only to NEC, Apple, JVC and Kaseikyo, whose repeat is a short repeat frame, as the editor shows. If a command for one of these protocols stopped working after this update, set its Send count to 2 or 3. Reported by @nielssch (#356).
+- An air conditioner that was off when Home Assistant restarted remembers the mode it was last on in. It used to forget it until it was turned on once, and meanwhile offered the fan and swing choices of the first mode in its file, which may have none, so setting the fan before turning it on was refused.
 
 ## [1.6.0] - 2026-12-02 -- Press and Hold
 
