@@ -309,6 +309,33 @@ class TriggerManager:
         with contextlib.suppress(Exception):
             self._holds.forget(trigger_id)
 
+    def recognizes(
+        self,
+        fingerprint: str,
+        *,
+        protocol: str | None,
+        code: str | None,
+        receiver_entity_id: str | None,
+        byte_hash: str | None,
+        decoded_fingerprint: str | None,
+        norm_fp: str | None,
+        decode_covers: bool | None,
+    ) -> bool:
+        """Would this capture reach an enabled trigger on this receiver?
+
+        The look-up ``on_signal_captured`` starts with, and the receiver
+        scope it applies, read only: nothing counts, fires, holds or
+        dedups. For the receiver callback's answer (Home Assistant 2027.1).
+        """
+        triggers = self._store.get_triggers_for_signal(
+            protocol, code, fingerprint, byte_hash, decoded_fingerprint,
+            norm_fp, decode_covers,
+        )
+        return any(
+            self._receiver_scope_matches(trigger, receiver_entity_id)
+            for trigger in triggers
+        )
+
     def on_signal_captured(
         self,
         fingerprint: str,
