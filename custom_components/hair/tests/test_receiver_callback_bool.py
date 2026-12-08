@@ -160,6 +160,46 @@ class TestWhatIsRecognized:
         monitor.window_closed(RECEIVER)
         assert monitor.recognizes(_n(), RECEIVER) is False
 
+    def test_a_window_hair_opened_is_forgotten_when_it_closes_by_itself(self):
+        monitor = _monitor()
+        capturing = {RECEIVER: True}
+        monitor._hass.states.get = lambda eid: SimpleNamespace(
+            state="on", attributes={"capturing": capturing.get(eid, False)}
+        )
+        # Only the window is under test, not the subscriptions.
+        monitor._reconcile_receivers = MagicMock()
+
+        def change(old, new, entity_id=RECEIVER):
+            def state(value):
+                if value is None:
+                    return None
+                return SimpleNamespace(state="on", attributes={"capturing": value})
+
+            monitor._on_receiver_availability_change(SimpleNamespace(data={
+                "entity_id": entity_id, "old_state": state(old), "new_state": state(new),
+            }))
+
+        monitor.window_opened(RECEIVER)
+        # Its own updates while open, and the open itself arriving late,
+        # keep it.
+        change(False, True)
+        change(True, True)
+        assert monitor.recognizes(_n(), RECEIVER) is True
+        # It drained or timed out with no capture in between, and later
+        # another tool opened it: not HAIR's window.
+        change(True, False)
+        change(False, True)
+        assert monitor.recognizes(_n(), RECEIVER) is False
+        # The same when the receiver goes away or turns unavailable.
+        for gone in (None, False):
+            monitor.window_opened(RECEIVER)
+            change(True, gone)
+            assert RECEIVER not in monitor._windows_opened
+        # Another receiver closing leaves this one alone.
+        monitor.window_opened(RECEIVER)
+        change(True, False, entity_id=OTHER)
+        assert monitor.recognizes(_n(), RECEIVER) is True
+
     def test_another_integrations_send_window_is_not_hairs_code(self):
         monitor = _monitor()
         monitor._foreign_pending["infrared.someone_elses_emitter"] = {
@@ -336,16 +376,94 @@ class TestTheTriggerLookUp:
         assert events == []
 
 
+@pytest.fixture
+def _memory_store():
+    from custom_components.hair import receiver_window as rw
+
+    from .test_receiver_window import _MemStore
+
+    _MemStore.loaded = None
+    _MemStore.saved = []
+    with patch.object(rw, "Store", _MemStore):
+        yield
+
+
+async def _pill_wired(states, **kw):
+    """The Sniffer pill's door, with a monitor that only takes notes."""
+    from .test_receiver_window import _Hass, _loaded_store
+
+    hass = _Hass(states, **kw)
+    await _loaded_store(hass)
+    monitor = SimpleNamespace()
+    hass.data["hair"]["entry-1"].update({
+        "device_manager": MagicMock(), "signal_monitor": monitor,
+    })
+    return hass, monitor
+
+
 class TestTheListenDoor:
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_memory_store")
+    async def test_the_pill_tells_the_monitor_what_it_opened_and_closed(self):
+        from custom_components.hair.websocket_api import ws_receiver_listen
+
+        from .test_receiver_window import (
+            OFFICE_RX,
+            _conn,
+            _entries,
+            _Registry,
+            _registry,
+            v010,
+        )
+
+        hass, monitor = await _pill_wired({OFFICE_RX: v010()})
+        told: list = []
+        monitor.window_opened = lambda r: told.append(("opened", r))
+        monitor.window_closed = lambda r: told.append(("closed", r))
+        conn = _conn()
+        with _registry(_Registry(_entries())):
+            await ws_receiver_listen(hass, conn, {
+                "id": 2, "receiver_entity_id": OFFICE_RX, "on": True,
+            })
+            assert told == [("opened", OFFICE_RX)]
+            await ws_receiver_listen(hass, conn, {
+                "id": 3, "receiver_entity_id": OFFICE_RX, "on": False,
+            })
+        assert told == [("opened", OFFICE_RX), ("closed", OFFICE_RX)]
+        conn.send_error.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_memory_store")
+    async def test_a_window_that_would_not_open_is_not_told(self):
+        from custom_components.hair.websocket_api import ws_receiver_listen
+
+        from .test_receiver_window import (
+            OFFICE_RX,
+            _conn,
+            _entries,
+            _Registry,
+            _registry,
+            v010,
+        )
+
+        hass, monitor = await _pill_wired({OFFICE_RX: v010()}, fail_on={1})
+        told: list = []
+        monitor.window_opened = lambda r: told.append(("opened", r))
+        monitor.window_closed = lambda r: told.append(("closed", r))
+        conn = _conn()
+        with _registry(_Registry(_entries())):
+            await ws_receiver_listen(hass, conn, {
+                "id": 5, "receiver_entity_id": OFFICE_RX, "on": True,
+            })
+        assert conn.send_error.called
+        assert told == []
+
     def test_the_listen_registers_and_closes_its_window(self):
         from pathlib import Path
 
         src = (Path(__file__).parent.parent / "websocket_api.py").read_text(encoding="utf-8")
         body = src[src.index("async def _arm_listen("):]
         body = body[: body.index("\n@websocket_api")]
-        pill = src[src.index("async def ws_receiver_listen("):]
-        pill = pill[: pill.index("\n@websocket_api")]
-        assert '"window_opened" if msg["on"] else "window_closed"' in pill
         assert '"listen_opened"' in body and "opened(receiver)" in body
         assert '"listen_closed"' in body and 'closed(state.pop("listen", None))' in body
 

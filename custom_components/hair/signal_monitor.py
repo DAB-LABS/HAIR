@@ -1133,6 +1133,8 @@ class SignalMonitor:
         data = event.data or {}
         entity_id = data.get("entity_id")
         new_state = data.get("new_state")
+        if entity_id in self._windows_opened:
+            self._forget_window_if_closed(entity_id, data.get("old_state"), new_state)
         if (
             entity_id
             and entity_id.startswith("radio_frequency.")
@@ -2882,6 +2884,21 @@ class SignalMonitor:
         """HAIR closed it."""
         self._windows_opened.discard(receiver_entity_id)
 
+    def _forget_window_if_closed(
+        self, receiver_entity_id: str, old_state: Any, new_state: Any
+    ) -> None:
+        """The window HAIR opened closed by itself (drained, timed out,
+        the receiver went away): the next opening is not HAIR's.
+
+        Only an open-to-closed change counts, so the receiver's own
+        updates while open, and an open that shows a moment after HAIR
+        asked for it, keep the window.
+        """
+        from .receiver_window import is_capturing
+
+        if is_capturing(old_state) and not is_capturing(new_state):
+            self._windows_opened.discard(receiver_entity_id)
+
     def _listening_on(self, receiver_entity_id: str | None) -> bool:
         """Is HAIR listening on this receiver because the user asked?
 
@@ -2901,7 +2918,9 @@ class SignalMonitor:
 
         if is_capturing(self._hass.states.get(receiver_entity_id)):
             return True
-        # Closed since HAIR opened it: the next opening is not ours.
+        # Closed since HAIR opened it: the next opening is not ours. The
+        # one write in the look-up, and a backstop: the state watcher
+        # (_forget_window_if_closed) normally forgets it first.
         self._windows_opened.discard(receiver_entity_id)
         return False
 
