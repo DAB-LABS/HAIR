@@ -100,6 +100,12 @@ class BurstAssembler:
     def open_count(self) -> int:
         return len(self._open)
 
+    def frames_of(self, fingerprint: str) -> int:
+        """How many frames the open burst of this fingerprint holds (0 if
+        none is open). Read only."""
+        burst = self._open.get(fingerprint)
+        return len(burst.frames) if burst is not None else 0
+
     def add(
         self,
         fingerprint: str,

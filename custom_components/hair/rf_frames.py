@@ -543,6 +543,33 @@ def vote(
     )
 
 
+def capture_of_piece(piece: FramePiece, parts: FrameParts) -> RfCapture:
+    """One bodied frame read as a press of its own, with no vote.
+
+    The receiver's callback reads each frame of a one-frame-per-capture
+    receiver this way to answer for it at once (GH #368); the burst's
+    vote, later, is what files and fires. The frame is the piece's
+    edges, marks positive and spaces negative.
+    """
+    frame = [
+        width if index % 2 == 0 else -width
+        for index, width in enumerate(piece.edges)
+    ]
+    labels = body_labels(parts)
+    return RfCapture(
+        frame=frame,
+        fingerprint=frame_fingerprint(parts),
+        frame_hash=frame_hash(parts),
+        device_key=device_key(parts),
+        header_shape=header_shape(parts),
+        body_edges=len(parts.body),
+        votes=1,
+        **_gap_fields(piece.gap, frame),
+        short_mark_us=None,
+        sl_pattern="".join("L" if label else "S" for label in labels),
+    )
+
+
 def identity_of_frame(frame: list[int] | None) -> RfCapture | None:
     """The identity of one stored canonical frame (an RF row's timings).
 

@@ -77,8 +77,12 @@ class RollingReplay:
             collections.OrderedDict()
         )
 
-    def check(self, identity: Any, now: float) -> str:
+    def check(self, identity: Any, now: float, *, record: bool = True) -> str:
         """``NEW``, ``HELD`` or ``REPLAY`` for one press, recording it.
+
+        With ``record`` False it only answers, and remembers nothing: the
+        receiver's callback asks it for each frame before the burst's
+        vote, which is the one that records the press (GH #368).
 
         ``identity`` is an ``rf_family.RollingIdentity`` and ``now`` a
         monotonic time in seconds. A press with no rolling part to read, a
@@ -93,18 +97,22 @@ class RollingReplay:
         if rolling is None or getattr(identity, "seed", False):
             return NEW
         if identity.family == "keeloq":
-            return self._check_keeloq((identity.remote, identity.button), rolling, now)
+            return self._check_keeloq(
+                (identity.remote, identity.button), rolling, now, record
+            )
         if identity.family == "somfy_rts":
             return self._check_counter(
-                self._somfy, identity.remote, rolling, now, _SOMFY_MODULO
+                self._somfy, identity.remote, rolling, now, _SOMFY_MODULO, record
             )
         if identity.family == "secplus_v1":
             return self._check_counter(
-                self._secplus, identity.remote, rolling, now, _SECPLUS_MODULO
+                self._secplus, identity.remote, rolling, now, _SECPLUS_MODULO, record
             )
         return NEW
 
-    def _check_keeloq(self, key: tuple[str, str], rolling: int, now: float) -> str:
+    def _check_keeloq(
+        self, key: tuple[str, str], rolling: int, now: float, record: bool = True
+    ) -> str:
         word = _digest(rolling)
         entry = self._keeloq.get(key)
         if entry is None:
@@ -112,10 +120,13 @@ class RollingReplay:
         else:
             seen, heard_at = entry
             if seen and seen[-1] == word and now - heard_at < HELD_S:
-                self._keeloq[key] = (seen, now)
+                if record:
+                    self._keeloq[key] = (seen, now)
                 return HELD
             if word in seen:
                 return REPLAY
+        if not record:
+            return NEW
         seen.append(word)
         self._keeloq[key] = (seen, now)
         self._keeloq.move_to_end(key)
@@ -129,6 +140,7 @@ class RollingReplay:
         counter: int,
         now: float,
         modulo: int,
+        record: bool = True,
     ) -> str:
         """A counter that only goes up (Somfy, Security+): equal within
         ``HELD_S`` is held, behind or equal is a replay, and anything
@@ -137,11 +149,14 @@ class RollingReplay:
         if entry is not None:
             last, heard_at = entry
             if counter == last and now - heard_at < HELD_S:
-                memory[remote] = (last, now)
+                if record:
+                    memory[remote] = (last, now)
                 return HELD
             ahead = (counter - last) % modulo
             if not 1 <= ahead <= modulo // 2 - 1:
                 return REPLAY
+        if not record:
+            return NEW
         memory[remote] = (counter, now)
         memory.move_to_end(remote)
         self._trim(memory)
