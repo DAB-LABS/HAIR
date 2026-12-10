@@ -14,6 +14,9 @@
  *   route. The receipt names both acts.
  * - Matching content: today's plain UPDATE -- metadata edits applied
  *   in place, `replace` omitted. "Nothing changed" refuses honestly.
+ *   A button renamed on the device is listed, ticked, and written
+ *   into the wig as a rename (update-renames.ts); unticking one keeps
+ *   that name on the device only.
  *
  * Kept from v2's safety nets, rendered BEFORE the click instead of
  * after the save (spec section 3): when the wig being overridden
@@ -25,7 +28,10 @@
  *
  * No checklist here, no attestation -- that whole ceremony belongs to
  * VALIDATE FOR PERFECT FIT alone (Commit 5). This dialog only ever
- * touches metadata and, on diverged content, the mint-and-replace act.
+ * touches metadata, button names and, on diverged content, the
+ * mint-and-replace act. The renames ride an attest block with no
+ * claims in it, which the server reads as names only: nothing is
+ * signed or appended.
  *
  * Bench fix (2026-08-07): the form and the receipt used to be two
  * separate <ha-dialog> elements, swapped on save -- see
@@ -45,9 +51,15 @@ import {
     type MetadataFieldValues,
 } from "./ir-save-metadata-fields.js";
 import type { HairApi } from "./api.js";
+import {
+    renameCandidates,
+    renameKey,
+    renameProposals,
+} from "./update-renames.js";
 import type {
     KindEntry,
     SavePlan,
+    SavePlanRow,
     SaveResult,
 } from "./types.js";
 
@@ -89,9 +101,24 @@ export class IrSaveUpdateDialog extends LitElement {
     @state() private _busy = false;
     @state() private _error: string | null = null;
     @state() private _done: SaveResult | null = null;
+    /** Renamed buttons the person unticked. Ticked is the default:
+     * someone who renamed a button and presses Update expects the
+     * name saved. */
+    @state() private _unticked = new Set<string>();
 
     private get _diverged(): boolean {
         return this.plan.variant === "succession";
+    }
+
+    private get _renameRows(): SavePlanRow[] {
+        return renameCandidates(this.plan);
+    }
+
+    private _toggleRename(key: string): void {
+        const next = new Set(this._unticked);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        this._unticked = next;
     }
 
     firstUpdated(): void {
@@ -310,11 +337,15 @@ export class IrSaveUpdateDialog extends LitElement {
         if (this._busy) return;
         this._busy = true;
         this._error = null;
+        const renames = renameProposals(this._renameRows, this._unticked);
         try {
             const result = await this.api.wigsSave({
                 device_id: this.sourceId,
                 ...this._metadata(),
                 ...(this._diverged ? { replace: true } : {}),
+                ...(renames.length
+                    ? { attest: { claims: [], renames } }
+                    : {}),
             });
             this.dispatchEvent(
                 new CustomEvent("wig-saved", {
@@ -339,6 +370,16 @@ export class IrSaveUpdateDialog extends LitElement {
                         composed: true,
                     }),
                 );
+                return;
+            }
+            // Every rename unticked and nothing else changed: say which
+            // buttons could have been saved, rather than "nothing
+            // changed" beside a list of changes.
+            const rows = this._renameRows;
+            if (code === "nothing_to_update" && rows.length) {
+                this._error = t("wigs.save.update_renames_unticked", {
+                    names: this._formatNames(rows.map((r) => r.alias)),
+                });
                 return;
             }
             this._error = (err as Error).message;
@@ -398,6 +439,7 @@ export class IrSaveUpdateDialog extends LitElement {
                       ${added ? html`<div>${added}</div>` : ""}
                   </div>`
                 : ""}
+            ${this._renderRenames()}
             ${renderMetadataFields(
                 this._metadataValues,
                 this._metadataSetters,
@@ -423,6 +465,42 @@ export class IrSaveUpdateDialog extends LitElement {
         `;
     }
 
+    /** The renamed buttons, ticked by default. Each line reads as
+     * Perfect Fit's does: what the wig calls it, what you call it. */
+    private _renderRenames() {
+        const rows = this._renameRows;
+        if (!rows.length) return "";
+        return html`
+            <div class="renames">
+                <div class="renames-title">
+                    ${t("wigs.save.update_renames_title")}
+                </div>
+                <div class="renames-hint">
+                    ${t("wigs.save.update_renames_hint")}
+                </div>
+                ${rows.map((row) => {
+                    const key = renameKey(row);
+                    return html`
+                        <label class="rename-pick">
+                            <input
+                                type="checkbox"
+                                .checked=${!this._unticked.has(key)}
+                                ?disabled=${this._busy}
+                                @change=${() => this._toggleRename(key)}
+                            />
+                            <span
+                                >${t("wigs.save.rename_line", {
+                                    theirs: row.wig_alias ?? "",
+                                    yours: row.alias,
+                                })}</span
+                            >
+                        </label>
+                    `;
+                })}
+            </div>
+        `;
+    }
+
     /** Rendered even before there is anything to show (see the
      * bench fix part 2 comment on render()) -- stays behind `hidden`
      * until `_done` lands, so the dialog's children never change
@@ -443,8 +521,16 @@ export class IrSaveUpdateDialog extends LitElement {
             : t("wigs.route.updated_metadata", {
                   filename: done.filename ?? "",
               });
+        const stale = done.stale_renames ?? [];
         return html`
             <div class="saved-line">${line}</div>
+            ${stale.length
+                ? html`<ha-alert alert-type="warning"
+                      >${t("wigs.save.stale_renames", {
+                          names: stale.join(", "),
+                      })}</ha-alert
+                  >`
+                : ""}
             <div class="dialog-actions">
                 <button class="action-btn" @click=${this._close}>
                     ${t("common.close")}
@@ -540,6 +626,35 @@ export class IrSaveUpdateDialog extends LitElement {
             .replaced-name {
                 font-weight: 600;
                 color: #64b5f6;
+            }
+            .renames {
+                margin: 0 0 12px;
+                padding: 10px 12px;
+                border-radius: 6px;
+                border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+                font-size: 0.85rem;
+                line-height: 1.5;
+                color: var(--primary-text-color);
+            }
+            .renames-title {
+                font-weight: 600;
+            }
+            .renames-hint {
+                color: var(--secondary-text-color);
+                margin: 0 0 6px;
+            }
+            .rename-pick {
+                display: flex;
+                align-items: flex-start;
+                gap: 8px;
+                cursor: pointer;
+            }
+            .rename-pick + .rename-pick {
+                margin-top: 4px;
+            }
+            .rename-pick input {
+                margin: 3px 0 0;
+                flex: none;
             }
             .save-wig-btn {
                 background: #3f8a4b;
