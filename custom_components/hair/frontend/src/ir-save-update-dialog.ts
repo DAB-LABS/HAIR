@@ -52,9 +52,13 @@ import {
 } from "./ir-save-metadata-fields.js";
 import type { HairApi } from "./api.js";
 import {
+    WIG_ALIAS_MAX,
+    initialUnticked,
     renameCandidates,
     renameKey,
     renameProposals,
+    tooLong,
+    wouldDuplicate,
 } from "./update-renames.js";
 import type {
     KindEntry,
@@ -103,7 +107,8 @@ export class IrSaveUpdateDialog extends LitElement {
     @state() private _done: SaveResult | null = null;
     /** Renamed buttons the person unticked. Ticked is the default:
      * someone who renamed a button and presses Update expects the
-     * name saved. */
+     * name saved. A rename that would give two rows one name starts
+     * unticked (initialUnticked). */
     @state() private _unticked = new Set<string>();
 
     private get _diverged(): boolean {
@@ -133,6 +138,7 @@ export class IrSaveUpdateDialog extends LitElement {
         this._oem = md.oem ?? "";
         this._kind = md.kind_key ?? "";
         this._kindRaw = md.kind_raw ?? "";
+        this._unticked = initialUnticked(this.plan);
         void this._loadKinds();
     }
 
@@ -375,7 +381,7 @@ export class IrSaveUpdateDialog extends LitElement {
             // Every rename unticked and nothing else changed: say which
             // buttons could have been saved, rather than "nothing
             // changed" beside a list of changes.
-            const rows = this._renameRows;
+            const rows = this._renameRows.filter((r) => !tooLong(r));
             if (code === "nothing_to_update" && rows.length) {
                 this._error = t("wigs.save.update_renames_unticked", {
                     names: this._formatNames(rows.map((r) => r.alias)),
@@ -480,20 +486,39 @@ export class IrSaveUpdateDialog extends LitElement {
                 </div>
                 ${rows.map((row) => {
                     const key = renameKey(row);
+                    const long = tooLong(row);
+                    const twin =
+                        !long &&
+                        wouldDuplicate(this.plan, row, this._unticked);
                     return html`
                         <label class="rename-pick">
                             <input
                                 type="checkbox"
-                                .checked=${!this._unticked.has(key)}
-                                ?disabled=${this._busy}
+                                .checked=${!long && !this._unticked.has(key)}
+                                ?disabled=${this._busy || long}
                                 @change=${() => this._toggleRename(key)}
                             />
-                            <span
-                                >${t("wigs.save.rename_line", {
+                            <span>
+                                ${t("wigs.save.rename_line", {
                                     theirs: row.wig_alias ?? "",
                                     yours: row.alias,
-                                })}</span
-                            >
+                                })}
+                                ${long
+                                    ? html`<span class="rename-note"
+                                          >${t(
+                                              "wigs.save.update_renames_too_long",
+                                              { max: String(WIG_ALIAS_MAX) },
+                                          )}</span
+                                      >`
+                                    : twin
+                                      ? html`<span class="rename-note"
+                                            >${t(
+                                                "wigs.save.update_renames_duplicate",
+                                                { name: row.alias },
+                                            )}</span
+                                        >`
+                                      : ""}
+                            </span>
                         </label>
                     `;
                 })}
@@ -655,6 +680,14 @@ export class IrSaveUpdateDialog extends LitElement {
             .rename-pick input {
                 margin: 3px 0 0;
                 flex: none;
+            }
+            .rename-pick span {
+                overflow-wrap: anywhere;
+            }
+            /* Amber, the house colour for news about to land. */
+            .rename-note {
+                display: block;
+                color: #d9a441;
             }
             .save-wig-btn {
                 background: #3f8a4b;

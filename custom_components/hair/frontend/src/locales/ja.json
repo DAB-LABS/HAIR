@@ -931,6 +931,8 @@
     "wigs.save.update_renames_title": "名前を変えたボタン",
     "wigs.save.update_renames_hint": "チェックした名前がウィッグに書き込まれます。コードは変わりません。",
     "wigs.save.update_renames_unticked": "変更はありません。名前を変えたボタンにチェックを入れると、その名前をウィッグに書き込みます: {names}",
+    "wigs.save.update_renames_too_long": "長すぎて保存できません。ウィッグの名前は {max} 文字までです。デバイス側で短くしてください。",
+    "wigs.save.update_renames_duplicate": "ウィッグ内の別のボタンも {name} という名前になります。両方を同じ名前にする場合だけチェックしてください。",
     "wigs.save.no_emitter": "この機器には送信機がないため、送信できません。",
     "wigs.export.heading": "クローゼットに保存",
     "wigs.export.brand_hint": "ブランドを入れるとクローゼットが整理されます (任意)",

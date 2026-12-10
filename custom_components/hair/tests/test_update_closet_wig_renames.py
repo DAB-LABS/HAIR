@@ -69,9 +69,12 @@ def _signing_key() -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
-def _write_wig(wigs_dir, *, signed: bool) -> Wig:
+def _write_wig(wigs_dir, *, signed: bool, first_alias: str = "Signal 1") -> Wig:
     signals = [
-        WigSignal(alias=f"Signal {i}", pronto=_nec_pronto(0x5A, 0x20 + i))
+        WigSignal(
+            alias=first_alias if i == 1 else f"Signal {i}",
+            pronto=_nec_pronto(0x5A, 0x20 + i),
+        )
         for i in (1, 2, 3)
     ]
     parsed = parse_wig(serialize_wig(Wig(name="Made-up Lamp", signals=signals, kind="light")))
@@ -246,3 +249,46 @@ async def test_nothing_ticked_and_nothing_else_changed_is_still_refused(bench):
     connection = await _save(hass, _dialog_payload(device, wig))
     assert connection.send_error.call_args.args[1] == "nothing_to_update"
     assert (wigs_dir / FILE).read_text(encoding="utf-8") == text_before
+
+
+@pytest.mark.asyncio
+async def test_a_command_with_no_name_is_not_a_rename(bench):
+    """A blank name is exported as a "Command N" stand-in. That is not a
+    name anybody chose, so it is never offered over the wig's own."""
+    hass, tmp_path, wigs_dir, devices = bench
+    _write_wig(wigs_dir, signed=False)
+    device = await _device_from_wig(hass, devices)
+    device.commands[0].name = "   "
+    device.commands[1].name = "Off"
+
+    plan = build_save_plan(device, source_wig=load_wig(str(tmp_path), FILE), source_filename=FILE)
+    by_wig = {r.wig_alias: r for r in plan.rows}
+    assert by_wig["Signal 1"].alias == "Command 1"
+    assert by_wig["Signal 1"].renamed is False
+    assert plan.as_dict()["rows"][0]["renamed"] is False
+    assert [r.alias for r in plan.rows if r.renamed] == ["Off"]
+
+
+@pytest.mark.asyncio
+async def test_shortening_a_name_longer_than_a_wig_allows_reaches_the_wig(bench):
+    """Save as New writes a Device's names at any length. Shortening one
+    on the Device and updating must not be refused for the old name."""
+    from custom_components.hair.websocket_api import _ATTEST_SCHEMA
+
+    hass, tmp_path, wigs_dir, devices = bench
+    long_name = "Lamp " + "x" * 235
+    wig = _write_wig(wigs_dir, signed=False, first_alias=long_name)
+    device = await _device_from_wig(hass, devices)
+    assert device.commands[0].name == long_name
+    device.commands[0].name = "Lamp On"
+
+    plan = build_save_plan(device, source_wig=load_wig(str(tmp_path), FILE), source_filename=FILE)
+    renames = _proposals(plan)
+    assert [(len(r["alias_at_claim"]), r["alias"]) for r in renames] == [(240, "Lamp On")]
+    msg = _dialog_payload(device, wig, renames)
+    _ATTEST_SCHEMA(msg["attest"])
+
+    connection = await _save(hass, msg)
+    connection.send_error.assert_not_called()
+    after = load_wig(str(tmp_path), FILE)
+    assert [s.alias for s in after.signals] == ["Lamp On", "Signal 2", "Signal 3"]

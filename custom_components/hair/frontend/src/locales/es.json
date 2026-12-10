@@ -931,6 +931,8 @@
     "wigs.save.update_renames_title": "Botones renombrados",
     "wigs.save.update_renames_hint": "Los nombres marcados se escriben en el wig. Los códigos no cambian.",
     "wigs.save.update_renames_unticked": "No cambió nada. Marca un botón renombrado para escribir su nombre en el wig: {names}.",
+    "wigs.save.update_renames_too_long": "Demasiado largo para guardar: un wig admite {max} caracteres. Acórtalo en el dispositivo.",
+    "wigs.save.update_renames_duplicate": "Otro botón del wig también se llamaría {name}. Márcalo solo si ambos deben compartir el nombre.",
     "wigs.save.no_emitter": "Este dispositivo no tiene emisor, asi que no hay nada por donde enviar.",
     "wigs.export.heading": "Guardar en el armario",
     "wigs.export.brand_hint": "La marca mantiene el armario organizado (opcional)",
