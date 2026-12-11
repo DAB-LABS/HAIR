@@ -979,6 +979,8 @@ def _cover_device_class_error(msg: dict[str, Any]) -> str | None:
     # The after-off command (after_off.py): a second command after Off.
     # The command is a name on this device, or None for the device's own
     # Off; both are checked in the handler before anything is written.
+    vol.Optional("power_retry_on"): bool,
+    vol.Optional("power_retry_off"): bool,
     vol.Optional("after_off"): bool,
     vol.Optional("after_off_command"): vol.Any(str, None),
     vol.Optional("after_off_gap_ms"): int,
@@ -1180,6 +1182,10 @@ async def ws_update_device(
         config.cover_device_class = msg["cover_device_class"]
     if "wake_with_on" in msg:
         config.wake_with_on = msg["wake_with_on"]
+    if "power_retry_on" in msg:
+        config.power_retry_on = msg["power_retry_on"]
+    if "power_retry_off" in msg:
+        config.power_retry_off = msg["power_retry_off"]
     if "after_off" in msg:
         config.after_off = msg["after_off"]
     if "after_off_command" in msg:

@@ -647,6 +647,14 @@ Key components:
   before it can overrule the press. With an on/off source, a Device or Remote
   the source still disagrees with at the end of the settle time follows the
   source; a new on/off source waits 180 seconds by default.
+  Devices with a wattage sensor and a nonzero settle time can enable
+  `entity_config.power_retry_on` and/or `power_retry_off` in Power settings.
+  Eligible explicit IR power commands use one full press. A fresh opposite
+  reading at the settle deadline allows one more press, using the same
+  resolved payload. A newer send or configuration change cancels it. HAIR
+  does not use wattage to verify temperature, mode or fan adjustments. Toggle
+  codes, multi-step wake sequences and pinned relays are excluded. Confirm off
+  takes priority over power-based Off retry. A Remote itself never retries.
   Location-aware (v0.5.7): the fire payload also carries receiver_entity_id plus
   receiver_area_id and receiver_area_name, resolved from the entity/device/area
   registry chain at fire time (so area renames and device moves need no migration).

@@ -57,7 +57,7 @@
  * stored sensor the filter no longer matches is still offered, so it
  * is never lost.
  */
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
@@ -168,6 +168,8 @@ export class IrDeviceSettingsDialog extends LitElement {
     // The after-off command: on, the picked command ("" is the device's
     // own Off) and the wait in milliseconds, one of the dropdown's.
     @state() private _afterOff = false;
+    @state() private _powerRetryOn = false;
+    @state() private _powerRetryOff = false;
     @state() private _afterOffCommand = "";
     @state() private _afterOffGapMs = AFTER_OFF_GAP_DEFAULT_MS;
     @state() private _modes: Record<string, PinMode> = {};
@@ -179,6 +181,8 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._wakeWithOn = this.device.entity_config?.wake_with_on !== false;
         const afterOff = this.device.entity_config;
         this._afterOff = afterOff?.after_off === true;
+        this._powerRetryOn = afterOff?.power_retry_on === true;
+        this._powerRetryOff = afterOff?.power_retry_off === true;
         // A picked command that is gone reads as the device's Off, which
         // is what goes out; the line under the picker says so.
         // "Off" for none, for a pick that is gone (Off is what goes out,
@@ -323,6 +327,8 @@ export class IrDeviceSettingsDialog extends LitElement {
         const patch: Parameters<HairApi["updateDevice"]>[1] = {};
         if (sections.includes("power") && this._power) {
             Object.assign(patch, this._power.patch());
+            patch.power_retry_on = this._powerRetryOn;
+            patch.power_retry_off = this._powerRetryOff;
         }
         if (this.device.matrix) {
             patch.power_toggles = this._powerToggles;
@@ -499,6 +505,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         words: string,
         checked: boolean,
         onChange: (checked: boolean) => void,
+        disabled = false,
     ) {
         return html`
             <div class="rowc">
@@ -512,7 +519,7 @@ export class IrDeviceSettingsDialog extends LitElement {
                             .checked=${checked}
                             @change=${(e: Event) =>
                                 onChange((e.target as HTMLInputElement).checked)}
-                            ?disabled=${this._busy}
+                            ?disabled=${this._busy || disabled}
                         />
                         ${words ? html`<span class="now">${words}</span>` : ""}
                     </label>
@@ -552,6 +559,37 @@ export class IrDeviceSettingsDialog extends LitElement {
                 .busy=${this._busy}
                 @power-source-change=${() => this.requestUpdate()}
             ></ir-power-source-section>
+            ${this._renderPowerRetries()}
+        `;
+    }
+
+    private _renderPowerRetries() {
+        const source = this._power?.patch();
+        if (
+            !source?.power_sensor_entity_id?.startsWith("sensor.") ||
+            source.power_settle_s === 0 ||
+            this._powerToggles
+        ) return nothing;
+        return html`
+            ${this._tickRow(
+                "power-retry-on",
+                t("devsettings.power_retry_on"),
+                "",
+                this._powerRetryOn,
+                (on) => (this._powerRetryOn = on),
+            )}
+            ${this._tickRow(
+                "power-retry-off",
+                t("devsettings.power_retry_off"),
+                "",
+                this._powerRetryOff,
+                (on) => (this._powerRetryOff = on),
+                this._afterOff,
+            )}
+            <p class="help">${t("devsettings.power_retry_help")}</p>
+            ${this._afterOff
+                ? html`<p class="help">${t("devsettings.power_retry_after_off")}</p>`
+                : nothing}
         `;
     }
 

@@ -799,7 +799,7 @@ _KNOWN_ENTITY_CONFIG = frozenset({
     "fan_speed_steps", "speed_cycle_includes_off", "speed_cycle_turn_on",
     "cover_device_class",
     "wake_with_on",
-    "after_off", "after_off_command", "after_off_gap_ms",
+    "after_off", "after_off_command", "after_off_gap_ms", "power_retry_on", "power_retry_off",
 })
 
 # A cover's Home Assistant device class (GH #313), set on the Cover card
@@ -900,6 +900,8 @@ class EntityConfig:
     # NAME, as every other mapping here; None sends what the device sends
     # for Off, so a remap or a toggle follows without touching this.
     # Each is stored only when set.
+    power_retry_on: bool = False
+    power_retry_off: bool = False
     after_off: bool = False
     after_off_command: str | None = None
     after_off_gap_ms: int = AFTER_OFF_GAP_MS_DEFAULT
@@ -931,6 +933,10 @@ class EntityConfig:
             out["cover_device_class"] = self.cover_device_class
         if not self.wake_with_on:
             out["wake_with_on"] = False
+        if self.power_retry_on:
+            out["power_retry_on"] = True
+        if self.power_retry_off:
+            out["power_retry_off"] = True
         if self.after_off:
             out["after_off"] = True
         if self.after_off_command is not None:
@@ -963,6 +969,8 @@ class EntityConfig:
             if data.get("cover_device_class") in COVER_DEVICE_CLASSES
             else None,
             wake_with_on=data.get("wake_with_on") is not False,
+            power_retry_on=data.get("power_retry_on") is True,
+            power_retry_off=data.get("power_retry_off") is True,
             after_off=data.get("after_off") is True,
             after_off_command=data.get("after_off_command")
             if isinstance(data.get("after_off_command"), str)

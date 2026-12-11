@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -1354,8 +1355,6 @@ class DeviceManager:
         the send would have made it. Same signal as a landed send, with
         ``heard=True`` so nothing reads it as bytes on the air.
         """
-        from dataclasses import replace
-
         from .send_signal import SIGNAL_DEVICE_SENT
 
         async_dispatcher_send(
@@ -1393,6 +1392,7 @@ class DeviceManager:
         sent: Any | None = None,
         command_name: str | None = None,
         group_label: str | None = None,
+        power_retry: bool = False,
     ) -> set[str]:
         """The shared all-emitters transmit path (GH #65 semantics).
 
@@ -1429,6 +1429,21 @@ class DeviceManager:
             silence_us,
         )
         from .tx_gate import gated_send
+
+        monitor = self._power_monitor
+        if monitor is not None and sent is not None and not power_retry:
+            async def resend() -> None:
+                # Repeat the resolved payload as a single logical press.
+                await self._async_broadcast(
+                    device, ir_cmd, send_name, send_count=1,
+                    send_spacing_ms=send_spacing_ms,
+                    decoded_fingerprint=decoded_fingerprint,
+                    sent=replace(sent), command_name=command_name,
+                    power_retry=True,
+                )
+
+            if monitor.prepare_power_retry(device, sent, resend, pinned=pinned):
+                send_count = 1
 
         # Emitter resilience (GH #65, rvgfox): multi-emitter is the
         # redundancy feature, so one napping blaster must never block
@@ -1487,6 +1502,8 @@ class DeviceManager:
                 continue
             attempt_ids.append(emitter_id)
         if not attempt_ids:
+            if monitor is not None and sent is not None and not power_retry:
+                monitor.cancel_power_retry(device.id, sent)
             self._notify_emitter_degraded(device, skipped)
             if carrierless:
                 raise RuntimeError(
@@ -1667,6 +1684,8 @@ class DeviceManager:
                         failures[emitter_id] = str(err) or type(err).__name__
 
         if not landed:
+            if monitor is not None and sent is not None and not power_retry:
+                monitor.cancel_power_retry(device.id, sent)
             # Every attempt failed: honest message, not the raw driver
             # string (details go to the log).
             _LOGGER.warning(
@@ -1733,6 +1752,9 @@ class DeviceManager:
         A twin and not a branch, so the infrared send stays as it is.
         """
         from .rf_send import async_transmit, plan_radio_send
+
+        if self._power_monitor is not None and sent is not None:
+            self._power_monitor.cancel_power_retry(device.id)
 
         plan = plan_radio_send(
             self._hass, command, list(device.emitter_entity_ids), device.name,
@@ -1827,6 +1849,7 @@ class DeviceManager:
         cell: dict[str, Any] | None = None,
         power: str | None = None,
         origin: str | None = None,
+        matrix_start: bool = False,
     ) -> None:
         """Send one climate matrix cell's raw Pronto (Cold Cuts).
 
@@ -1884,6 +1907,7 @@ class DeviceManager:
                 matrix_cell=dict(cell) if cell else None,
                 power=power,
                 origin=origin or ORIGIN_MANAGER,
+                matrix_start=matrix_start,
             ),
         )
 

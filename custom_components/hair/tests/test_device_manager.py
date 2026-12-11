@@ -19,6 +19,7 @@ from custom_components.hair.device_manager import (
 from custom_components.hair.entity_factory import EntityFactory
 from custom_components.hair.models import IRCommand, IRDevice, IRTrigger
 from custom_components.hair.pronto_validator import validate_pronto
+from custom_components.hair.send_signal import ORIGIN_ENTITY
 from custom_components.hair.storage import HAIRStore
 from custom_components.hair.trigger_manager import TriggerManager
 
@@ -166,6 +167,30 @@ async def test_send_command_repeats_whole_frame(manager):
     gaps = [c.args[0] for c in sleep.await_args_list]
     assert gaps.count(SEND_REPEAT_GAP) == 2
     assert len(gaps) == 7
+
+
+@pytest.mark.asyncio
+async def test_power_retry_replaces_fixed_presses_with_one_press_and_a_replay(manager):
+    """The monitor gets one replay of the same resolved infrared payload."""
+    cmd = IRCommand(
+        id="c1", name="Power On", protocol="PRONTO",
+        code="0000 006D 0002 0000 0020 0040 0020 0040",
+        send_count=3,
+    )
+    dev = IRDevice(name="TV", emitter_entity_ids=["infrared.a"], commands=[cmd])
+    manager._store.add_device(dev)
+    monitor = MagicMock()
+    monitor.prepare_power_retry.return_value = True
+    manager._power_monitor = monitor
+    with patch.object(_infrared_mod, "async_send_command", AsyncMock()) as ir_send:
+        await manager.async_send_command(dev.id, cmd.id, origin=ORIGIN_ENTITY)
+        ir_send.assert_awaited_once()
+        first_payload = _unwrap(ir_send.await_args.args[2])
+        resend = monitor.prepare_power_retry.call_args.args[2]
+        await resend()
+        assert ir_send.await_count == 2
+        assert _unwrap(ir_send.await_args.args[2]) is first_payload
+        monitor.prepare_power_retry.assert_called_once()
 
 
 @pytest.mark.asyncio

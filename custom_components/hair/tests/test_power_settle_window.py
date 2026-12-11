@@ -15,8 +15,9 @@ as cancelled rather than merely harmless.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
@@ -830,3 +831,109 @@ class TestHalfMappedToggle:
         assert "fan-1" in rig.monitor._windows
         rig.report(0.3)  # the toggle did not promise off either
         assert rig.take() == []
+
+
+@pytest.fixture
+def power_retry_rig(rig_factory, sent_wall):
+    device = _device()
+    device.entity_config.power_retry_on = True
+    device.entity_config.power_retry_off = True
+    rig = rig_factory(device)
+    rig.hass.async_create_task.side_effect = asyncio.create_task
+    rig.start()
+    return rig, device
+
+
+@pytest.mark.parametrize(("command", "contrary"), [("c-on", 0), ("c-off", 30)])
+async def test_power_retry_sends_once_and_sensor_then_has_the_last_word(
+    power_retry_rig, command, contrary
+):
+    rig, device = power_retry_rig
+    sent = DeviceSent(device.id, command_id=command, origin=ORIGIN_ENTITY)
+    resend = AsyncMock(side_effect=lambda: rig.send(command_id=command, origin=ORIGIN_ENTITY))
+    assert rig.monitor.prepare_power_retry(device, sent, resend, pinned=False)
+    rig.sent_handler(sent)
+    rig.readings[SENSOR] = _reading(contrary, seconds_from_send=15)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    resend.assert_awaited_once()
+    assert rig.take() == []
+
+    rig.readings[SENSOR] = _reading(contrary, seconds_from_send=30)
+    rig.loop.advance(20)
+    assert rig.take() == [(device.id, "off" if contrary == 0 else "on")]
+    resend.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("watts", "reported"), [(0, -1), (5, 15), ("unavailable", 15), (30, 15)])
+async def test_retry_requires_fresh_contradictory_power(power_retry_rig, watts, reported):
+    rig, device = power_retry_rig
+    sent = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, sent, resend, pinned=False)
+    rig.sent_handler(sent)
+    rig.readings[SENSOR] = _reading(watts, seconds_from_send=reported)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    resend.assert_not_awaited()
+
+
+async def test_confirmed_on_preserves_later_manual_off(power_retry_rig):
+    rig, device = power_retry_rig
+    sent = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, sent, resend, pinned=False)
+    rig.sent_handler(sent)
+    rig.report(30)
+    rig.report(0)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    assert rig.take() == [(device.id, "on"), (device.id, "off")]
+    resend.assert_not_awaited()
+
+
+@pytest.mark.parametrize("after_deadline", [False, True])
+async def test_new_send_supersedes_pending_retry(power_retry_rig, after_deadline):
+    rig, device = power_retry_rig
+    first = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, first, resend, pinned=False)
+    rig.sent_handler(first)
+    rig.readings[SENSOR] = _reading(0, seconds_from_send=15)
+    if after_deadline:
+        rig.loop.advance(20)
+
+    next_send = DeviceSent(device.id, command_id="c-osc", origin=ORIGIN_ENTITY)
+    assert not rig.monitor.prepare_power_retry(device, next_send, AsyncMock(), pinned=False)
+    rig.sent_handler(next_send)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    resend.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("sent_fields", "toggles", "after_off", "pinned", "eligible"), [
+        ({"command_id": "c-tog"}, False, False, False, False),
+        ({"command_id": "c-off"}, False, True, False, False),
+        ({"command_id": "c-on"}, False, False, True, False),
+        ({"power": "off"}, True, False, False, False),
+        ({"matrix_cell": {"mode": "cool"}}, False, False, False, False),
+        ({"matrix_start": True, "matrix_cell": {"mode": "cool"}}, False, False, False, True),
+    ],
+)
+def test_only_repeatable_power_commands_can_retry(
+    power_retry_rig, sent_fields, toggles, after_off, pinned, eligible
+):
+    rig, device = power_retry_rig
+    device.power_toggles = toggles
+    device.entity_config.after_off = after_off
+    sent = DeviceSent(device.id, origin=ORIGIN_ENTITY, **sent_fields)
+    assert rig.monitor.prepare_power_retry(device, sent, AsyncMock(), pinned=pinned) is eligible
+
+
+def test_power_retry_settings_are_opt_in_and_round_trip():
+    assert not EntityConfig.from_dict({}).power_retry_on
+    assert not EntityConfig.from_dict({}).power_retry_off
+    stored = EntityConfig(power_retry_on=True, power_retry_off=True).to_dict()
+    config = EntityConfig.from_dict(stored)
+    assert config.power_retry_on and config.power_retry_off
