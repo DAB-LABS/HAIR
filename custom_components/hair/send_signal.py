@@ -91,3 +91,5 @@ class DeviceSent:
     # remote heard (GH #183, the module docstring). Read it before
     # treating this as bytes on the air.
     heard: bool = False
+    # A full climate frame sent to start an off unit, not a running adjustment.
+    matrix_start: bool = False

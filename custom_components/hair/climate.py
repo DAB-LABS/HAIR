@@ -1587,6 +1587,12 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
 
     async def _async_send_cell(self, cell: ClimateCell) -> None:
         name = self._cell_display_name(cell)
+        power_start = (
+            self._device.entity_config.power_retry_on
+            and self._hvac_mode == HVACMode.OFF
+            and not self._toggle_power
+            and not self._wake_with_on
+        )
         await self._manager.async_send_matrix_cell(
             self._device.id, name, cell.pronto, cell.send_count,
             # Own send: the dispatcher handler ignores origin "entity"
@@ -1597,6 +1603,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                 "swing": cell.swing, "temp": cell.temp,
             },
             origin=ORIGIN_ENTITY,
+            **({"matrix_start": True} if power_start else {}),
         )
         self._matrix_cell = name
         # Show what actually went out: resolve_cell picks the nearest

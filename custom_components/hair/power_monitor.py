@@ -88,8 +88,10 @@ listening (``SIGNAL_REMOTE_POWER_RESEED``).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -273,6 +275,15 @@ def expected_press_state(keys: frozenset[str]) -> PowerVerdict | None:
     return None
 
 
+@dataclass(slots=True)
+class _PowerRetry:
+    """At most one resend for the corresponding successful transmission."""
+
+    sent: DeviceSent
+    resend: Callable[[], Awaitable[None]]
+    task: asyncio.Task[None] | None = None
+
+
 @dataclass(slots=True, eq=False)
 class _SettleWindow:
     """One open window. Compared by identity, never by value.
@@ -290,6 +301,20 @@ class _SettleWindow:
     sent_wall: datetime
     expected: PowerVerdict | None
     handle: Any = None
+    retry: _PowerRetry | None = None
+
+
+def _power_contradicts_send(
+    owner: IRDevice | TriggerRemote, state: State | None, window: _SettleWindow
+) -> bool:
+    """Only a newer, unambiguous reading is evidence for a retry."""
+    reported = getattr(state, "last_reported", None)
+    if reported is None or reported <= window.sent_wall:
+        return False
+    verdict = classify_power_reading(
+        state, owner.power_off_below_w, owner.power_on_above_w
+    )
+    return verdict is not None and verdict != window.expected
 
 
 class PowerMonitor:
@@ -304,6 +329,7 @@ class PowerMonitor:
         self._store = store
         self._unsub: dict[str, CALLBACK_TYPE] = {}
         self._windows: dict[str, _SettleWindow] = {}
+        self._power_retries: dict[str, _PowerRetry] = {}
         self._unsub_sent: CALLBACK_TYPE | None = None
         self._unsub_pressed: CALLBACK_TYPE | None = None
         self._unsub_reseed: CALLBACK_TYPE | None = None
@@ -342,6 +368,8 @@ class PowerMonitor:
             if unsub is not None:
                 unsub()
                 setattr(self, name, None)
+        for key in list(self._power_retries):
+            self.cancel_power_retry(key)
         for key in list(self._windows):
             self._cancel_window(key)
         for unsub in self._unsub.values():
@@ -366,10 +394,12 @@ class PowerMonitor:
         the entity. With the sensor cleared or the value set to 0 the
         window simply ends.
         """
+        self.cancel_power_retry(device.id)
         self._rebuild(device.id, device, device.power_sensor_entity_id)
 
     def remove_device(self, device_id: str) -> None:
         """Tear down a device's subscription and window after it is deleted."""
+        self.cancel_power_retry(device_id)
         self._cancel_window(device_id)
         self._unsubscribe(device_id)
 
@@ -498,9 +528,80 @@ class PowerMonitor:
         if window is not None:
             if window.expected is None or verdict != window.expected:
                 return
-            # The early clear: the plug agrees with the send.
+            # A retry uses fresh feedback even if a seed agrees with the command.
+            if window.retry is not None and self._power_retries.get(key) is window.retry:
+                reported = getattr(state, "last_reported", None)
+                if reported is None or reported <= window.sent_wall:
+                    return
+                self.cancel_power_retry(key)
             self._cancel_window(key)
         self._dispatch(key, verdict)
+
+    def prepare_power_retry(
+        self,
+        device: IRDevice,
+        sent: DeviceSent,
+        resend: Callable[[], Awaitable[None]],
+        *,
+        pinned: bool,
+    ) -> bool:
+        """Use a single initial press when feedback can verify a power command."""
+        self.cancel_power_retry(device.id)
+        sensor_id = device.power_sensor_entity_id
+        if (
+            not sensor_id
+            or is_on_off_entity(sensor_id)
+            or device.id not in self._unsub
+            or power_settle_seconds(device) <= 0
+            or pinned
+            or sent.heard
+            or sent.origin != ORIGIN_ENTITY
+            or device.power_toggles is True
+            or (sent.matrix_cell and not sent.matrix_start)
+        ):
+            return False
+        expected = expected_power_state(device, sent)
+        config = device.entity_config
+        if not (
+            (expected == "on" and config.power_retry_on)
+            or (expected == "off" and config.power_retry_off and not config.after_off)
+        ):
+            return False
+        self._power_retries[device.id] = _PowerRetry(sent, resend)
+        return True
+
+    def cancel_power_retry(self, device_id: str, sent: DeviceSent | None = None) -> None:
+        """Cancel the pending retry, optionally only for a specific send."""
+        retry = self._power_retries.get(device_id)
+        if retry is None or (sent is not None and sent is not retry.sent):
+            return
+        del self._power_retries[device_id]
+        if retry.task is not None:
+            retry.task.cancel()
+
+    async def _run_power_retry(self, key: str, window: _SettleWindow) -> None:
+        retry = window.retry
+        if retry is None or self._power_retries.get(key) is not retry:
+            return
+        owner = self._owner(key)
+        if owner is None or not owner.power_sensor_entity_id:
+            return
+        state = self._hass.states.get(owner.power_sensor_entity_id)
+        try:
+            if _power_contradicts_send(owner, state, window):
+                _LOGGER.debug(
+                    "Retrying %s power %s after contradictory feedback", key, window.expected
+                )
+                await retry.resend()
+                return
+        except Exception:
+            _LOGGER.warning(
+                "The power feedback retry on %s did not go out", key, exc_info=True
+            )
+        finally:
+            if self._power_retries.get(key) is retry:
+                del self._power_retries[key]
+        self._evaluate(key, self._hass.states.get(owner.power_sensor_entity_id))
 
     # -- the settle window ---------------------------------------------
 
@@ -524,12 +625,16 @@ class PowerMonitor:
         settle = power_settle_seconds(device)
         if settle <= 0:
             return
+        retry = self._power_retries.get(device_id)
+        if sent.heard:
+            self.cancel_power_retry(device_id)
         self._open_window(
             device_id,
             _monotonic(),
             _utcnow(),
             expected_power_state(device, sent),
             settle,
+            retry=retry if retry is not None and retry.sent is sent else None,
         )
 
     @callback
@@ -572,9 +677,11 @@ class PowerMonitor:
         sent_wall: datetime,
         expected: PowerVerdict | None,
         delay: float,
+        *,
+        retry: _PowerRetry | None = None,
     ) -> None:
         window = _SettleWindow(
-            sent_at=sent_at, sent_wall=sent_wall, expected=expected
+            sent_at=sent_at, sent_wall=sent_wall, expected=expected, retry=retry
         )
         window.handle = self._hass.loop.call_later(
             delay, self._on_window_closed, key, window
@@ -606,6 +713,13 @@ class PowerMonitor:
         # An on/off source may never report again, so its state wins
         # whenever it was reported (the module docstring).
         state = self._hass.states.get(sensor_id)
+        if window.retry is not None and self._power_retries.get(key) is window.retry:
+            if _power_contradicts_send(owner, state, window):
+                window.retry.task = self._hass.async_create_task(
+                    self._run_power_retry(key, window), name=f"hair power retry {key}"
+                )
+                return
+            self.cancel_power_retry(key)
         if not is_on_off_entity(sensor_id):
             reported = getattr(state, "last_reported", None)
             if reported is None or reported < window.sent_wall:

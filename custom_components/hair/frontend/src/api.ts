@@ -189,6 +189,8 @@ export class HairApi {
             wake_with_on: boolean;
             // The after-off command. A null command is the device's own
             // Off; the gap is whole milliseconds, 200 to 5000.
+            power_retry_on: boolean;
+            power_retry_off: boolean;
             after_off: boolean;
             after_off_command: string | null;
             after_off_gap_ms: number;
