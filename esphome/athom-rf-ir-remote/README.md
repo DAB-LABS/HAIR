@@ -22,9 +22,9 @@ On Home Assistant 2026.11, the board shows its **433MHz RF Transmitter** (full c
 
 Start with **minimal** if HAIR should hear IR and 433 MHz remotes and send IR. Use **full** if you also want to send on 433 MHz, or want the BLE proxy, the climate entity, or the diagnostic sensors.
 
-## The IR hold receiver (minimal only)
+## The IR hold receiver
 
-The minimal config has a second receiver on the IR pin, "IR Hold Receiver". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main IR receiver still hears long air-conditioner presses whole. It does nothing on its own: pair it with the IR Proxy Receiver in HAIR's receiver settings (HAIR suggests it). Until you do, HAIR hears every press twice. If you don't want it, remove its two blocks and set the IR receiver back to 384. The full config has no room for one without cutting long air-conditioner presses or an RF channel. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+The minimal config has a second receiver on the IR pin, "IR Hold Receiver". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main IR receiver still hears long air-conditioner presses whole. It does nothing on its own: pair it with the IR Proxy Receiver in HAIR's receiver settings (HAIR suggests it). Until you do, HAIR hears every press twice. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history. If you don't want it, remove its two blocks and set the IR receiver back to 384. The full config has one too, commented out and off, because its four channels already use all 512 RMT symbols: turning it on means removing the RF transmitter, or cutting the IR receiver to 256, which cuts the longest air-conditioner presses. The comments at the block say how. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
 
 ## HA version notes
 
