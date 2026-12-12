@@ -24,6 +24,12 @@ You will also need an IR LED (with a transistor driver for better range) and a 3
 
 This is a board-specific quirk, not an ESPHome or HAIR issue. Other ESP32 boards do not require this.
 
+## The IR hold receiver
+
+The config has a second receiver on the IR pin, "HAIR doit Hold RX". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main receiver still hears long air-conditioner presses whole. It does nothing on its own: pair it with the RX receiver in HAIR's receiver settings (HAIR suggests it). Until you do, HAIR hears every press twice. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history.
+
+This board has room for it with nothing lost: 64 (IR send) + 384 (IR receive) + 64 (hold) fills the original ESP32's 512 RMT symbols exactly. To remove it, delete its receiver block and its entry under `infrared:`. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## Flashing
 
 1. Copy `generic-esp32-doit-minimal.yaml` to your ESPHome config directory

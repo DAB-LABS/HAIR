@@ -23,6 +23,9 @@
 #     the switch below set to ALWAYS_ON, no IR activity will work. This is
 #     a board-specific quirk, not an ESPHome or HAIR issue.
 #   - Uses esp-idf framework.
+#   - An IR hold receiver (a second receiver on the IR pin, 10 ms idle) lets
+#     HAIR see a held button while it is held. Pair it with the RX receiver
+#     in HAIR; unpaired, HAIR hears every press twice.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
 #     updates are encrypted with the `api` key (`ota: encryption:`), which
 #     ESPHome added in 2026.9.0; 2026.9.1 keeps that key in safe mode, so
@@ -35,6 +38,9 @@
 substitutions:
   name: hair-doit
   friendly_name: HAIR doit
+  # Name of the IR hold receiver's entity, after the friendly name. HAIR suggests
+  # pairing a receiver with "hold" in its name, so keep that word if you rename it.
+  hold_receiver_name: Hold RX
 
 esphome:
   name: ${name}
@@ -87,19 +93,44 @@ remote_transmitter:
 # Registered with HA through the infrared: platform below.
 # Why these numbers, and the alternatives: https://github.com/DAB-LABS/HAIR/blob/main/docs/receiver-timing.md
 remote_receiver:
-  id: ir_rx
-  pin:
-    number: GPIO14
-    inverted: true          # most receiver modules idle high; flip this if nothing ever decodes
-    mode:
-      input: true
-      pullup: true
-  clock_resolution: 400000  # 2.5us ticks; exact conversion, and it keeps the RMT divider legal on every ESP32
-  idle: 80ms                # silence that ends a capture; clears every air-conditioner gap we know (Daikin ~35ms); 81.9ms is the cap on C3/S3
-  receive_symbols: 384      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
-  rmt_symbols: 384          # original ESP32 only: the capture ends when this RMT memory is full; 6 of the 8 shared blocks of 64
-  tolerance: 25%
-  dump: all                 # chatty; remove once things work
+  - id: ir_rx
+    pin:
+      number: GPIO14
+      inverted: true          # most receiver modules idle high; flip this if nothing ever decodes
+      allow_other_uses: true  # the hold receiver below reads the same pin
+      mode:
+        input: true
+        pullup: true
+    clock_resolution: 400000  # 2.5us ticks; exact conversion, and it keeps the RMT divider legal on every ESP32
+    idle: 80ms                # silence that ends a capture; clears every air-conditioner gap we know (Daikin ~35ms); 81.9ms is the cap on C3/S3
+    receive_symbols: 384      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
+    rmt_symbols: 384          # original ESP32 only: the capture ends when this RMT memory is full; 6 of the 8 shared blocks of 64
+    tolerance: 25%
+    dump: all                 # chatty; remove once things work
+
+  # --- IR hold receiver (RX, same pin) ---
+  # A second receiver on the IR pin, for button holds. The receiver above
+  # waits for 80 ms of silence, so a held Samsung or Sony button reaches
+  # Home Assistant as one capture after release. This one ends a capture
+  # after 10 ms, so it hands over every repeat while the button is down.
+  # It does nothing for HAIR until you pair it with the receiver above in
+  # HAIR's receiver settings; until then HAIR hears every press twice.
+  # During a hold it reports about ten captures a second; exclude its
+  # entity from the recorder if you don't want those in the history.
+  # Remove this block and the hold entry under infrared: if you don't want it.
+  - id: ir_hold_receiver
+    pin:
+      number: GPIO14
+      inverted: true
+      allow_other_uses: true
+      mode:
+        input: true
+        pullup: true
+    clock_resolution: 400000
+    idle: 10ms                # longer than any space inside a frame (4.5 ms NEC leader), shorter than the gap between repeats
+    receive_symbols: 64       # one frame of a TV remote; longer frames are cut, which timing doesn't mind
+    rmt_symbols: 64           # one block; 64 TX + 384 IR + 64 hold = all 512
+    tolerance: 25%
 
 # --- HA Native Infrared Platform ---
 # These entries register the device as an infrared entity in HA, so HAIR
@@ -114,3 +145,8 @@ infrared:
     id: ir_proxy_rx
     receiver_frequency: 38kHz
     remote_receiver_id: ir_rx
+  - platform: ir_rf_proxy
+    name: ${friendly_name} ${hold_receiver_name}
+    id: ir_proxy_hold_rx
+    receiver_frequency: 38kHz
+    remote_receiver_id: ir_hold_receiver
