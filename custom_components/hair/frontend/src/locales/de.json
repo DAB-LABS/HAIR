@@ -1494,5 +1494,17 @@
     "candy.unknown": "Unbekannt",
     "candy.static": "Rauschen",
     "candy.static_hidden": "{name}: {count} Rauschaufnahmen ausgeblendet",
-    "candy.closed": "--- Verbindung zu Home Assistant getrennt ---"
+    "candy.closed": "--- Verbindung zu Home Assistant getrennt ---",
+    "held.title": "{seconds} s gehalten",
+    "presses.open": "Letzte Tastendrücke",
+    "presses.title": "Letzte Tastendrücke von {name}",
+    "presses.count": "letzte {count}",
+    "presses.today": "Heute {time}",
+    "presses.yesterday": "Gestern {time}",
+    "presses.loading": "Verlauf wird gelesen…",
+    "presses.no_history": "Home Assistant speichert für diese Taste keinen Verlauf.",
+    "presses.none": "Keine Tastendrücke im Verlauf von Home Assistant.",
+    "presses.failed": "Die Tastendrücke konnten nicht gelesen werden. Bitte erneut versuchen.",
+    "presses.held_now": "wird gehalten",
+    "presses.foot": "Ein gehaltener Tastendruck zeigt, wie lange. Aus dem Verlauf von Home Assistant."
 }

@@ -1494,5 +1494,17 @@
     "candy.unknown": "Sconosciuto",
     "candy.static": "Disturbi",
     "candy.static_hidden": "{name}: {count} acquisizioni di disturbo nascoste",
-    "candy.closed": "--- connessione a Home Assistant chiusa ---"
+    "candy.closed": "--- connessione a Home Assistant chiusa ---",
+    "held.title": "Tenuto {seconds} s",
+    "presses.open": "Pressioni recenti",
+    "presses.title": "Pressioni recenti di {name}",
+    "presses.count": "ultime {count}",
+    "presses.today": "Oggi {time}",
+    "presses.yesterday": "Ieri {time}",
+    "presses.loading": "Lettura della cronologia…",
+    "presses.no_history": "Home Assistant non conserva la cronologia di questo tasto.",
+    "presses.none": "Nessuna pressione nella cronologia di Home Assistant.",
+    "presses.failed": "Non è stato possibile leggere le pressioni. Riprova.",
+    "presses.held_now": "tenuto premuto ora",
+    "presses.foot": "Una pressione tenuta mostra quanto è durata. Dalla cronologia di Home Assistant."
 }

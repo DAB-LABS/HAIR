@@ -1925,6 +1925,9 @@ export interface DismissActivityEvent {
 export interface IRTrigger {
     id: string;
     name: string;
+    /** Its Button entity, whose last event the Held pill reads
+     *  (hair/triggers; press_history.py). */
+    button_entity_id?: string | null;
     signal_fingerprint: string;
     /** "rf" on a radio trigger; absent on infrared (RF hear round 1). */
     medium?: Medium;

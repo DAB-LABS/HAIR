@@ -156,6 +156,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_unknown_devices)
     websocket_api.async_register_command(hass, ws_get_unknown_device)
     websocket_api.async_register_command(hass, ws_mirror_heard)
+    websocket_api.async_register_command(hass, ws_mirror_presses)
     websocket_api.async_register_command(hass, ws_dismiss_unknown)
     websocket_api.async_register_command(hass, ws_undismiss_unknown)
     websocket_api.async_register_command(hass, ws_assign_signal)
@@ -2769,6 +2770,29 @@ async def ws_mirror_heard(
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/mirror/presses",
+    vol.Required("trigger_id"): str,
+})
+@websocket_api.async_response
+async def ws_mirror_presses(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A heard button's recent presses, read only from Home Assistant's
+    history of its Button entity (press_history.py). Nothing is stored."""
+    from .press_history import recent_presses
+
+    try:
+        result = await recent_presses(hass, msg["trigger_id"])
+    except Exception as err:  # a recorder that cannot answer now
+        connection.send_error(msg["id"], "presses_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
     vol.Required("type"): f"{WS_PREFIX}/unknown/dismiss",
     vol.Required("device_id"): str,
 })
@@ -4567,12 +4591,16 @@ async def ws_get_triggers(
     # A drawer trigger's own receivers that Home Assistant no longer has
     # (receiver_scope.py). A Remote's triggers hear through the Remote's
     # scope, which the Remote list reports.
+    from .press_history import button_entity_id
+
     for trigger, row in zip(triggers, rows, strict=True):
         row["receiver_ids_gone"] = (
             receivers_gone(hass, trigger.receiver_entity_ids)
             if trigger.trigger_remote_id is None
             else []
         )
+        # Its Button entity, whose last event the panel's Held pill reads.
+        row["button_entity_id"] = button_entity_id(hass, trigger.id)
     connection.send_result(msg["id"], rows)
 
 

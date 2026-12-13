@@ -1494,5 +1494,17 @@
     "candy.unknown": "未知",
     "candy.static": "ノイズ",
     "candy.static_hidden": "{name}: {count} 件のノイズのキャプチャを非表示",
-    "candy.closed": "--- Home Assistant との接続が閉じられました ---"
+    "candy.closed": "--- Home Assistant との接続が閉じられました ---",
+    "held.title": "{seconds} 秒長押し",
+    "presses.open": "最近の押下",
+    "presses.title": "{name} の最近の押下",
+    "presses.count": "直近 {count} 件",
+    "presses.today": "今日 {time}",
+    "presses.yesterday": "昨日 {time}",
+    "presses.loading": "履歴を読み込み中…",
+    "presses.no_history": "Home Assistant はこのボタンの履歴を保存していません。",
+    "presses.none": "Home Assistant の履歴に押下はありません。",
+    "presses.failed": "押下を読み込めませんでした。もう一度お試しください。",
+    "presses.held_now": "長押し中",
+    "presses.foot": "長押しはその長さを表示します。Home Assistant の履歴から。"
 }

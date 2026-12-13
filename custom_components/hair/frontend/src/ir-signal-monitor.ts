@@ -41,6 +41,7 @@ import "./ir-count-dot.js";
 import "./ir-trigger-popover.js";
 import "./ir-assigned-popover.js";
 import "./ir-tx-knobs.js";
+import "./ir-held-pill.js";
 import "./ir-listen-row.js";
 import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR, headerChipStyles } from "./ir-header-chip-styles.js";
 import { protoGlyphStyles, protoLabel, renderProtoGlyph } from "./ir-proto-glyph.js";
@@ -1104,6 +1105,15 @@ export class IrSignalMonitor extends LitElement {
         return this._triggers.some((t) => triggerMatchesSignal(t, signal));
     }
 
+    /** The Button entity of the first trigger that answers this code,
+     *  whose last event the Held pill reads; null for a code no button
+     *  answers to, which nothing judges as held. */
+    private _buttonEntityFor(signal: UnknownSignal): string | null {
+        return (
+            this._triggers.find((tr) => triggerMatchesSignal(tr, signal))?.button_entity_id ?? null
+        );
+    }
+
     /** Count triggers bound to a signal (yellow dot count). */
     private _triggerCountFor(signal: UnknownSignal): number {
         return this._triggers.filter((t) => triggerMatchesSignal(t, signal))
@@ -2117,6 +2127,11 @@ export class IrSignalMonitor extends LitElement {
                                             .bypassed=${!!sig.tx_force_raw}
                                             .sendsKey=${"mirror.sends_times"}
                                         ></ir-tx-knobs>
+                                        <ir-held-pill
+                                            slot="trailing"
+                                            .hass=${this.hass}
+                                            .entityId=${this._buttonEntityFor(sig)}
+                                        ></ir-held-pill>
                                     </ir-signal-alias>
                                 </div>
                                 <div class="chip-col">
