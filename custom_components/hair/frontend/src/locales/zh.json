@@ -578,6 +578,7 @@
     "hold.title_off": "逐次按键：点击以识别长按",
     "hold.title_on": "正在识别长按：点击改为逐次按键",
     "hold.title_taken": "逐次按键：{main} 正在识别长按",
+    "hold.title_hint": "没有长按接收器：部分 ESPHome 板子可以加装一个",
     "hold.choose_title": "它要为哪个接收器计时长按？",
     "hold.times_for": "为 {name} 计时长按",
     "hold.save_failed": "无法保存长按计时。请重试。",

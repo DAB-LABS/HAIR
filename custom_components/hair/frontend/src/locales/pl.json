@@ -614,6 +614,7 @@
     "hold.title_off": "Pojedyncze naciśnięcia: kliknij, aby rozpoznawać przytrzymania",
     "hold.title_on": "Rozpoznawanie przytrzymań: kliknij, aby liczyć pojedyncze naciśnięcia",
     "hold.title_taken": "Pojedyncze naciśnięcia: {main} rozpoznaje przytrzymania",
+    "hold.title_hint": "Brak odbiornika przytrzymań: niektóre płytki ESPHome mogą go dostać",
     "hold.choose_title": "Dla którego odbiornika mierzy przytrzymanie?",
     "hold.times_for": "Mierzy przytrzymanie dla {name}",
     "hold.save_failed": "Nie udało się zapisać czasu przytrzymania. Spróbuj ponownie.",

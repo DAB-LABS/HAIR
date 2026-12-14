@@ -578,6 +578,7 @@
     "hold.title_off": "Individual Presses: Click to Recognize Holds",
     "hold.title_on": "Recognizing Holds: Click for Individual Presses",
     "hold.title_taken": "Individual Presses: {main} Recognizes Holds",
+    "hold.title_hint": "No Hold Receiver: Some ESPHome Boards Can Add One",
     "hold.choose_title": "Which receiver does it time holds for?",
     "hold.times_for": "Times holds for {name}",
     "hold.save_failed": "Hold timing could not be saved. Try again.",

@@ -47,11 +47,13 @@ WINDOWED = "infrared.bench_learn_receiver"
 WINDOWED_ENTRY = "reg-windowed"
 
 
-def _entry(entity_id, entry_id, device_id, original_name, unique_id=None, name=None):
+def _entry(entity_id, entry_id, device_id, original_name, unique_id=None, name=None,
+           platform="esphome"):
     return SimpleNamespace(
         id=entry_id, entity_id=entity_id, device_id=device_id,
         disabled_by=None, name=name, original_name=original_name,
         unique_id=unique_id or f"aa:bb-infrared-{original_name.lower().replace(' ', '_')}",
+        platform=platform,
     )
 
 
@@ -376,6 +378,64 @@ class TestWhichPillsShowTheStopwatch:
             assert rows[MAIN]["hold_candidate"] is False
 
 
+class TestTheGreyHint:
+    """A grey stopwatch on an ESPHome receiver with no hold receiver: some
+    boards can add one. Only where its device has exactly one infrared
+    receiver, and only an always-on one."""
+
+    @pytest.mark.asyncio
+    async def test_a_lone_esphome_receiver_shows_it(self):
+        with _bench() as (hass, _registry):
+            await _loaded_store(hass)
+            rows = _rows(hass)
+            assert rows[OTHER]["hold_hint"] is True
+            assert rows[OTHER]["hold_candidate"] is False
+
+    @pytest.mark.asyncio
+    async def test_a_board_with_two_receivers_shows_it_on_neither(self):
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            for step in ("recognized", "off"):
+                if step == "off":
+                    he.set_hold_for(hass, HOLD, None, store)
+                rows = _rows(hass)
+                assert rows[MAIN]["hold_hint"] is False, step
+                assert rows[HOLD]["hold_hint"] is False, step
+
+    @pytest.mark.asyncio
+    async def test_a_board_whose_other_receiver_is_a_capture_device_shows_none(self):
+        # Exactly one infrared receiver, counted as the board has them,
+        # not as HAIR times them.
+        with _bench(windowed=True) as (hass, registry):
+            registry.entries = [e for e in registry.entries if e.entity_id != HOLD]
+            await _loaded_store(hass)
+            assert _rows(hass)[MAIN]["hold_hint"] is False
+
+    @pytest.mark.asyncio
+    async def test_not_on_another_integrations_receiver(self):
+        with _bench() as (hass, registry):
+            other = next(e for e in registry.entries if e.entity_id == OTHER)
+            other.platform = "broadlink"
+            await _loaded_store(hass)
+            assert _rows(hass)[OTHER]["hold_hint"] is False
+
+    @pytest.mark.asyncio
+    async def test_not_on_a_capture_device(self):
+        with _bench(states={OTHER: v020()}) as (hass, _registry):
+            store = await _loaded_store(hass)
+            # Its window is not HAIR's to time: a capture device's row, and
+            # no hint.
+            row = _rows(hass)[OTHER]
+            assert row.get("always_on") is not True
+            assert row.get("hold_hint", False) is False
+            assert he.hold_hint(hass, OTHER, store) is False
+
+    def test_a_failed_lookup_offers_no_hint(self):
+        from custom_components.hair.receiver_window import _NO_HOLD
+
+        assert _NO_HOLD["hold_hint"] is False
+
+
 class TestTheSuggestion:
     @pytest.mark.asyncio
     async def test_a_receiver_the_user_named_for_holds_is_suggested_at_once(self):
@@ -622,7 +682,7 @@ DITTO = [9000, -2250, 560]
 
 class TestTheCapturePath:
     @pytest.mark.asyncio
-    async def test_a_paired_hold_ear_reaches_nothing_but_the_candy_drawer(self):
+    async def test_a_paired_hold_ear_reaches_only_the_candy_drawer_and_hold_timing(self):
         with _bench() as (hass, _registry):
             store = await _loaded_store(hass)
             he.set_hold_for(hass, HOLD, MAIN, store)
@@ -640,6 +700,62 @@ class TestTheCapturePath:
             assert events[0]["entity_id"] == HOLD
             assert events[0]["verdict"] is None
             assert events[0]["raw"] == NEC
+
+    @pytest.mark.asyncio
+    async def test_its_frame_goes_to_hold_timing_under_its_main_receiver(self):
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            he.set_hold_for(hass, HOLD, MAIN, store)
+            monitor = _monitor(hass)
+            manager = monitor._trigger_manager
+            with patch.object(monitor, "_process_parsed_signal"):
+                monitor._on_received_signal(_signal(NEC), HOLD)
+            manager.on_hold_ear_frame.assert_called_once()
+            args, kwargs = manager.on_hold_ear_frame.call_args
+            assert args[:2] == (HOLD, MAIN)
+            assert kwargs["sample"].end <= kwargs["sample"].at
+            manager.on_signal_captured.assert_not_called()
+            manager.on_hold_ear_ditto.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_its_ditto_continues_its_own_press(self):
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            he.set_hold_for(hass, HOLD, MAIN, store)
+            monitor = _monitor(hass)
+            manager = monitor._trigger_manager
+            monitor._on_received_signal(_signal(DITTO), HOLD)
+            manager.on_hold_ear_ditto.assert_called_once()
+            assert manager.on_hold_ear_ditto.call_args.args[:2] == (HOLD, MAIN)
+            manager.on_hold_ear_frame.assert_not_called()
+            manager.on_ditto.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_hairs_own_send_continues_nothing_and_spends_no_claim(self):
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            he.set_hold_for(hass, HOLD, MAIN, store)
+            monitor = _monitor(hass)
+            manager = monitor._trigger_manager
+            with patch.object(monitor, "_echo_recognized", return_value=True) as echo:
+                monitor._on_received_signal(_signal(NEC), HOLD)
+            # Asked read only, for the hold receiver: the main receiver's
+            # claim is left for the main receiver.
+            assert echo.call_args.args[1] == HOLD
+            manager.hold_ear_echo.assert_called_once_with(HOLD)
+            manager.on_hold_ear_frame.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_hold_timing_error_never_reaches_home_assistant(self):
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            he.set_hold_for(hass, HOLD, MAIN, store)
+            monitor = _monitor(hass)
+            manager = monitor._trigger_manager
+            manager.on_hold_ear_frame.side_effect = RuntimeError("boom")
+            manager.on_hold_ear_ditto.side_effect = RuntimeError("boom")
+            assert monitor._on_received_signal(_signal(NEC), HOLD) is False
+            assert monitor._on_received_signal(_signal(DITTO), HOLD) is False
 
     @pytest.mark.asyncio
     async def test_its_main_receiver_and_an_unpaired_one_are_untouched(self):

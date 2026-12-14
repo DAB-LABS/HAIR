@@ -578,6 +578,7 @@
     "hold.title_off": "Pressões individuais: clique para reconhecer pressões longas",
     "hold.title_on": "Reconhecendo pressões longas: clique para pressões individuais",
     "hold.title_taken": "Pressões individuais: {main} reconhece pressões longas",
+    "hold.title_hint": "Sem receptor de pressões longas: algumas placas ESPHome podem ter um",
     "hold.choose_title": "Para qual receptor ele mede as pressões?",
     "hold.times_for": "Mede as pressões de {name}",
     "hold.save_failed": "Não foi possível salvar o tempo de pressão. Tente de novo.",

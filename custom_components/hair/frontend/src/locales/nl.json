@@ -578,6 +578,7 @@
     "hold.title_off": "Losse drukken: klik om vasthouden te herkennen",
     "hold.title_on": "Vasthouden herkennen: klik voor losse drukken",
     "hold.title_taken": "Losse drukken: {main} herkent vasthouden",
+    "hold.title_hint": "Geen vasthoud-ontvanger: sommige ESPHome-borden kunnen er een krijgen",
     "hold.choose_title": "Voor welke ontvanger meet hij het indrukken?",
     "hold.times_for": "Meet het indrukken voor {name}",
     "hold.save_failed": "De indruktijd kon niet worden opgeslagen. Probeer het opnieuw.",

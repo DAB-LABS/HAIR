@@ -51,13 +51,23 @@ suggests:
 
 A receiver the user turned off is not suggested again.
 
+A GREY HINT (``hold_hint``) where there is no hold receiver to suggest:
+an always-on infrared receiver of an ESPHome device with no other
+infrared receiver at all. Some boards can add one, some can't (no room
+in the chip's receive memory), and HAIR can't see which, so the pill
+says "some boards can" and links to the page that says how.
+
 WHAT A HOLD EAR'S CAPTURES DO. They leave the capture path at the very
 top (``SignalMonitor._on_received_signal``), before the ditto anchors,
 the echo claim, the Sniffer, the catalog, triggers, the matrix,
 learning, wigs and the Mirror. Only the Candy Drawer sees them,
-labelled. Pieces of an air conditioner press cut at the hold ear's
-small buffer therefore never become rows, fires or codes. Timing from
-the pair comes in the next step; until then a paired hold ear is quiet.
+labelled, and the Button entities' press tracker, which gets their
+timing: each frame is decoded read only and matched by identity under
+the main receiver's scope, and joins the press of that button
+(hold_tracker.py), so Held is told while the button is down and the
+length is counted from the frames. Pieces of an air conditioner press
+cut at the hold ear's small buffer therefore never become rows, fires
+or codes, and match no button.
 
 An unpaired hold ear is an ordinary receiver, as every receiver was
 before this module.
@@ -97,6 +107,9 @@ _LEAD_SLACK_US = 200
 
 # The word in a receiver's name that says it is for holds.
 HOLD_NAME_WORD = "hold"
+
+# The integration whose boards may take a hold receiver (``hold_hint``).
+HOLD_HINT_PLATFORM = "esphome"
 
 # Error codes the pairing door sends.
 HOLD_NOT_PAIRABLE_CODE = "hold_not_pairable"
@@ -462,6 +475,33 @@ class HoldEarSuggester:
         return None
 
 
+def hold_hint(
+    hass: HomeAssistant, receiver: str, store: CaptureReceiverStore | None = None
+) -> bool:
+    """The pill's grey hint: an always-on ESPHome infrared receiver whose
+    device has no other infrared receiver (module docstring).
+
+    Counted as the board has them, a capture device included: a device
+    with two receivers of any kind shows it on neither.
+    """
+    registry = _registry(hass)
+    entry = registry.async_get(receiver)
+    if entry is None or entry.device_id is None:
+        return False
+    if getattr(entry, "platform", None) != HOLD_HINT_PLATFORM:
+        return False
+    store = store if store is not None else _store(hass)
+    if not _is_ir_receiver(hass, receiver) or not _eligible(hass, store, receiver):
+        return False
+    for other in _infrared_receivers(hass):
+        if other == receiver:
+            continue
+        other_entry = registry.async_get(other)
+        if other_entry is not None and other_entry.device_id == entry.device_id:
+            return False
+    return True
+
+
 def hold_suggester(hass: HomeAssistant) -> HoldEarSuggester | None:
     """The signal monitor's suggester, if the integration is loaded."""
     from .const import DOMAIN
@@ -492,6 +532,7 @@ def hold_row_fields(
     shows off and ``hold_ear`` names the partner.
     ``hold_ear``: the receiver timing this one's holds, when it is a
     main receiver.
+    ``hold_hint``: the grey hint, on a lone ESPHome receiver (``hold_hint``).
     """
     store = store if store is not None else _store(hass)
     paired = hold_main(hass, receiver, store)
@@ -524,4 +565,5 @@ def hold_row_fields(
         "hold_likely": likely,
         "hold_candidate": candidate,
         "hold_ear": holder,
+        "hold_hint": hold_hint(hass, receiver, store),
     }

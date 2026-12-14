@@ -578,6 +578,7 @@
     "hold.title_off": "個別の押下: クリックで長押しを認識",
     "hold.title_on": "長押しを認識中: クリックで個別の押下に",
     "hold.title_taken": "個別の押下: {main} が長押しを認識しています",
+    "hold.title_hint": "長押し用の受信機なし: 一部の ESPHome ボードには追加できます",
     "hold.choose_title": "どの受信機の長押しを計測しますか？",
     "hold.times_for": "{name} の長押しを計測",
     "hold.save_failed": "長押しの計測を保存できませんでした。もう一度お試しください。",

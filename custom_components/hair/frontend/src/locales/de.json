@@ -578,6 +578,7 @@
     "hold.title_off": "Einzelne Tastendrücke: Klicken, um Halten zu erkennen",
     "hold.title_on": "Halten wird erkannt: Klicken für einzelne Tastendrücke",
     "hold.title_taken": "Einzelne Tastendrücke: {main} erkennt das Halten",
+    "hold.title_hint": "Kein Halte-Empfänger: Manche ESPHome-Boards können einen bekommen",
     "hold.choose_title": "Für welchen Empfänger misst er das Halten?",
     "hold.times_for": "Misst das Halten für {name}",
     "hold.save_failed": "Die Haltezeit konnte nicht gespeichert werden. Bitte erneut versuchen.",
