@@ -1202,6 +1202,8 @@
     "devsettings.temp_sensor_label": "溫度感測器",
     "devsettings.humidity_sensor_label": "濕度感測器",
     "devsettings.speed_cycle_section_label": "速度循環",
+    "devsettings.speed_steps_section_label": "風扇段數",
+    "devsettings.speed_steps_help": "每按一次加速或減速就改變一段。留空則為四段。",
     "devsettings.speed_cycle_intro": "「速度循環」按鈕會讓風扇依序切換各段速度。設定總共有幾段，HAIR 就會按下所需的次數來達到指定速度。",
     "devsettings.speed_steps_label": "速度段數",
     "devsettings.speed_cycle_off_label": "關閉也是其中一段",

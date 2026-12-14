@@ -1202,6 +1202,8 @@
     "devsettings.temp_sensor_label": "Temperature sensor",
     "devsettings.humidity_sensor_label": "Humidity sensor",
     "devsettings.speed_cycle_section_label": "Speed cycle",
+    "devsettings.speed_steps_section_label": "Fan speeds",
+    "devsettings.speed_steps_help": "Each Speed Up or Speed Down press moves one speed. Leave it empty for four.",
     "devsettings.speed_cycle_intro": "The Speed Cycle button steps the fan through its speeds. Set how many there are, and HAIR presses it as many times as it takes to reach a speed.",
     "devsettings.speed_steps_label": "Number of speeds",
     "devsettings.speed_cycle_off_label": "Off is one of the steps",

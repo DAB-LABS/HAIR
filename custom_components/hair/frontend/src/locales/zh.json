@@ -1202,6 +1202,8 @@
     "devsettings.temp_sensor_label": "温度传感器",
     "devsettings.humidity_sensor_label": "湿度传感器",
     "devsettings.speed_cycle_section_label": "风速循环",
+    "devsettings.speed_steps_section_label": "风扇档数",
+    "devsettings.speed_steps_help": "每按一次风速 + 或风速 − 改变一档。留空则为四档。",
     "devsettings.speed_cycle_intro": "风速循环按钮会让风扇依次切换各档风速。设置一共有几档，HAIR 就会按需按下若干次以到达目标风速。",
     "devsettings.speed_steps_label": "风速档数",
     "devsettings.speed_cycle_off_label": "关机是其中一步",

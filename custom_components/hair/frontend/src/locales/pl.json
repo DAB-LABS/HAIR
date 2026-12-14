@@ -1298,6 +1298,8 @@
     "devsettings.temp_sensor_label": "Czujnik temperatury",
     "devsettings.humidity_sensor_label": "Czujnik wilgotności",
     "devsettings.speed_cycle_section_label": "Przełączanie prędkości",
+    "devsettings.speed_steps_section_label": "Prędkości wentylatora",
+    "devsettings.speed_steps_help": "Każde naciśnięcie Prędkość + lub Prędkość - zmienia prędkość o jedną. Zostaw puste dla czterech.",
     "devsettings.speed_cycle_intro": "Przycisk Przełączanie prędkości przełącza wentylator przez kolejne prędkości. Podaj, ile ich jest, a HAIR naciśnie go tyle razy, ile trzeba, by osiągnąć wybraną prędkość.",
     "devsettings.speed_steps_label": "Liczba prędkości",
     "devsettings.speed_cycle_off_label": "Wyłączenie jest jednym z kroków",

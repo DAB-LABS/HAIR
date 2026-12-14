@@ -1202,6 +1202,8 @@
     "devsettings.temp_sensor_label": "Temperatursensor",
     "devsettings.humidity_sensor_label": "Luftfeuchtigkeitssensor",
     "devsettings.speed_cycle_section_label": "Geschwindigkeit durchschalten",
+    "devsettings.speed_steps_section_label": "Lüfterstufen",
+    "devsettings.speed_steps_help": "Jeder Druck auf Geschwindigkeit + oder Geschwindigkeit - wechselt eine Stufe. Leer lassen für vier.",
     "devsettings.speed_cycle_intro": "Die Taste Geschwindigkeit durchschalten schaltet den Ventilator durch seine Stufen. Gib an, wie viele es sind, dann drückt HAIR sie so oft, bis die gewünschte Stufe erreicht ist.",
     "devsettings.speed_steps_label": "Anzahl der Stufen",
     "devsettings.speed_cycle_off_label": "Aus ist eine der Stufen",

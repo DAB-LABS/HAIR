@@ -1202,6 +1202,8 @@
     "devsettings.temp_sensor_label": "Capteur de température",
     "devsettings.humidity_sensor_label": "Capteur d'humidité",
     "devsettings.speed_cycle_section_label": "Cycle de vitesse",
+    "devsettings.speed_steps_section_label": "Vitesses du ventilateur",
+    "devsettings.speed_steps_help": "Chaque appui sur Vitesse + ou Vitesse - change d'une vitesse. Laissez vide pour quatre.",
     "devsettings.speed_cycle_intro": "Le bouton Cycle de vitesse fait passer le ventilateur d'une vitesse à la suivante. Indiquez combien il y en a, et HAIR l'appuie autant de fois qu'il faut pour atteindre une vitesse.",
     "devsettings.speed_steps_label": "Nombre de vitesses",
     "devsettings.speed_cycle_off_label": "Arrêt fait partie du cycle",

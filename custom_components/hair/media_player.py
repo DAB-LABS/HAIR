@@ -347,7 +347,10 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         self.async_write_ha_state()
 
     async def async_mute_volume(self, mute: bool) -> None:
-        await self._send("mute")
+        # Mute is a toggle: sent only when the set is not already where
+        # it is asked to be, or it would undo itself.
+        if mute != self._is_muted:
+            await self._send("mute")
         self._is_muted = mute
         self.async_write_ha_state()
 
