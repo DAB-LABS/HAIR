@@ -108,6 +108,10 @@ def get_templates_for_device_type(
 # EntityConfig.command_mapping and read by entity platforms to determine
 # which HA features to expose.
 
+#: The media player's Named Input pick (GH #377). Not stored in the
+#: mapping: the update-mapping door puts the command in ``starred``.
+NAMED_INPUT_KEY = "input"
+
 ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
     DeviceType.MEDIA_PLAYER: [
         ("turn_on", "Power On"),
@@ -117,6 +121,11 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("volume_down", "Volume Down"),
         ("mute", "Mute"),
         ("select_source", "Source/Input"),
+        # One input by name (GH #377): the command joins the media
+        # player's input list, named as the command is. Kept in the
+        # device's ``starred`` list, not in the mapping, so several
+        # commands can each be one.
+        ("input", "Named Input"),
         ("channel_up", "Channel Up"),
         ("channel_down", "Channel Down"),
         ("navigate_up", "Up"),

@@ -118,6 +118,10 @@ const DEVICE_TYPES: { value: DeviceTypeId; label: string }[] = [
     { value: "other", label: "Other" },
 ];
 
+/** The Map action pick that makes a media player command one of its
+ *  named inputs (GH #377); the backend's NAMED_INPUT_KEY. */
+const NAMED_INPUT_KEY = "input";
+
 @customElement("ir-device-detail")
 export class IrDeviceDetail extends LitElement {
     @property({ attribute: false }) public api!: HairApi;
@@ -890,6 +894,10 @@ export class IrDeviceDetail extends LitElement {
 
     /** Look up the human label for the action mapped to a command. */
     private _getActionLabel(commandName: string): string | null {
+        if (this._isNamedInput(commandName)) {
+            const opt = this._actionOptions.find((o) => o.key === NAMED_INPUT_KEY);
+            return opt ? tv(opt.label) : NAMED_INPUT_KEY;
+        }
         const mapping = this.device.entity_config?.command_mapping ?? {};
         for (const [key, val] of Object.entries(mapping)) {
             if (val.toLowerCase() === commandName.toLowerCase()) {
@@ -1099,6 +1107,9 @@ export class IrDeviceDetail extends LitElement {
                 entity_config: {
                     ...this.device.entity_config,
                     command_mapping: result.mapping,
+                    // A media player's Named Input changes the input
+                    // list, which the door returns beside the mapping.
+                    ...(result.starred ? { starred: result.starred } : {}),
                 },
             };
             this._flash(actionKey ? t("devdetail.mapped_to", { action: actionKey }) : t("devdetail.mapping_cleared"));
@@ -1125,8 +1136,18 @@ export class IrDeviceDetail extends LitElement {
         return holders;
     }
 
+    /** A media player's Named Input (GH #377): the command is in the
+     *  input list, kept in ``starred``, rather than in the mapping. */
+    private _isNamedInput(commandName: string): boolean {
+        return (
+            this.device.device_type === "media_player" &&
+            this._isStarred(commandName)
+        );
+    }
+
     /** Find the action key currently mapped to a command name. */
     private _getCurrentActionKey(commandName: string): string {
+        if (this._isNamedInput(commandName)) return NAMED_INPUT_KEY;
         const mapping = this.device.entity_config?.command_mapping ?? {};
         for (const [key, val] of Object.entries(mapping)) {
             if (val.toLowerCase() === commandName.toLowerCase()) {

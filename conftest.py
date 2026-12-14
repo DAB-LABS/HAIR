@@ -80,6 +80,20 @@ class _State:
         )
 
 
+# homeassistant.exceptions: the errors an entity raises to a service call.
+class _HomeAssistantError(Exception):
+    pass
+
+
+class _ServiceValidationError(_HomeAssistantError):
+    pass
+
+
+_stub("homeassistant.exceptions", {
+    "HomeAssistantError": _HomeAssistantError,
+    "ServiceValidationError": _ServiceValidationError,
+})
+
 _stub("homeassistant.core", {
     "HomeAssistant": MagicMock,
     "callback": lambda fn: fn,

@@ -15,6 +15,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -109,6 +110,8 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         self._state = MediaPlayerState.OFF
         self._volume_level = 0.5
         self._is_muted = False
+        # The input HAIR last sent, by its command's name (GH #377).
+        self._source: str | None = None
 
     @property
     def _entity_config(self) -> EntityConfig:
@@ -141,11 +144,11 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
             features |= MediaPlayerEntityFeature.VOLUME_STEP
         if "mute" in mapping:
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
-        # No SELECT_SOURCE from ``select_source``: that action is the one
-        # button that steps to the next input, and Home Assistant's input
-        # picker needs a list of named inputs and a way to pick one, which
-        # this entity does not have. Advertising it gave an empty picker
-        # and an error on use (GH #377).
+        # The input picker comes from the named inputs alone (GH #377).
+        # ``select_source`` is the one button that steps to the next
+        # input: it gives no list, so it gives no picker.
+        if self._input_names():
+            features |= MediaPlayerEntityFeature.SELECT_SOURCE
         # One Play/Pause button gives the card both controls.
         if "play" in mapping or "play_pause" in mapping:
             features |= MediaPlayerEntityFeature.PLAY
@@ -170,6 +173,51 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
     @property
     def volume_level(self) -> float | None:
         return self._volume_level
+
+    def _input_names(self) -> list[str]:
+        """The named inputs (GH #377): the commands mapped to Named
+        Input, kept in the ``starred`` list, in the device's own command
+        order. A Remote has no commands of its own, so none."""
+        starred = {name.casefold() for name in self._entity_config.starred}
+        if not starred:
+            return []
+        commands = getattr(self._device, "commands", None) or []
+        return [c.name for c in commands if c.name.casefold() in starred]
+
+    @property
+    def source_list(self) -> list[str] | None:
+        return self._input_names() or None
+
+    @property
+    def source(self) -> str | None:
+        """The input HAIR last sent. IR does not confirm the switch, so
+        this is what was sent, not what the set reports."""
+        if self._source is None:
+            return None
+        wanted = self._source.casefold()
+        for name in self._input_names():
+            if name.casefold() == wanted:
+                return name
+        return None
+
+    async def async_select_source(self, source: str) -> None:
+        wanted = source.casefold()
+        command = next(
+            (
+                c for c in self._device.commands
+                if c.name in self._input_names() and c.name.casefold() == wanted
+            ),
+            None,
+        )
+        if command is None:
+            raise ServiceValidationError(
+                f"{self._device.name} has no input named {source}"
+            )
+        await self._manager.async_send_command(
+            self._device.id, command.id, origin=ORIGIN_ENTITY
+        )
+        self._source = command.name
+        self.async_write_ha_state()
 
     @property
     def is_volume_muted(self) -> bool | None:
@@ -247,6 +295,10 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         if muted is not None:
             self._is_muted = bool(muted)
 
+        source = last_state.attributes.get("source")
+        if isinstance(source, str):
+            self._source = source
+
     @callback
     def _handle_power_verdict(self, device_id: str, verdict: PowerVerdict) -> None:
         """Apply a power_monitor.py verdict to assumed state.
@@ -278,7 +330,21 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         """
         if sent.device_id != self._device.id or not follows(sent):
             return
+        if sent.starred and self._input_names():
+            # A named input went out (GH #377). Found by the command's
+            # current name, so a rename since the send still lands.
+            command = (
+                self._device.get_command(sent.command_id) if sent.command_id else None
+            )
+            self._source = command.name if command is not None else sent.command_name
+            self.async_write_ha_state()
+            return
         keys = mapped_keys(self._device, sent)
+        if "select_source" in keys and self._source is not None:
+            # The button that steps to the next input: which one is now
+            # on is unknown.
+            self._source = None
+            self.async_write_ha_state()
         if keys:
             self._apply_keys(keys)
 

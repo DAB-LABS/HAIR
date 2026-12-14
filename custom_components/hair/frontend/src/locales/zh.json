@@ -774,6 +774,7 @@
     "vocab.right": "右",
     "vocab.select_ok": "确定",
     "vocab.source_input": "信号源",
+    "vocab.named_input": "命名输入",
     "vocab.speed_1": "风速 1",
     "vocab.speed_1_reverse": "风速 1（反转）",
     "vocab.speed_10": "风速 10",
