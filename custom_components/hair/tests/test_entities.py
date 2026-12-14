@@ -150,6 +150,9 @@ class TestHAIRRemoteEntity:
         mgr = _manager()
         entity = HAIRRemoteEntity(device, mgr)
         _patch_write_state(entity)
+        # A toggle goes out only when the device's own entity shows it
+        # off (send_follow.toggle_already_there).
+        entity._believed_on = lambda: False
 
         await entity.async_turn_on()
         mgr.async_send_command.assert_awaited_once_with("dev-1", "c3")
