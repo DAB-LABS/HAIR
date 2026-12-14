@@ -141,8 +141,11 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
             features |= MediaPlayerEntityFeature.VOLUME_STEP
         if "mute" in mapping:
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
-        if "select_source" in mapping:
-            features |= MediaPlayerEntityFeature.SELECT_SOURCE
+        # No SELECT_SOURCE from ``select_source``: that action is the one
+        # button that steps to the next input, and Home Assistant's input
+        # picker needs a list of named inputs and a way to pick one, which
+        # this entity does not have. Advertising it gave an empty picker
+        # and an error on use (GH #377).
         if "play" in mapping:
             features |= MediaPlayerEntityFeature.PLAY
         if "pause" in mapping:

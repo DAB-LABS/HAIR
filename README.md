@@ -374,10 +374,10 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 
 | Type | HA entity | Controls |
 |------|-----------|----------|
-| Media Player | `media_player` | Power, volume, mute, source, channels, navigation, transport |
+| Media Player | `media_player` | Power, volume, mute, play, pause, stop |
 | AC | `climate` | HVAC modes, temperature presets or a full state matrix, fan modes, swing |
 | Fan | `fan` | Power, speed stepping, direct speed levels (1-10) or one speed-cycle button, oscillate |
-| Light | `light` | On/off, brightness stepping |
+| Light | `light` | On/off |
 | Switch | `switch` | On/off |
 | Screen | `cover` | Open, close, stop; shown as an awning, blind, curtain, shade, shutter, garage door or gate |
 | Other | `remote` | Generic IR and RF command sender |
