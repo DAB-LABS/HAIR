@@ -806,6 +806,8 @@
     "vocab.speed_cycle": "Ciclo de velocidad",
     "vocab.speed_up": "Aumentar velocidad",
     "vocab.stop": "Detener",
+    "vocab.swing_off": "Desactivar oscilación de aletas",
+    "vocab.swing_on": "Activar oscilación de aletas",
     "vocab.swing_toggle": "Oscilación de aletas",
     "vocab.timer": "Temporizador",
     "vocab.up": "Arriba",

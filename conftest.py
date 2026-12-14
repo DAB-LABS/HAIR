@@ -328,6 +328,8 @@ _stub("homeassistant.components.climate", {
     # Needed since climate.py restores the starred preset with a match
     # check (restore completeness, 2026-08-23).
     "ATTR_PRESET_MODE": "preset_mode",
+    "SWING_ON": "on",
+    "SWING_OFF": "off",
     "ClimateEntity": _ClimateEntity,
     "ClimateEntityFeature": _ClimateEntityFeature,
     "HVACMode": _HVACMode,

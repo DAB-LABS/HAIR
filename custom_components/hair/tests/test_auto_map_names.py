@@ -153,6 +153,9 @@ MEDIA_KEYS = {
     "prev": "previous",
 }
 
+# Swing on a flat AC: the code each way, beside Swing Toggle.
+SWING = {"swing on": "swing_on", "swing off": "swing_off"}
+
 LEFT_OUT = [
     "exit", "enter", "home", "setup", "info", "channel prev",
     "previous channel", "input hdmi 1", "input tv", "input select",
@@ -189,8 +192,11 @@ class TestTable:
 
     def test_the_table_is_exactly_the_old_one_plus_the_new_names(self):
         assert AUTO_MAP_RULES == {
-            **PINNED_BEFORE, **NEW, **DIRECTION_349, **MEDIA_KEYS,
+            **PINNED_BEFORE, **NEW, **DIRECTION_349, **MEDIA_KEYS, **SWING,
         }
+        assert not set(SWING) & (
+            set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349) | set(MEDIA_KEYS)
+        )
         assert not set(MEDIA_KEYS) & (set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349))
         assert not set(NEW) & set(PINNED_BEFORE)
         assert not set(DIRECTION_349) & (set(NEW) | set(PINNED_BEFORE))

@@ -115,6 +115,8 @@ AUTO_MAP_RULES: dict[str, str] = {
     "speed 9 (reverse)": "speed_9_reverse",
     "speed 10 (reverse)": "speed_10_reverse",
     "swing toggle": "swing_toggle",
+    "swing on": "swing_on",
+    "swing off": "swing_off",
     "timer": "timer",
     # Light
     "on": "turn_on",
