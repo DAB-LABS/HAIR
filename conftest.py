@@ -237,6 +237,8 @@ class _MediaPlayerEntityFeature:
     PLAY = 16384
     PAUSE = 32768
     STOP = 65536
+    PREVIOUS_TRACK = 131072
+    NEXT_TRACK = 262144
     def __init__(self, val=0): self._val = val
     def __or__(self, other):
         if isinstance(other, int):

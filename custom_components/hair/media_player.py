@@ -146,12 +146,20 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         # picker needs a list of named inputs and a way to pick one, which
         # this entity does not have. Advertising it gave an empty picker
         # and an error on use (GH #377).
-        if "play" in mapping:
+        # One Play/Pause button gives the card both controls.
+        if "play" in mapping or "play_pause" in mapping:
             features |= MediaPlayerEntityFeature.PLAY
-        if "pause" in mapping:
+        if "pause" in mapping or "play_pause" in mapping:
             features |= MediaPlayerEntityFeature.PAUSE
         if "stop" in mapping:
             features |= MediaPlayerEntityFeature.STOP
+        # Channel Up and Down stand in for Next and Previous on a set
+        # that has no track buttons, as Home Assistant's TV integrations
+        # do.
+        if "next" in mapping or "channel_up" in mapping:
+            features |= MediaPlayerEntityFeature.NEXT_TRACK
+        if "previous" in mapping or "channel_down" in mapping:
+            features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
 
         return features
 
@@ -285,7 +293,9 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         if power is not None:
             self._state = MediaPlayerState.ON if power else MediaPlayerState.OFF
         if self._state != MediaPlayerState.OFF:
-            if "play" in keys and "pause" in keys and "stop" not in keys:
+            if "play_pause" in keys or (
+                "play" in keys and "pause" in keys and "stop" not in keys
+            ):
                 # One Play/Pause button.
                 self._state = (
                     MediaPlayerState.PAUSED
@@ -354,15 +364,46 @@ class HAIRMediaPlayerEntity(RestoreEntity, MediaPlayerEntity):
         self._is_muted = mute
         self.async_write_ha_state()
 
+    def _mapped(self, key: str) -> bool:
+        return bool(self._entity_config.command_mapping.get(key))
+
     async def async_media_play(self) -> None:
-        await self._send("play")
+        # A Play/Pause button stands in for Play, sent only when not
+        # already playing, or it would pause.
+        if self._mapped("play") or not self._mapped("play_pause"):
+            await self._send("play")
+        elif self._state != MediaPlayerState.PLAYING:
+            await self._send("play_pause")
         self._state = MediaPlayerState.PLAYING
         self.async_write_ha_state()
 
     async def async_media_pause(self) -> None:
-        await self._send("pause")
+        if self._mapped("pause") or not self._mapped("play_pause"):
+            await self._send("pause")
+        elif self._state == MediaPlayerState.PLAYING:
+            await self._send("play_pause")
         self._state = MediaPlayerState.PAUSED
         self.async_write_ha_state()
+
+    async def async_media_play_pause(self) -> None:
+        """One press of Play/Pause: the state flips. Without that
+        button, Play or Pause by the state, as Home Assistant does."""
+        playing = self._state == MediaPlayerState.PLAYING
+        if not self._mapped("play_pause"):
+            if playing:
+                await self.async_media_pause()
+            else:
+                await self.async_media_play()
+            return
+        await self._send("play_pause")
+        self._state = MediaPlayerState.PAUSED if playing else MediaPlayerState.PLAYING
+        self.async_write_ha_state()
+
+    async def async_media_next_track(self) -> None:
+        await self._send("next", "channel_up")
+
+    async def async_media_previous_track(self) -> None:
+        await self._send("previous", "channel_down")
 
     async def async_media_stop(self) -> None:
         await self._send("stop")

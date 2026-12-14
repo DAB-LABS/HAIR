@@ -374,7 +374,7 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 
 | Type | HA entity | Controls |
 |------|-----------|----------|
-| Media Player | `media_player` | Power, volume, mute, play, pause, stop |
+| Media Player | `media_player` | Power, volume, mute, play, pause, play/pause, stop, next and previous track |
 | AC | `climate` | HVAC modes, temperature presets or a full state matrix, fan modes, swing |
 | Fan | `fan` | Power, speed stepping, direct speed levels (1-10) or one speed-cycle button, oscillate |
 | Light | `light` | On/off |
