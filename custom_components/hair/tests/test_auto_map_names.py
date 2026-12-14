@@ -19,6 +19,7 @@ from custom_components.hair.const import DeviceType
 from custom_components.hair.device_manager import (
     AUTO_MAP_RULES,
     DeviceManager,
+    _compact,
     auto_map_feature,
 )
 from custom_components.hair.models import IRCommand, IRDevice
@@ -156,8 +157,54 @@ MEDIA_KEYS = {
 # Swing on a flat AC: the code each way, beside Swing Toggle.
 SWING = {"swing on": "swing_on", "swing off": "swing_off"}
 
+# Wider names: other code sets' spellings, read after folding, and the
+# Home, Info and Timer keys a media player now has.
+WIDER = {
+    "vol dn": "volume_down",
+    "ch up": "channel_up",
+    "ch down": "channel_down",
+    "ch next": "channel_up",
+    "volume mute toggle": "mute",
+    "power on/off": "power_toggle",
+    "on/off": "power_toggle",
+    "speed dn": "speed_down",
+    "ff": "fast_forward",
+    "ff>>": "fast_forward",
+    "fast fwd": "fast_forward",
+    "rew": "rewind",
+    "rew<<": "rewind",
+    "scan>>": "fast_forward",
+    "scan<<": "rewind",
+    "scan forward": "fast_forward",
+    "scan back": "rewind",
+    "skip>>": "next",
+    "skip<<": "previous",
+    "skip forward": "next",
+    "skip back": "previous",
+    "track>>": "next",
+    "track<<": "previous",
+    "track forward": "next",
+    "track back": "previous",
+    "track +": "next",
+    "track -": "previous",
+    "cursor step up": "navigate_up",
+    "cursor step down": "navigate_down",
+    "cursor step left": "navigate_left",
+    "cursor step right": "navigate_right",
+    "channel/program +": "channel_up",
+    "channel/program -": "channel_down",
+    "home": "home",
+    "info": "info",
+    "info/display": "info",
+    "info/recall": "info",
+    "sleep timer": "timer",
+    "input scroll": "select_source",
+    "input select/scroll": "select_source",
+    "cursor enter/select": "navigate_select",
+}
+
 LEFT_OUT = [
-    "exit", "enter", "home", "setup", "info", "channel prev",
+    "exit", "enter", "setup", "channel prev",
     "previous channel", "input hdmi 1", "input tv", "input select",
     "standby", "forward", "reverse", "skip", "fan speed",
     "fan", "speed", "swing", "rotate", "dimmer", "dim", "bright", "light",
@@ -193,21 +240,32 @@ class TestTable:
     def test_the_table_is_exactly_the_old_one_plus_the_new_names(self):
         assert AUTO_MAP_RULES == {
             **PINNED_BEFORE, **NEW, **DIRECTION_349, **MEDIA_KEYS, **SWING,
+            **WIDER,
         }
         assert not set(SWING) & (
             set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349) | set(MEDIA_KEYS)
+        )
+        assert not set(WIDER) & (
+            set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349) | set(MEDIA_KEYS)
+            | set(SWING)
         )
         assert not set(MEDIA_KEYS) & (set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349))
         assert not set(NEW) & set(PINNED_BEFORE)
         assert not set(DIRECTION_349) & (set(NEW) | set(PINNED_BEFORE))
 
     def test_every_new_key_is_an_action_some_type_offers(self):
-        for name, key in NEW.items():
+        for name, key in {**NEW, **SWING, **WIDER}.items():
             assert _types_offering(key), (name, key)
 
     def test_names_are_casefolded(self):
-        for name in NEW:
+        for name in {**NEW, **SWING, **WIDER}:
             assert name == name.casefold()
+
+    def test_no_two_names_fold_to_one_with_different_keys(self):
+        keys: dict[str, set[str]] = {}
+        for name, key in AUTO_MAP_RULES.items():
+            keys.setdefault(_compact(name), set()).add(key)
+        assert {c: k for c, k in keys.items() if len(k) > 1} == {}
 
 
 class TestNewNames:
@@ -229,6 +287,208 @@ class TestNewNames:
     def test_a_bare_speed_stays_unmapped(self):
         assert auto_map_feature("Speed", DeviceType.FAN) is None
         assert auto_map_feature("Fan Speed", DeviceType.FAN) is None
+
+
+class TestWiderNames:
+    @pytest.mark.parametrize("name,key", sorted(WIDER.items()))
+    def test_maps_on_every_type_that_offers_the_key(self, name, key):
+        for device_type in _types_offering(key):
+            assert auto_map_feature(name, device_type) == key
+            assert auto_map_feature(name.upper(), device_type) == key
+
+    @pytest.mark.parametrize("name,key", [
+        # Spacing, underscores and hyphens.
+        ("Volume Up ", "volume_up"),
+        ("  Mute", "mute"),
+        ("VOLUME_UP", "volume_up"),
+        ("Volume  Up", "volume_up"),
+        ("Fast-Forward", "fast_forward"),
+        ("FastForward", "fast_forward"),
+        ("Play_Pause", "play_pause"),
+        ("PlayPause", "play_pause"),
+        # A trailing + or - is up or down.
+        ("Vol+", "volume_up"),
+        ("Vol -", "volume_down"),
+        ("Ch+", "channel_up"),
+        ("CHANNEL -", "channel_down"),
+        ("Channel +", "channel_up"),
+        # Arrow runs.
+        ("FF>>>", "fast_forward"),
+        ("REW <<<", "rewind"),
+        ("Skip >>", "next"),
+        ("SCAN<<", "rewind"),
+        # Flipper.
+        ("Vol_up", "volume_up"),
+        ("Vol_dn", "volume_down"),
+        ("Ch_next", "channel_up"),
+        # LIRC.
+        ("KEY_VOLUMEUP", "volume_up"),
+        ("KEY_POWER", "power_toggle"),
+        ("KEY_MUTE", "mute"),
+        ("KEY_PLAYPAUSE", "play_pause"),
+        ("KEY_CHANNELDOWN", "channel_down"),
+        ("KEY_HOME", "home"),
+        # A device prefix.
+        ("tv-vol+", "volume_up"),
+        ("tv-mute", "mute"),
+        ("tv-cursor_step_left", "navigate_left"),
+    ])
+    def test_folded_names_on_a_media_player(self, name, key):
+        assert auto_map_feature(name, DeviceType.MEDIA_PLAYER) == key
+
+    @pytest.mark.parametrize("name", [
+        "-", "+", "-/--", "1-", "KEY_", "tv-", "key_1", "Temp+", "Search +",
+        "Scan +", "Channel Previous", "Track", "Skip", "Sleep",
+    ])
+    def test_still_unmapped(self, name):
+        assert auto_map_feature(name, DeviceType.MEDIA_PLAYER) is None
+
+    def test_a_fan_reads_folded_speed_names(self):
+        assert auto_map_feature("Speed_Dn", DeviceType.FAN) == "speed_down"
+        assert auto_map_feature("Speed +", DeviceType.FAN) == "speed_up"
+        assert auto_map_feature("Speed_3", DeviceType.FAN) == "speed_3"
+        assert auto_map_feature("Winter_Speed_2", DeviceType.FAN) == "speed_2_reverse"
+
+    def test_an_ac_reads_folded_temperatures(self):
+        assert auto_map_feature("Temp_24", DeviceType.AC) == "temp_24"
+        assert auto_map_feature(" Temp 22 ", DeviceType.AC) == "temp_22"
+        assert auto_map_feature("Temp 24", DeviceType.MEDIA_PLAYER) is None
+
+    def test_a_localized_name_with_a_trailing_space(self):
+        assert auto_map_feature("Lautstärke + ", DeviceType.MEDIA_PLAYER) == (
+            auto_map_feature("Lautstärke +", DeviceType.MEDIA_PLAYER)
+        )
+
+
+class TestTypeFilter:
+    """A name maps only to a key its type offers. Before this, a TV
+    stored "Speed 3" as ``speed_3``, which nothing on it reads."""
+
+    @pytest.mark.parametrize("device_type,name", [
+        (DeviceType.MEDIA_PLAYER, "Speed 3"),
+        (DeviceType.MEDIA_PLAYER, "Oscillate"),
+        (DeviceType.MEDIA_PLAYER, "Mode: Cool"),
+        (DeviceType.MEDIA_PLAYER, "Brightness Up"),
+        (DeviceType.MEDIA_PLAYER, "Swing On"),
+        (DeviceType.FAN, "Volume Up"),
+        (DeviceType.FAN, "Up"),
+        (DeviceType.AC, "Play"),
+        (DeviceType.AC, "Speed Up"),
+        (DeviceType.LIGHT, "Mute"),
+        (DeviceType.SWITCH, "Brightness Up"),
+        (DeviceType.SCREEN, "Volume Up"),
+    ])
+    def test_a_key_the_type_does_not_offer_is_not_stored(self, device_type, name):
+        assert auto_map_feature(name, device_type) is None
+        assert _map(device_type, [name]) == {}
+
+    def test_every_type_stores_only_keys_it_offers(self):
+        for device_type in ALL_TYPES:
+            offered = {k for k, _ in ACTION_OPTIONS[device_type]}
+            if not offered:
+                continue
+            for name in AUTO_MAP_RULES:
+                key = auto_map_feature(name, device_type)
+                assert key is None or key in offered, (device_type, name, key)
+
+    def test_a_type_with_no_list_keeps_every_key(self):
+        assert auto_map_feature("Speed 3", DeviceType.OTHER) == "speed_3"
+        assert auto_map_feature("Volume Up", None) == "volume_up"
+
+    def test_a_screen_still_gets_its_own_stop(self):
+        assert auto_map_feature("Stop", DeviceType.SCREEN) == "stop_cover"
+        assert auto_map_feature("Up", DeviceType.SCREEN) == "open_cover"
+
+
+# What the irdb census maps on a media player (TestIrdbCensus).
+CENSUS_MAPPED = {
+    "BACK": "navigate_back",
+    "CHANNEL +": "channel_up",
+    "CHANNEL -": "channel_down",
+    "CHANNEL DOWN": "channel_down",
+    "CHANNEL UP": "channel_up",
+    "CURSOR DOWN": "navigate_down",
+    "CURSOR ENTER": "navigate_select",
+    "CURSOR ENTER/SELECT": "navigate_select",
+    "CURSOR LEFT": "navigate_left",
+    "CURSOR RIGHT": "navigate_right",
+    "CURSOR UP": "navigate_up",
+    "FF>>>": "fast_forward",
+    "GUIDE": "guide",
+    "HOME": "home",
+    "INFO": "info",
+    "INFO / RECALL": "info",
+    "INFO/DISPLAY": "info",
+    "INPUT SCROLL": "select_source",
+    "INPUT SELECT/SCROLL": "select_source",
+    "MENU": "menu",
+    "MUTE": "mute",
+    "OK": "navigate_select",
+    "PAUSE": "pause",
+    "PLAY": "play",
+    "POWER": "power_toggle",
+    "POWER OFF": "turn_off",
+    "POWER ON": "turn_on",
+    "POWER ON/OFF": "power_toggle",
+    "POWER TOGGLE": "power_toggle",
+    "RETURN": "navigate_back",
+    "REW <<<": "rewind",
+    "REWIND": "rewind",
+    "SCAN BACK": "rewind",
+    "SCAN FORWARD": "fast_forward",
+    "SCAN<<": "rewind",
+    "SCAN>>": "fast_forward",
+    "SKIP <<": "previous",
+    "SKIP >>": "next",
+    "STOP": "stop",
+    "TIMER": "timer",
+    "TRACK +": "next",
+    "TRACK -": "previous",
+    "TRACK <<": "previous",
+    "TRACK >>": "next",
+    "TRACK BACK": "previous",
+    "TRACK FORWARD": "next",
+    "VOLUME DOWN": "volume_down",
+    "VOLUME MUTE TOGGLE": "mute",
+    "VOLUME UP": "volume_up",
+    "tv-channel/program+": "channel_up",
+    "tv-channel/program-": "channel_down",
+    "tv-cursor_step_down": "navigate_down",
+    "tv-cursor_step_left": "navigate_left",
+    "tv-cursor_step_right": "navigate_right",
+    "tv-cursor_step_up": "navigate_up",
+    "tv-info": "info",
+    "tv-mute": "mute",
+    "tv-pause": "pause",
+    "tv-play": "play",
+    "tv-stop": "stop",
+    "tv-vol+": "volume_up",
+    "tv-vol-": "volume_down",
+}
+
+
+class TestIrdbCensus:
+    """Every distinct function name in five irdb code sets (an LG
+    Blu-ray, a Sony TV, a Panasonic TV, a JVC D-VHS and a Philips), read
+    as a media player. Before this change 26 of the 313 mapped. The rest
+    are mostly digits, colour keys, picture-in-picture and teletext,
+    which have no key."""
+
+    def _names(self) -> list[str]:
+        path = Path(__file__).parent / "fixtures" / "automap" / "irdb_function_names.txt"
+        text = path.read_text(encoding="utf-8")
+        return [line for line in text.splitlines() if line and not line.startswith("#")]
+
+    def test_the_census_reads_313_names(self):
+        assert len(self._names()) == 313
+
+    def test_what_maps_on_a_media_player(self):
+        mapped = {
+            name: key
+            for name in self._names()
+            if (key := auto_map_feature(name, DeviceType.MEDIA_PLAYER))
+        }
+        assert mapped == CENSUS_MAPPED
 
 
 class TestBenchImports:
