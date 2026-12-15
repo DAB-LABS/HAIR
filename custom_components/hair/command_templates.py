@@ -162,6 +162,8 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("fan_high", "Fan: High"),
         ("fan_auto", "Fan: Auto"),
         ("swing_toggle", "Swing Toggle"),
+        ("swing_on", "Swing On"),
+        ("swing_off", "Swing Off"),
         ("timer", "Timer"),
     ],
     DeviceType.FAN: [

@@ -1126,7 +1126,13 @@ async def ws_update_device(
             DeviceType.AC, DeviceType.MEDIA_PLAYER,
         ):
             device.entity_config.starred = []
+        type_changed = new_type != device.device_type
         device.device_type = new_type
+        if type_changed:
+            # Auto-map stores only keys the type reads, so a device made
+            # with the wrong type has nothing for the right one until its
+            # commands are read again by name. Free keys only.
+            manager.auto_map_for_type(device)
 
     # Power monitoring fields validate together before anything is
     # written to ``device``: a bad sensor id or a bad threshold
