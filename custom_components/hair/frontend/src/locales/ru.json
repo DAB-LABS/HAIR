@@ -1641,5 +1641,17 @@
     "candy.unknown": "Неизвестные",
     "candy.static": "Помехи",
     "candy.static_hidden": "{name}: скрыто захватов помех: {count}",
-    "candy.closed": "--- соединение с Home Assistant закрыто ---"
+    "candy.closed": "--- соединение с Home Assistant закрыто ---",
+    "held.title": "Удержано {seconds} с",
+    "presses.open": "Последние нажатия",
+    "presses.title": "Последние нажатия: {name}",
+    "presses.count": "последние {count}",
+    "presses.today": "Сегодня {time}",
+    "presses.yesterday": "Вчера {time}",
+    "presses.loading": "Чтение истории…",
+    "presses.no_history": "Home Assistant не хранит историю этой кнопки.",
+    "presses.none": "В истории Home Assistant нет нажатий.",
+    "presses.failed": "Не удалось прочитать нажатия. Попробуйте ещё раз.",
+    "presses.held_now": "удерживается",
+    "presses.foot": "Для удержания показана его длительность. Из истории Home Assistant."
 }

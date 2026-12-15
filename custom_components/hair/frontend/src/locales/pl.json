@@ -1640,5 +1640,17 @@
     "candy.unknown": "Nieznane",
     "candy.static": "Szumy",
     "candy.static_hidden": "{name}: ukryto przechwycenia szumu ({count})",
-    "candy.closed": "--- połączenie z Home Assistant zamknięte ---"
+    "candy.closed": "--- połączenie z Home Assistant zamknięte ---",
+    "held.title": "Przytrzymano {seconds} s",
+    "presses.open": "Ostatnie naciśnięcia",
+    "presses.title": "Ostatnie naciśnięcia: {name}",
+    "presses.count": "ostatnie {count}",
+    "presses.today": "Dziś {time}",
+    "presses.yesterday": "Wczoraj {time}",
+    "presses.loading": "Odczyt historii…",
+    "presses.no_history": "Home Assistant nie przechowuje historii tego przycisku.",
+    "presses.none": "Brak naciśnięć w historii Home Assistant.",
+    "presses.failed": "Nie udało się odczytać naciśnięć. Spróbuj ponownie.",
+    "presses.held_now": "przytrzymany teraz",
+    "presses.foot": "Przytrzymane naciśnięcie pokazuje, jak długo trwało. Z historii Home Assistant."
 }

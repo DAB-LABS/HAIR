@@ -1496,5 +1496,17 @@
     "candy.unknown": "Onbekend",
     "candy.static": "Ruis",
     "candy.static_hidden": "{name}: {count} ruisopnamen verborgen",
-    "candy.closed": "--- verbinding met Home Assistant gesloten ---"
+    "candy.closed": "--- verbinding met Home Assistant gesloten ---",
+    "held.title": "{seconds} s vastgehouden",
+    "presses.open": "Recente drukken",
+    "presses.title": "Recente drukken van {name}",
+    "presses.count": "laatste {count}",
+    "presses.today": "Vandaag {time}",
+    "presses.yesterday": "Gisteren {time}",
+    "presses.loading": "Geschiedenis lezen…",
+    "presses.no_history": "Home Assistant houdt voor deze knop geen geschiedenis bij.",
+    "presses.none": "Geen drukken in de geschiedenis van Home Assistant.",
+    "presses.failed": "De drukken konden niet worden gelezen. Probeer het opnieuw.",
+    "presses.held_now": "nu vastgehouden",
+    "presses.foot": "Een vastgehouden druk toont hoe lang. Uit de geschiedenis van Home Assistant."
 }

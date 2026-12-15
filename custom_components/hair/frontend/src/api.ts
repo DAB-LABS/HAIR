@@ -101,6 +101,7 @@ import type {
     MatrixSummary,
     CombSummary,
 } from "./types.js";
+import type { PressHistory } from "./press-history.js";
 
 interface HaConnection {
     sendMessagePromise<T = unknown>(message: Record<string, unknown>): Promise<T>;
@@ -1121,6 +1122,15 @@ export class HairApi {
     getMirrorHeard(): Promise<MirrorHeardRow[]> {
         return this.hass.connection.sendMessagePromise<MirrorHeardRow[]>({
             type: "hair/mirror/heard",
+        });
+    }
+
+    /** A heard button's recent presses, from Home Assistant's history of
+     *  its Button entity (press_history.py). */
+    getMirrorPresses(triggerId: string): Promise<PressHistory> {
+        return this.hass.connection.sendMessagePromise<PressHistory>({
+            type: "hair/mirror/presses",
+            trigger_id: triggerId,
         });
     }
 
