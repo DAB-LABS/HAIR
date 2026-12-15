@@ -1566,6 +1566,7 @@ export class IrSignalMonitor extends LitElement {
                           .rows=${this._listenRows}
                           .show=${this._show}
                           @capture-switch-changed=${() => void this._loadListenRows()}
+                          @hold-ear-changed=${() => void this._loadListenRows()}
                       ></ir-listen-row>`
                     : nothing}
                 ${this._renderShowGlyphs()}

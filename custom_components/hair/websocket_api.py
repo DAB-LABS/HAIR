@@ -130,6 +130,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_receiver_hardware)
     websocket_api.async_register_command(hass, ws_get_receivers)
     websocket_api.async_register_command(hass, ws_capture_receivers)
+    websocket_api.async_register_command(hass, ws_set_hold_for)
     websocket_api.async_register_command(hass, ws_receiver_listen)
     websocket_api.async_register_command(hass, ws_receiver_window_prefs)
     websocket_api.async_register_command(hass, ws_hardware_facts)
@@ -1722,6 +1723,10 @@ async def ws_receiver_hardware(
 @websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): f"{WS_PREFIX}/receivers",
+    # Hold ears (hold_ear.py) are left out of every picker; the panel
+    # asks for them only where it must know every receiver entity, to
+    # tell receivers from emitters.
+    vol.Optional("include_hold", default=False): bool,
 })
 @websocket_api.async_response
 async def ws_get_receivers(
@@ -1731,8 +1736,14 @@ async def ws_get_receivers(
 ) -> None:
     """Return native IR receiver entities (HA 2026.6+).
 
-    Returns an empty list on older HA versions.
+    Returns an empty list on older HA versions. A receiver paired as
+    another's hold timing is left out unless ``include_hold``; then it
+    carries ``hold_for``, the receiver it times holds for.
     """
+    from .hold_ear import hold_ears
+
+    holds = hold_ears(hass)
+    include_hold = msg.get("include_hold", False)
     receivers: list[dict[str, Any]] = []
     try:
         from homeassistant.components.infrared import (  # type: ignore[attr-defined]
@@ -1765,6 +1776,16 @@ async def ws_get_receivers(
                 device = device_registry.async_get(entry.device_id)
                 if device is not None:
                     name = device.name_by_user or device.name or name
+            if entity_id in holds:
+                if not include_hold:
+                    continue
+                receivers.append({
+                    "entity_id": entity_id,
+                    "name": str(name),
+                    "medium": "ir",
+                    "hold_for": holds[entity_id],
+                })
+                continue
             receivers.append({
                 "entity_id": entity_id,
                 "name": str(name),
@@ -2075,6 +2096,42 @@ def ws_set_capture_switch(
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], {"entity_id": msg["entity_id"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/receivers/hold_for",
+    vol.Required("receiver_entity_id"): str,
+    # The receiver it times holds for; null unpairs it.
+    vol.Required("main_entity_id"): vol.Any(str, None),
+    # Unpairing a suggestion: the suggested receiver, so it is not
+    # suggested again.
+    vol.Optional("declined"): vol.Any(str, None),
+})
+@callback
+def ws_set_hold_for(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pair a receiver as another's hold timing, or unpair it (hold_ear.py).
+
+    Only an always-on infrared receiver on the main receiver's own
+    device; anything else is refused with ``hold_not_pairable``.
+    """
+    from .hold_ear import hold_main, set_hold_for
+
+    receiver = msg["receiver_entity_id"]
+    try:
+        set_hold_for(
+            hass, receiver, msg["main_entity_id"], declined=msg.get("declined")
+        )
+    except CaptureDeviceError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"receiver_entity_id": receiver, "hold_for": hold_main(hass, receiver)}
+    )
 
 
 @websocket_api.require_admin

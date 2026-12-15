@@ -346,9 +346,28 @@ export class HairApi {
         });
     }
 
-    listReceivers(): Promise<ReceiverInfo[]> {
+    /** The receivers to pick from. ``includeHold`` adds hold ears, which
+     *  no picker offers, for code that must know every receiver entity
+     *  (telling receivers from emitters). */
+    listReceivers(includeHold = false): Promise<ReceiverInfo[]> {
         return this.hass.connection.sendMessagePromise<ReceiverInfo[]>({
             type: "hair/receivers",
+            ...(includeHold ? { include_hold: true } : {}),
+        });
+    }
+
+    /** Pair a receiver as another's hold timing, or unpair it (null).
+     *  ``declined``: a suggested receiver the user turned down. */
+    setHoldFor(
+        receiverEntityId: string,
+        mainEntityId: string | null,
+        declined?: string | null,
+    ): Promise<{ receiver_entity_id: string; hold_for: string | null }> {
+        return this.hass.connection.sendMessagePromise({
+            type: "hair/receivers/hold_for",
+            receiver_entity_id: receiverEntityId,
+            main_entity_id: mainEntityId,
+            ...(declined ? { declined } : {}),
         });
     }
 

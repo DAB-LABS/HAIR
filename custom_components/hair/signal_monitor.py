@@ -91,6 +91,7 @@ from .const import (
 )
 from .entity_names import entity_display_name
 from .event_parser import EventParser
+from .hold_ear import HoldEarSuggester, hold_main
 from .hold_tracker import Sample, sample_from_timings
 from .identity import (
     SignalIdentity,
@@ -683,6 +684,9 @@ class SignalMonitor:
         from .rf_window import RfAlwaysOn
 
         self.rf_always_on = RfAlwaysOn(hass)
+        # Hold ears (hold_ear.py): notices a receiver that looks like
+        # one, so its Sniffer pill can offer the pairing.
+        self.hold_suggester = HoldEarSuggester(hass)
         self._rf_bursts: dict[str, Any] = {}
         # --- The Mirror (v0.6.6): send expectations + emitter beacons ---
         # Expectations for HAIR's OWN sends: full identity known.
@@ -2857,6 +2861,44 @@ class SignalMonitor:
         return {"heard": dict(self._last_heard_at), "sent": dict(self._last_sent_at)}
 
     # -----------------------------------------------------------------
+    # Hold ears (hold_ear.py)
+    # -----------------------------------------------------------------
+
+    def _hold_ear_capture(
+        self, signal: Any, receiver_entity_id: str | None, arrived_at: float
+    ) -> bool:
+        """True when the capture came from a paired hold ear, which is
+        then done with: the Candy Drawer prints it, nothing else reads it.
+
+        Any other infrared capture is offered to the suggester, which
+        only watches. Neither may ever stop a capture: an error here
+        means "not a hold ear".
+        """
+        if not receiver_entity_id:
+            return False
+        try:
+            main = hold_main(self._hass, receiver_entity_id)
+        except Exception:
+            _LOGGER.debug("Hold ear lookup failed", exc_info=True)
+            main = None
+        timings = getattr(signal, "timings", None)
+        if main is None:
+            with contextlib.suppress(Exception):
+                self.hold_suggester.observe(receiver_entity_id, timings)
+            return False
+        if self._candy:
+            with _candy_guard("hold"):
+                modulation = getattr(signal, "modulation", None)
+                self._candy_emit(candy_feed.hold_event(
+                    ts=arrived_at,
+                    entity_id=receiver_entity_id,
+                    name=self._candy_name(receiver_entity_id),
+                    raw=EventParser.timings_to_raw(timings),
+                    carrier_hz=int(modulation) if modulation else None,
+                ))
+        return True
+
+    # -----------------------------------------------------------------
     # Native receiver callback (HA 2026.6+)
     # -----------------------------------------------------------------
 
@@ -3041,8 +3083,14 @@ class SignalMonitor:
         already answered. Every capture still goes down the pipeline,
         recognized or not.
         """
-        rid_key = receiver_entity_id or "__legacy__"
         arrived_at = time.time()
+        # A paired hold ear says only how long a button stays down. Its
+        # captures leave here, before anything else reads them: no ditto
+        # anchor, no echo claim, no Sniffer row, no trigger, no code.
+        # It answers False: none of what HAIR answers for is in it.
+        if self._hold_ear_capture(signal, receiver_entity_id, arrived_at):
+            return False
+        rid_key = receiver_entity_id or "__legacy__"
         # NEC ditto (short repeat frame): attribute it to the most recent main
         # frame on the SAME receiver instead of dropping it (v0.5.5/0.5.7).
         if EventParser.is_native_repeat(signal):
