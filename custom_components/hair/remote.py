@@ -1,16 +1,21 @@
 """Remote entity platform for HAIR."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from homeassistant.components.remote import RemoteEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, DeviceType
-from .models import IRDevice
+from .command_templates import REMOTE_KEY_ALIASES
+from .const import DOMAIN, MAX_SEND_COUNT, DeviceType
+from .entity_factory import DEVICE_TYPE_TO_PLATFORM
+from .models import IRCommand, IRDevice
+from .send_follow import command_toggles_power
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,20 +114,93 @@ class HAIRRemoteEntity(RemoteEntity):
         return self._is_on
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._send_named("Power On", "Power")
+        await self._send_power(True)
         self._is_on = True
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._send_named("Power Off", "Power")
+        await self._send_power(False)
         self._is_on = False
         self.async_write_ha_state()
+
+    async def _send_power(self, want_on: bool) -> None:
+        """Turn the device on or off, by its discrete code if it has one.
+
+        A command named "Power On" / "Power Off" (as always), else the
+        command mapped to Power On / Power Off. Only when neither exists,
+        the power toggle: the command mapped to Power Toggle, else one
+        named "Power". A mapped toggle is sent only when the device's own
+        entity does not already show the wanted state, the rule every HAIR
+        entity keeps (``send_follow.toggle_already_there``), so turning
+        off a set that is off never turns it back on. A command named
+        "Power" with no action mapped to it is sent as it always was: the
+        entity does not follow it, so its state says nothing about it.
+        With no entity to ask (an Other device, or one not loaded) the
+        toggle is sent too.
+        """
+        device = self._device
+        named = "Power On" if want_on else "Power Off"
+        key = "turn_on" if want_on else "turn_off"
+        command = device.get_command_by_name(named) or self._mapped_command(key)
+        if command is not None and not command_toggles_power(device, command.id):
+            await self._manager.async_send_command(device.id, command.id)
+            return
+        toggle = (
+            command
+            or self._mapped_command("power_toggle")
+            or device.get_command_by_name("Power")
+        )
+        if toggle is None:
+            _LOGGER.warning(
+                "No power command on %s for %s", device.name, "on" if want_on else "off"
+            )
+            return
+        if command_toggles_power(device, toggle.id) and self._believed_on() == want_on:
+            return
+        await self._manager.async_send_command(device.id, toggle.id)
+
+    def _mapped_command(self, key: str) -> IRCommand | None:
+        name = self._device.entity_config.command_mapping.get(key)
+        return self._device.get_command_by_name(name) if name else None
+
+    def _believed_on(self) -> bool | None:
+        """Whether the device's own entity shows it on: None when there
+        is no such entity, or it has no power state to show."""
+        platform = DEVICE_TYPE_TO_PLATFORM.get(self._device.device_type)
+        if self.hass is None or platform in (None, "remote", "cover"):
+            return None
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            platform, DOMAIN, f"hair_{self._device.id}_{platform}"
+        )
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None or state.state in ("unavailable", "unknown"):
+            return None
+        return state.state != "off"
 
     async def async_send_command(
         self, command: list[str], **kwargs: Any
     ) -> None:
-        for name in command:
-            await self._send_named(name)
+        """Send each command in turn, ``num_repeats`` times over.
+
+        A name is a command's own name, an action key mapped on the
+        device ("fast_forward"), or the name a remote card uses for that
+        key ("up" for Up, ``REMOTE_KEY_ALIASES``).
+        """
+        # The same ceiling as a command's own send count: a held service
+        # call is never more than ten rounds of the list.
+        asked = max(1, int(kwargs.get("num_repeats") or 1))
+        repeats = min(asked, MAX_SEND_COUNT)
+        if repeats < asked:
+            _LOGGER.warning(
+                "%s: num_repeats %s is more than %s; sending %s",
+                self._device.name, asked, MAX_SEND_COUNT, repeats,
+            )
+        delay = float(kwargs.get("delay_secs") or 0)
+        for repeat in range(repeats):
+            if repeat and delay > 0:
+                await asyncio.sleep(delay)
+            for name in command:
+                await self._send_named(name)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -143,9 +221,28 @@ class HAIRRemoteEntity(RemoteEntity):
             return
         self.async_write_ha_state()
 
+    def _command_for(self, name: str) -> IRCommand | None:
+        """The command a name stands for: the command of that name, else
+        the command mapped to that action key, else to the key a remote
+        card's name stands for. Case does not matter."""
+        command = self._device.get_command_by_name(name)
+        if command is not None:
+            return command
+        mapping = {
+            key.casefold(): value
+            for key, value in self._device.entity_config.command_mapping.items()
+            if value
+        }
+        folded = name.strip().casefold()
+        mapped = mapping.get(folded)
+        if mapped is None:
+            alias = REMOTE_KEY_ALIASES.get(folded)
+            mapped = mapping.get(alias) if alias else None
+        return self._device.get_command_by_name(mapped) if mapped else None
+
     async def _send_named(self, *candidates: str) -> None:
         for name in candidates:
-            command = self._device.get_command_by_name(name)
+            command = self._command_for(name)
             if command is not None:
                 await self._manager.async_send_command(
                     self._device.id, command.id

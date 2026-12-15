@@ -133,6 +133,12 @@ AUTO_MAP_RULES: dict[str, str] = {
     "pause": "pause",
     "rewind": "rewind",
     "fast forward": "fast_forward",
+    # One button that both plays and pauses, and the track keys.
+    "play/pause": "play_pause",
+    "play pause": "play_pause",
+    "next": "next",
+    "previous": "previous",
+    "prev": "previous",
     # Names other code sets give the same buttons. Each maps to a key
     # above; a name that could mean more than one button is left out
     # (Exit, Enter, Home, Setup, an "Input HDMI 1"-style input, Swing,

@@ -101,7 +101,7 @@ _POWER = frozenset({"turn_on", "turn_off", "power_toggle"})
 #: action list, and it is tracked by the same fan code a Device uses.
 REMOTE_TRACKED_KEYS: dict[str, frozenset[str]] = {
     DeviceType.MEDIA_PLAYER: _POWER
-    | {"volume_up", "volume_down", "mute", "play", "pause", "stop"},
+    | {"volume_up", "volume_down", "mute", "play", "pause", "stop", "play_pause"},
     DeviceType.FAN: _POWER
     | {"speed_up", "speed_down", "oscillate", "speed_cycle"}
     | {f"speed_{i}" for i in range(1, 11)}

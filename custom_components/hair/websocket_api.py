@@ -15,7 +15,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import pluck
-from .command_templates import get_action_options, get_templates_for_device_type
+from .command_templates import (
+    NAMED_INPUT_KEY,
+    get_action_options,
+    get_templates_for_device_type,
+)
 from .const import (
     AFTER_OFF_GAP_MS_MAX,
     AFTER_OFF_GAP_MS_MIN,
@@ -156,6 +160,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_unknown_devices)
     websocket_api.async_register_command(hass, ws_get_unknown_device)
     websocket_api.async_register_command(hass, ws_mirror_heard)
+    websocket_api.async_register_command(hass, ws_mirror_presses)
     websocket_api.async_register_command(hass, ws_dismiss_unknown)
     websocket_api.async_register_command(hass, ws_undismiss_unknown)
     websocket_api.async_register_command(hass, ws_assign_signal)
@@ -1103,7 +1108,16 @@ async def ws_update_device(
                 "Device type is fixed by its state matrix",
             )
             return
-        device.device_type = DeviceType(msg["device_type"])
+        new_type = DeviceType(msg["device_type"])
+        # The starred list means presets on an air conditioner and named
+        # inputs on a media player (GH #377): it belongs to the type that
+        # made it, so it does not cross a type change and turn one into
+        # the other.
+        if new_type != device.device_type and device.device_type in (
+            DeviceType.AC, DeviceType.MEDIA_PLAYER,
+        ):
+            device.entity_config.starred = []
+        device.device_type = new_type
 
     # Power monitoring fields validate together before anything is
     # written to ``device``: a bad sensor id or a bad threshold
@@ -2765,6 +2779,29 @@ async def ws_mirror_heard(
         {"signals": signals}, _assignment_index(store.get_all_devices())
     )
     connection.send_result(msg["id"], rows)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/mirror/presses",
+    vol.Required("trigger_id"): str,
+})
+@websocket_api.async_response
+async def ws_mirror_presses(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A heard button's recent presses, read only from Home Assistant's
+    history of its Button entity (press_history.py). Nothing is stored."""
+    from .press_history import recent_presses
+
+    try:
+        result = await recent_presses(hass, msg["trigger_id"])
+    except Exception as err:  # a recorder that cannot answer now
+        connection.send_error(msg["id"], "presses_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin
@@ -4481,6 +4518,21 @@ async def ws_update_mapping(
         if value.casefold() == command_name.casefold():
             del mapping[key]
 
+    # A media player's Named Input (GH #377) is not a key in the mapping:
+    # the command joins the input list, kept in ``starred`` (whose rename
+    # and delete rules already exist), so several commands can each be
+    # one. Any other pick, or a clear, takes the command out of it.
+    named_input = device.device_type == DeviceType.MEDIA_PLAYER
+    if named_input:
+        starred = device.entity_config.starred
+        starred[:] = [
+            name for name in starred if name.casefold() != command_name.casefold()
+        ]
+        if action_key == NAMED_INPUT_KEY:
+            command = device.get_command_by_name(command_name)
+            starred.append(command.name if command is not None else command_name)
+            action_key = None
+
     # If a new action_key is provided, also clear whatever was
     # previously mapped to that key (reassignment).
     if action_key:
@@ -4490,6 +4542,7 @@ async def ws_update_mapping(
     await manager.async_update_device(device)
     connection.send_result(msg["id"], {
         "mapping": dict(mapping),
+        "starred": list(device.entity_config.starred),
     })
 
 
@@ -4567,12 +4620,16 @@ async def ws_get_triggers(
     # A drawer trigger's own receivers that Home Assistant no longer has
     # (receiver_scope.py). A Remote's triggers hear through the Remote's
     # scope, which the Remote list reports.
+    from .press_history import button_entity_id
+
     for trigger, row in zip(triggers, rows, strict=True):
         row["receiver_ids_gone"] = (
             receivers_gone(hass, trigger.receiver_entity_ids)
             if trigger.trigger_remote_id is None
             else []
         )
+        # Its Button entity, whose last event the panel's Held mark reads.
+        row["button_entity_id"] = button_entity_id(hass, trigger.id)
     connection.send_result(msg["id"], rows)
 
 
