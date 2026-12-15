@@ -20,6 +20,10 @@
  * ask which (hold-toggle.ts). Saves through ``hair/receivers/hold_for`` and
  * fires ``hold-ear-changed`` so the Sniffer re-reads its rows. Every
  * click and keydown stops here.
+ *
+ * A lone ESPHome receiver with no hold receiver shows the glyph grey as
+ * a hint: some boards can add one. Its click opens the page that says
+ * how, in a new tab; it saves nothing.
  */
 import { LitElement, html, css, nothing, svg } from "lit";
 import type { HairApi } from "./api.js";
@@ -108,6 +112,10 @@ export class IrHoldToggle extends LitElement {
         this._error = "";
         const action = holdClick(holdToggle(this.row));
         if ("none" in action) return;
+        if ("docs" in action) {
+            window.open(action.docs, "_blank", "noopener");
+            return;
+        }
         if ("choose" in action) {
             this._openChooser(action.choose);
             return;
@@ -149,7 +157,7 @@ export class IrHoldToggle extends LitElement {
                     class="glyph ${s.on ? "on" : "off"}"
                     title=${title}
                     aria-label=${title}
-                    aria-pressed=${s.on ? "true" : "false"}
+                    aria-pressed=${s.hint ? nothing : s.on ? "true" : "false"}
                     aria-disabled=${s.taken ? "true" : "false"}
                     ?disabled=${this.disabled || this._busy}
                     @click=${this._click}

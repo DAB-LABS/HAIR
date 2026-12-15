@@ -585,6 +585,7 @@
     "hold.title_off": "Pulsaciones individuales: clic para reconocer pulsaciones largas",
     "hold.title_on": "Reconociendo pulsaciones largas: clic para pulsaciones individuales",
     "hold.title_taken": "Pulsaciones individuales: {main} reconoce las pulsaciones largas",
+    "hold.title_hint": "Sin receptor de pulsaciones largas: algunas placas ESPHome pueden añadir uno",
     "hold.choose_title": "¿Para qué receptor mide las pulsaciones?",
     "hold.times_for": "Mide las pulsaciones de {name}",
     "hold.save_failed": "No se pudo guardar el tiempo de pulsación. Inténtalo de nuevo.",

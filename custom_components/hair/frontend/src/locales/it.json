@@ -585,6 +585,7 @@
     "hold.title_off": "Pressioni singole: clic per riconoscere le pressioni lunghe",
     "hold.title_on": "Riconosce le pressioni lunghe: clic per pressioni singole",
     "hold.title_taken": "Pressioni singole: {main} riconosce le pressioni lunghe",
+    "hold.title_hint": "Nessun ricevitore per pressioni lunghe: alcune schede ESPHome possono aggiungerne uno",
     "hold.choose_title": "Per quale ricevitore misura le pressioni?",
     "hold.times_for": "Misura le pressioni per {name}",
     "hold.save_failed": "Non è stato possibile salvare la durata della pressione. Riprova.",

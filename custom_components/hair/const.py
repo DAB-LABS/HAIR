@@ -419,6 +419,25 @@ HOLD_UNIT_PAUSE_FACTOR = 1.5
 # Home Assistant ends a hold after 30 s (button.const.HOLD_TIMEOUT);
 # HAIR says Released at the same moment, so the two agree.
 HOLD_TIMEOUT_S = 30.0
+# A press a hold receiver hears (hold_ear.py) is over at the first of:
+# the main receiver's capture, HOLD_EAR_MAIN_GRACE_S after it arrives
+# unless the hold receiver hears the button again by then (a main
+# receiver that hands over each repeat on its own, or a full buffer
+# handed over before the release); or HOLD_EAR_QUIET_S with nothing from
+# the hold receiver, when the main receiver's capture never comes. An
+# ESPHome board can hand a long hold's captures over in bunches about a
+# second apart (bench, 12-11), so the quiet has to outlast one.
+HOLD_EAR_MAIN_GRACE_S = 0.25
+HOLD_EAR_QUIET_S = 1.2
+# Inside that grace, only a hold receiver frame this soon after the main
+# capture continues the press: about one repeat period, the most a real
+# continuation takes (an NEC repeat about 40 ms after it, a full buffer
+# handed over mid-hold about 108 ms). A later frame is the next press.
+HOLD_EAR_CONTINUE_S = 0.15
+# The repeat period a hold receiver's arrivals can stand for, at most:
+# frames of one press that land in different bunches would otherwise
+# stretch a tap past the hold threshold.
+HOLD_EAR_PERIOD_MAX_S = 0.15
 # The Button entity's event types: Home Assistant's standard ones, shown
 # as "Pressed", "Held" and "Released" by the translations.
 BUTTON_EVENT_PRESSED = "single_press"

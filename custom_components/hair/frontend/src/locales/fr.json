@@ -585,6 +585,7 @@
     "hold.title_off": "Appuis individuels : cliquez pour reconnaître les appuis longs",
     "hold.title_on": "Appuis longs reconnus : cliquez pour des appuis individuels",
     "hold.title_taken": "Appuis individuels : {main} reconnaît les appuis longs",
+    "hold.title_hint": "Pas de récepteur d'appuis longs : certaines cartes ESPHome peuvent en ajouter un",
     "hold.choose_title": "Pour quel récepteur mesure-t-il les appuis ?",
     "hold.times_for": "Mesure les appuis pour {name}",
     "hold.save_failed": "La durée d'appui n'a pas pu être enregistrée. Réessayez.",

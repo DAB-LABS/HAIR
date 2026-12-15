@@ -301,7 +301,7 @@ actions:
 
 Button held repeats every 300 ms while the button stays down and stops by itself on Released, so the release needs no automation of its own; add a **Button hold ended** trigger if you want something to happen then.
 
-Some remotes send one long burst for a hold, and some receivers hand that burst over only after the button is let go (Samsung and Sony remotes on HAIR's ESPHome configs, for example). For those, Held arrives together with Released, so the dim takes one step. The Released event says which kind of hold it was: `heard_live` is true when the hold was heard while it lasted, and false when it was only heard at the release. Released also carries `duration_s`, how long the code was on the air; treat it as a rough figure.
+Some remotes send one long burst for a hold, and some receivers hand that burst over only after the button is let go (Samsung and Sony remotes on HAIR's ESPHome configs, for example). For those, Held arrives together with Released, so the dim takes one step. The Released event says which kind of hold it was: `heard_live` is true when the hold was heard while it lasted, and false when it was only heard at the release. Released also carries `duration_s`, how long the code was on the air; treat it as a rough figure. An ESPHome board with a hold receiver hears those remotes while they are held too, and counts `duration_s` from the repeats; see [Held buttons](docs/receiver-timing.md#held-buttons).
 
 Only **HAIR Triggers** lets you pick a receiver; a named Remote's triggers follow whichever receivers it already uses, and cannot move to another Remote later.
 
