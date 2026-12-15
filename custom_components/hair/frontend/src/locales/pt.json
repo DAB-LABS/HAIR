@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Sincronizado há {count} dias",
     "pair.no_press": "Nenhum toque ouvido",
     "pair.unsync_confirm": "Dessincronizar este controle? Os botões continuam funcionando, mas o HAIR esquece os códigos, então um toque gravado poderia acioná-los após um reinício.",
-    "pair.keep": "Manter"
+    "pair.keep": "Manter",
+    "rfname.channel": "Canal {value}",
+    "rfname.all_channels": "Todos os canais",
+    "rfname.button": "Botão {value}",
+    "rfname.up": "Cima",
+    "rfname.stop": "Parar",
+    "rfname.down": "Baixo",
+    "rfname.high": "Alta",
+    "rfname.medium": "Média",
+    "rfname.low": "Baixa",
+    "rfname.reverse": "Inverter",
+    "rfname.off": "Desligado",
+    "rfname.light": "Luz"
 }

@@ -1,0 +1,44 @@
+# The UC7078T ceiling fan remote (FCC ID CHQ7078T) and its replacements
+# such as the RC-HD6R, near 303.9 MHz. It is built on an HT12E-class
+# encoder, so its frame is that chip's: a start mark and twelve bits.
+# This map says which of those frames are this remote's, and what their
+# bits are. It is a fixed code: it is sent like any other.
+schema_version: "0.3"
+family: uc7078t
+name: UC7078T
+aliases: [RC-HD6R, CHQ7078T]
+shown: true
+evidence: "FISSURE lesson 14, Ceiling Fans (the bit patterns of FCC ID CHQ7078T, after C. Smith's 2014 write-up; facts only); read from presses of an RC-HD6R remote, measured and not kept"
+radio: {frequency_hz: 303875000, modulation: ook}
+# The waveform is the chip's, and so is the gap its next word makes.
+reader: space_first_1_2
+gap_units: 36
+# A map that names a remote wins over a map that names its chip: for a
+# frame this map takes, these labels stand down.
+specific_to: [ht12e, came]
+on_bits:
+  count: 12
+  # Gate and garage remotes send frames of this shape too, on 315 MHz and
+  # 433.92 MHz. A frame is this remote's only when it was heard within
+  # 2 MHz of 303.875 MHz: wide enough for the remote's own drift and a
+  # receiver's tuning step, and more than 9 MHz short of 315 MHz. A
+  # frame heard on a frequency HAIR doesn't know stays an HT12E frame.
+  within_hz: 2000000
+  # About 340 us, as measured and in the published timing.
+  unit_us: [250, 450]
+  # The published descriptions call the long mark a 1; the chip's
+  # datasheet, and so the reader, calls it a 0.
+  invert: true
+  # The first bit is always 1.
+  fixed: {0: 1}
+  fields:
+    # Switches 1 to 4, and the fifth (D / ON, dimmer or on-off).
+    address: {bits: [1, 2, 3, 4, 5]}
+    # One bit per button, and never two.
+    button: {bits: [6, 7, 8, 9, 10, 11], one_hot: true}
+identity:
+  layouts:
+    - {remote: [address], button: button}
+names:
+  button:
+    values: {0x20: high, 0x10: medium, 0x08: low, 0x04: reverse, 0x02: "off", 0x01: light}

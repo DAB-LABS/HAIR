@@ -1,0 +1,69 @@
+# Wistar RE30x (also sold as Alpha and Fortia): 64 Manchester bits
+# behind an opening bit, an 8-bit counter in the clear, one for the
+# whole remote. The card is the remote's address.
+schema_version: "0.2"
+family: wistar
+name: Wistar
+aliases: [Alpha, Fortia]
+shown: true
+evidence: "The README of github.com/bricodx/wistar-volet-mqtt (MIT, facts only); read from presses of a WSRE302 remote, measured and not kept"
+radio: {frequency_hz: 433920000, modulation: ook}
+# No code reads it: this file is the reader.
+reader: generic
+symbols:
+  coding: manchester
+  # About 400 us on the air; a read reports 400.
+  half_us: [300, 480]
+  unit_us: 400
+lead_in:
+  # About 440 half-symbols and 4.06 ms of silence come before the bits,
+  # and 6.19 ms between copies. The bits start on the carrier.
+  after_last_run_over_us: 2500
+  on_a_mark: true
+frame:
+  # One opening bit, always 1, then 8 bytes.
+  start_bits: "1"
+  bits: 64
+  align: [as_is]
+# Byte 0 is K. Bytes 1 to 5 are sent xored with it, so every byte of
+# the frame moves from press to press; inside one frame K cancels.
+unmix: {xor_with_byte: 0, bytes: [1, 2, 3, 4, 5]}
+check:
+  # K is a CRC-8 over bytes 1 to 5 as unmixed and byte 6 as sent, and
+  # byte 7 is K again.
+  kind: crc8
+  poly: 0x07
+  over: [1, 2, 3, 4, 5, 6]
+  equals_byte: 0
+  also_equal: [7]
+fields:
+  address: {bytes: [3, 4]}
+  channel: {bytes: [5]}
+  button: {bytes: [2]}
+  # One bit per channel the press is for; read, and not shown.
+  mask: {bytes: [1], shown: false}
+# Byte 6 is the counter xor the button xor the channel byte.
+counter: {bytes: [6], xor_fields: [button, channel]}
+identity:
+  layouts:
+    - {remote: [address, channel], button: button}
+  card: address
+names:
+  channel:
+    # A five-channel remote counts its channels from 0; 5 is all of
+    # them. A one-channel remote sends 0xFF: nothing to name.
+    number: {offset: 1}
+    values: {0x05: all_channels, 0xFF: null}
+  button:
+    # A five-channel remote sets the lowest bit.
+    values: {0x80: up, 0x81: up, 0x40: stop, 0x41: stop, 0x20: down, 0x21: down}
+rolling:
+  # The standing window of 1,024 presses cannot judge a counter that
+  # wraps at 256. A remote that is not synced is not judged at all:
+  # half this counter's range is 127 presses.
+  counter: {bits: 8, step: 1, scope: remote, ahead: 64, unsynced_check: false}
+# Made-up frames: this map's own tests.
+vectors:
+  - {fields: {address: "5A3C", channel: "FF", button: "80", mask: "00"}, counter: 219}
+  - {fields: {address: "2D91", channel: "01", button: "81", mask: "02"}, counter: 49}
+  - {fields: {address: "0B07", channel: "05", button: "41", mask: "1F"}, counter: 255}

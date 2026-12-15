@@ -1,0 +1,8 @@
+# Nice FLO 12 and 24: the HT12E waveform at about 700 us.
+schema_version: "0.1"
+family: nice_flo
+name: Nice FLO
+shown: false
+evidence: "Flipper-lineage nice_flo.c (one lineage, facts only); held off until a real capture"
+reader: space_first_1_2
+gap_units: 36

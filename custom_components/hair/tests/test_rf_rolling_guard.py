@@ -339,4 +339,7 @@ class TestThePanelIsToldFirst:
         from custom_components.hair import signal_monitor
 
         source = inspect.getsource(signal_monitor)
-        assert 'summary["rf_rolling"] = rolling_family(signal.raw_timings)' in source
+        assert (
+            'summary["rf_rolling"] = rolling_family(signal.raw_timings, frequency_hz=heard_hz)'
+            in source
+        )

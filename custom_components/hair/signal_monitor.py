@@ -245,10 +245,34 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
     wins every match, so each press of one button is the same code
     although part of the frame changes on every press.
     """
-    from .rf_family import rolling_identity
+    from .rf_family import fixed_identity, read_by_a_family, rolling_identity
+    from .rf_format import format_key
 
     analysis = parsed.rf
-    rolling = rolling_identity(parsed.raw_timings)
+    # The frequency it was heard on, where known: a family may be read
+    # only near its own (``rf_family.family_of``).
+    heard_hz = getattr(parsed, "rf_frequency_hz", None)
+    rolling = rolling_identity(parsed.raw_timings, frequency_hz=heard_hz)
+    # A fixed code whose family's map gives it an identity (a card per
+    # remote, a row per button). It is no rolling code: nothing that
+    # judges or refuses a rolling press sees it.
+    fixed = None if rolling else fixed_identity(parsed.raw_timings, frequency_hz=heard_hz)
+    # The card a frame nobody has filed goes on. A rolling remote's is
+    # its remote. A frame a reader reads, and the address-first kind
+    # (whose key ends in its address), keep the key their shape gives.
+    # Any other frame is keyed by what kind of code it is, where that
+    # can be told, so a code whose pulse count follows its data is one
+    # card and not one per count.
+    if rolling:
+        card = rolling.device_key
+    elif fixed:
+        card = fixed.device_key
+    elif analysis.device_key.count(":") > 3 or read_by_a_family(
+        parsed.raw_timings, frequency_hz=heard_hz
+    ):
+        card = analysis.device_key
+    else:
+        card = format_key(parsed.raw_timings) or analysis.device_key
     return NormalizedSignal(
         protocol=parsed.protocol,
         code=None,
@@ -256,18 +280,34 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
         frequency=getattr(parsed, "frequency", DEFAULT_CARRIER_FREQUENCY),
         sig_fp=analysis.fingerprint,
         device_address=None,
-        dev_fp=rolling.device_key if rolling else analysis.device_key,
+        dev_fp=card,
         byte_hash=analysis.frame_hash,
         decoded_protocol=None,
         decoded_address=None,
         decoded_command=None,
-        decoded_fingerprint=rolling.fingerprint if rolling else None,
+        decoded_fingerprint=(rolling or fixed).fingerprint if (rolling or fixed) else None,
         decoded_extras=None,
         norm_fp=None,
         decode_covers=True if rolling else None,
         rf=analysis,
-        rf_frequency_hz=getattr(parsed, "rf_frequency_hz", None),
+        rf_frequency_hz=heard_hz,
     )
+
+
+def unread_kind(frame: list[int] | None, frequency_hz: int | None = None) -> str | None:
+    """The card key a stored radio frame would get now when it is a code
+    no reader reads (``DEV:RF:fmt:...``), else whatever key it gets, or
+    None when it has no body. The same rule ``_normalize_rf`` files a
+    new code by, with the row's own frequency."""
+    from .rf_frames import identity_of_frame
+
+    analysis = identity_of_frame(list(frame or []))
+    if analysis is None:
+        return None
+    return _normalize_rf(types.SimpleNamespace(
+        protocol=RF_PROTOCOL, raw_timings=list(frame or []), rf=analysis,
+        rf_frequency_hz=frequency_hz,
+    )).dev_fp
 
 
 def normalize(parsed: Any) -> NormalizedSignal:
@@ -2631,6 +2671,22 @@ class SignalMonitor:
             # event payload, the ditto anchor. Point them at the group
             # this capture is actually going to.
             dev_fp = filed_device.fingerprint
+        elif n.rf is not None and dev_fp:
+            # A new code of a kind HAIR already has a card for joins that
+            # card, though its unit reads a little off the card's (a
+            # dismissed card too, so a dismissed kind stays dismissed).
+            # With no card of its kind yet, it joins the one radio card
+            # whose codes are of its kind: a remote filed by pulse count
+            # before cards were keyed by kind keeps one card.
+            from .rf_format import PREFIX, nearest_card
+
+            if dev_fp.startswith(PREFIX):
+                cards = self._signal_store.card_keys()
+                dev_fp = nearest_card(dev_fp, cards)
+                if dev_fp not in cards:
+                    dev_fp = (
+                        self._signal_store.card_of_kind(dev_fp, unread_kind) or dev_fp
+                    )
 
         # Step 3.6: the software Listen window (always-on radio
         # receivers). The trigger check above has already run, so a
@@ -2850,9 +2906,11 @@ class SignalMonitor:
             from .rf_family import family_payload, rolling_family
 
             # Guarded inside, as at the send path (rolling-code guard).
-            summary["rf_rolling"] = rolling_family(signal.raw_timings)
+            # Read with the row's own frequency (``rf_family.family_of``).
+            heard_hz = signal.rf_frequency_hz
+            summary["rf_rolling"] = rolling_family(signal.raw_timings, frequency_hz=heard_hz)
             try:
-                summary["rf_family"] = family_payload(signal.raw_timings)
+                summary["rf_family"] = family_payload(signal.raw_timings, frequency_hz=heard_hz)
             except Exception:
                 _LOGGER.debug("Radio family label failed", exc_info=True)
                 summary["rf_family"] = None
@@ -3506,7 +3564,12 @@ class SignalMonitor:
         return self._hair_window_open(receiver_entity_id)
 
     def _rf_answer(
-        self, analysis: Any, receiver_entity_id: str, *, frames: int | None = None
+        self,
+        analysis: Any,
+        receiver_entity_id: str,
+        *,
+        frames: int | None = None,
+        signal: Any = None,
     ) -> bool:
         """Is this press, or this one frame of it, meant for HAIR?
 
@@ -3554,7 +3617,8 @@ class SignalMonitor:
             if frames is not None and frames < RF_MIN_FRAMES:
                 return False
             now = time.monotonic()
-            rolling = rolling_identity(analysis.frame)
+            heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
+            rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
             paired = None
             if rolling is not None:
                 # The press's own checks, asked so that they remember
@@ -3578,6 +3642,7 @@ class SignalMonitor:
             else:
                 n = _normalize_rf(types.SimpleNamespace(
                     protocol=RF_PROTOCOL, raw_timings=list(analysis.frame), rf=analysis,
+                    rf_frequency_hz=heard_hz,
                 ))
                 # The infrared callback's read-only identity look-ups,
                 # without its window rule: an echo of HAIR's own send, a
@@ -3599,8 +3664,25 @@ class SignalMonitor:
             )
             return False
 
+    def _rf_heard_hz(self, receiver_entity_id: str, signal: Any) -> int | None:
+        """The frequency a radio capture was heard on, as a press filed
+        from it would get (``rf_receive.frequency_of``), or None when it
+        can't be told. Read only; anything that raises gives None."""
+        from .rf_receive import frequency_of
+
+        try:
+            return frequency_of(self._hass, receiver_entity_id, signal)[0]
+        except Exception:
+            _LOGGER.debug("No frequency for a radio capture", exc_info=True)
+            return None
+
     def _rf_frame_answer(
-        self, piece: Any, parts: Any, receiver_entity_id: str, frames: int
+        self,
+        piece: Any,
+        parts: Any,
+        receiver_entity_id: str,
+        frames: int,
+        signal: Any = None,
     ) -> bool:
         """``_rf_answer`` for one frame held for a burst, read as a press
         of its own. Guarded: a frame that cannot be read answers False and
@@ -3609,7 +3691,8 @@ class SignalMonitor:
 
         try:
             return self._rf_answer(
-                capture_of_piece(piece, parts), receiver_entity_id, frames=frames
+                capture_of_piece(piece, parts), receiver_entity_id, frames=frames,
+                signal=signal,
             )
         except Exception:
             _LOGGER.debug(
@@ -3696,7 +3779,7 @@ class SignalMonitor:
             # window (a one-frame-per-capture receiver) cancels it.
             self.rf_always_on.note_unread(receiver_entity_id, readable=False)
         if analysis is not None:
-            answer = self._rf_answer(analysis, receiver_entity_id)
+            answer = self._rf_answer(analysis, receiver_entity_id, signal=signal)
             try:
                 self._emit_rf(
                     analysis, signal, receiver_entity_id,
@@ -3738,7 +3821,7 @@ class SignalMonitor:
             answer = any(
                 self._rf_frame_answer(
                     piece, parts, receiver_entity_id,
-                    assembler.frames_of(frame_fingerprint(parts)),
+                    assembler.frames_of(frame_fingerprint(parts)), signal,
                 )
                 for piece, parts in bodied
             )
@@ -3776,6 +3859,7 @@ class SignalMonitor:
                 return
             analysis = word
             signal, frames, raw = held_with
+        heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
         if analysis.body_edges >= RF_MIN_BODY_EDGES and self._rf_listening(
             receiver_entity_id
         ):
@@ -3783,9 +3867,9 @@ class SignalMonitor:
             # read" line for it.
             self.rf_always_on.note_unread(
                 receiver_entity_id, readable=True,
-                ambiguous=fits_two_shapes(analysis.frame),
+                ambiguous=fits_two_shapes(analysis.frame, frequency_hz=heard_hz),
             )
-        rolling = rolling_identity(analysis.frame)
+        rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
         verdict = None
         paired = None
         if rolling is not None:
@@ -6153,9 +6237,9 @@ class SignalMonitor:
 
             triggers: list[IRTrigger] = []
             for i, signal in enumerate(unknown.signals, start=1):
-                # The row's own name first; an MC64 row without one is
-                # named as its Sniffer row shows it, "Channel 6 \u00b7 Button
-                # 1", not by its raw identity.
+                # The row's own name first; a row whose family names its
+                # rows is named as its Sniffer row shows it, "Channel 6
+                # \u00b7 Button 1", not by its raw identity.
                 label = channel_button(signal.decoded_fingerprint)
                 name = (
                     (signal.alias or "").strip()

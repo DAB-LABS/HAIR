@@ -57,7 +57,7 @@ A code heard with none of these has no band until one is set in the code's edito
 
 ## How a press becomes a row
 
-A radio remote repeats its code several times for each press. HAIR cuts what the receiver heard into frames and lets the whole frames vote; only a frame seen at least twice becomes a code. The winner is filed with its measured gap between repeats. When the receiver hands HAIR each frame on its own, so there is no gap to measure, a code from a known chip family (PT2262, EV1527 and the like) is filed with the gap that family uses, and any other code with 30 ms. A gap you set yourself in the radio editor always wins. Most cheap keyfobs, plugs and doorbells send a 24-bit code whose leading bits identify the remote and whose last bits name the button. HAIR puts those codes on one card by their first 16 bits, so one remote is one card however many buttons it has.
+A radio remote repeats its code several times for each press. HAIR cuts what the receiver heard into frames and lets the whole frames vote; only a frame seen at least twice becomes a code. The winner is filed with its measured gap between repeats. When the receiver hands HAIR each frame on its own, so there is no gap to measure, a code from a known chip family (PT2262, EV1527 and the like) is filed with the gap that family uses, and any other code with 30 ms. A gap you set yourself in the radio editor always wins. Most cheap keyfobs, plugs and doorbells send a 24-bit code whose leading bits identify the remote and whose last bits name the button. HAIR puts those codes on one card by their first 16 bits, so one remote is one card however many buttons it has. Two different remotes HAIR can't read that send the same kind of code share one card, because HAIR can't tell which part of such a code is the remote's own number. A hidden card still takes the new codes of its kind: they are not shown or kept, so unhide the card before you press a button you want to see.
 
 Receiver noise is kept out in three ways:
 
@@ -119,12 +119,14 @@ The Candy Drawer, at the top right of the Mirror, shows radio as well as infrare
 
 ## Sync a rolling-code remote
 
-A synced remote's counter is kept across restarts, so a recording of an earlier press fires nothing. Syncing isn't a lock: don't use a rolling-code trigger to unlock or open anything.
+A synced remote's counter is kept across restarts, so a recording of an earlier press fires nothing (a Wistar remote has a limit, below). Syncing isn't a lock: don't use a rolling-code trigger to unlock or open anything.
 
-Security+ 1.0, Somfy RTS and MC64 remotes sync with their counter. A KeeLoq remote can't be synced: HAIR reads its serial and buttons, but its counter is encrypted, so HAIR can't follow it.
+Security+ 1.0, Somfy RTS, MC64 and Wistar remotes sync with their counter. A KeeLoq remote can't be synced: HAIR reads its serial and buttons, but its counter is encrypted, so HAIR can't follow it.
 
 On the remote's Sniffer card, click **Sync this remote**, the clock with a plus on its sync line. Then, within 30 seconds, press a button on the remote: once if HAIR heard it in the last ten minutes, otherwise the same button twice.
 
-A synced remote shows a small clock after its name, and its Remote's settings list it under **Sync**. An old code is refused and counted on the card. A press more than 1,024 presses ahead fires nothing and shows "Out of step" until the next press brings it back. An MC64 channel first heard after syncing fires from its second press.
+A synced remote shows a small clock after its name, and its Remote's settings list it under **Sync**. An old code is refused and counted on the card. A press more than 1,024 presses ahead (64 for a Wistar remote) fires nothing and shows "Out of step" until the next press brings it back. An MC64 channel first heard after syncing fires from its second press.
+
+A Wistar remote's counter has only 256 values, so syncing stops a recording of a recent press but not of a much older one: a recording of a press made 192 to 255 presses earlier fires, and so do two recordings played in a row of presses made about 130 to 190 presses earlier. After that, the real remote is refused as an old code until its own counter catches up, which can take up to 127 presses.
 
 **Unsync** asks first, then forgets the counter and the refused count. The buttons keep working, but a recorded press could fire them after a restart. HAIR never sends a rolling code it heard.

@@ -376,18 +376,28 @@ def _augment_rf_family(rows: Any) -> None:
     per frame.
     """
     from .rf_family import family_payload, rolling_family
+    from .rf_registry import row_name
 
     for row in rows or []:
         if isinstance(row, dict) and row.get("medium") == MEDIUM_RF:
+            # The row's name where its family's map gives one ("Channel 1
+            # \u00b7 Up"), as name keys the panel has words for; else None.
+            name = row_name(row.get("decoded_fingerprint"))
+            row["rf_row_name"] = name.to_dict() if name is not None else None
             # Whether the row is a rolling code HAIR will not send, so a
             # door can say so before it is pressed. Guarded inside: a
             # decoder failure gives None, and the row stays sendable, as
             # at the send path.
-            row["rf_rolling"] = rolling_family(row.get("raw_timings"))
+            # Read with the row's own frequency: a family may be read only
+            # near its own (``rf_family.family_of``).
+            heard_hz = row.get("rf_frequency_hz")
+            row["rf_rolling"] = rolling_family(row.get("raw_timings"), frequency_hz=heard_hz)
             # A label never costs the page: a decoder failure on one row
             # is logged at debug and that row goes out with no label.
             try:
-                row["rf_family"] = family_payload(row.get("raw_timings"))
+                row["rf_family"] = family_payload(
+                    row.get("raw_timings"), frequency_hz=heard_hz
+                )
             except Exception:
                 _LOGGER.debug("Radio family label failed", exc_info=True)
                 row["rf_family"] = None
@@ -4838,7 +4848,9 @@ async def ws_create_trigger(
         _fill_radio_trigger(data, trigger, source_cmd)
         from .rf_family import rolling_identity
 
-        rolling = rolling_identity(trigger.raw_timings)
+        rolling = rolling_identity(
+            trigger.raw_timings, frequency_hz=getattr(trigger, "rf_frequency_hz", None)
+        )
         if rolling is not None and rolling.seed:
             connection.send_error(
                 msg["id"], RF_ROLLING_SEED, RF_ROLLING_SEED_MESSAGE

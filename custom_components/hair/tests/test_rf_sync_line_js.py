@@ -55,11 +55,19 @@ console.log(JSON.stringify({
         syncDots(null),
     ],
     named: [
+        // The name comes with the row from the server (rf_row_name, read
+        // from the family's map); the panel reads no identity.
+        namedRow({ medium: "rf", rf_row_name: {
+            channel: { key: "channel", value: "6" },
+            button: { key: "button", value: "4" },
+            text: "Channel 6 \u00b7 Button 4",
+        } }),
+        namedRow({ medium: "rf", rf_row_name: null }),
         namedRow({ medium: "rf", decoded_fingerprint: "RF:mc64:81C003-86:04" }),
-        namedRow({ medium: "rf", decoded_fingerprint: "RF:ev1527:950E4:1" }),
-        namedRow({ medium: "rf", decoded_fingerprint: "RF:keeloq:1A2B3C4:2" }),
-        namedRow({ medium: "ir", decoded_fingerprint: "NEC:0x04:0x08" }),
-        namedRow({ medium: "rf", decoded_fingerprint: null }),
+        namedRow({ medium: "ir", rf_row_name: {
+            channel: null, button: { key: "up" }, text: "Up",
+        } }),
+        namedRow({ medium: "rf" }),
     ],
 }));
 """
@@ -102,7 +110,11 @@ class TestTheDots:
 class TestWhichRowsGetTwoLines:
     def test_only_a_row_that_arrives_with_a_name(self, run):
         assert run["named"] == [
-            {"channel": "6", "button": "4"},
+            {
+                "channel": {"key": "channel", "value": "6"},
+                "button": {"key": "button", "value": "4"},
+                "text": "Channel 6 \u00b7 Button 4",
+            },
             None, None, None, None,
         ]
 

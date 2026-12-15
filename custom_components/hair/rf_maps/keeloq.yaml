@@ -1,0 +1,14 @@
+# KeeLoq HCS200, HCS300, HCS301: detection only. The counter is inside
+# the encrypted word, so a press is judged by the words lately heard.
+schema_version: "0.1"
+family: keeloq
+name: KeeLoq
+aliases: [HCS200, HCS300, HCS301]
+shown: true
+evidence: "Microchip HCS301 DS21143B, HCS200 DS40138C, HCS300 DS21137G (shown on the datasheets alone); detection only"
+reader: mark_first_1_2
+identity:
+  layouts:
+    - {remote: [serial], button: buttons}
+rolling:
+  recent_words: 8

@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Synced for {count} days",
     "pair.no_press": "No press heard",
     "pair.unsync_confirm": "Unsync this remote? Its buttons keep working, but HAIR forgets its codes, so a recorded press could fire them after a restart.",
-    "pair.keep": "Keep"
+    "pair.keep": "Keep",
+    "rfname.channel": "Channel {value}",
+    "rfname.all_channels": "All channels",
+    "rfname.button": "Button {value}",
+    "rfname.up": "Up",
+    "rfname.stop": "Stop",
+    "rfname.down": "Down",
+    "rfname.high": "High",
+    "rfname.medium": "Medium",
+    "rfname.low": "Low",
+    "rfname.reverse": "Reverse",
+    "rfname.off": "Off",
+    "rfname.light": "Light"
 }

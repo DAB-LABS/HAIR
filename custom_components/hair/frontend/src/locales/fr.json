@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Synchronisée depuis {count} jours",
     "pair.no_press": "Aucun appui entendu",
     "pair.unsync_confirm": "Désynchroniser cette télécommande ? Ses boutons continuent de fonctionner, mais HAIR oublie ses codes : un appui enregistré pourrait les déclencher après un redémarrage.",
-    "pair.keep": "Garder"
+    "pair.keep": "Garder",
+    "rfname.channel": "Canal {value}",
+    "rfname.all_channels": "Tous les canaux",
+    "rfname.button": "Bouton {value}",
+    "rfname.up": "Haut",
+    "rfname.stop": "Stop",
+    "rfname.down": "Bas",
+    "rfname.high": "Haute",
+    "rfname.medium": "Moyenne",
+    "rfname.low": "Basse",
+    "rfname.reverse": "Inverser",
+    "rfname.off": "Arrêt",
+    "rfname.light": "Lumière"
 }

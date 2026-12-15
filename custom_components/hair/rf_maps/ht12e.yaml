@@ -1,0 +1,9 @@
+# HT12E: eight address bits and four address-or-data bits, fixed.
+schema_version: "0.1"
+family: ht12e
+name: HT12E
+shown: true
+evidence: "Holtek HT12A/HT12E datasheet Rev. 1.20 (shown on the datasheet alone)"
+reader: space_first_1_2
+# The pilot: 12 bit-times low.
+gap_units: 36

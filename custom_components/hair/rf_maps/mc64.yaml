@@ -1,0 +1,55 @@
+# MC64 (SmartWave RE606): 64 Manchester bits, a 16-bit counter in the
+# clear. Each channel of the handset keeps its own counter; the card is
+# the remote's address, its channels and buttons the rows.
+schema_version: "0.2"
+family: mc64
+name: MC64
+aliases: [SmartWave RE606]
+shown: true
+evidence: "Read from presses of a SmartWave RE606 remote, measured and not kept; no published description"
+radio: {frequency_hz: 433920000, modulation: ook}
+# No code reads it: this file is the reader.
+reader: generic
+symbols:
+  coding: manchester
+  # About 650 us, as measured, with room either side for another remote's clock.
+  half_us: [500, 850]
+lead_in:
+  # A receiver with a long idle hears about 118 short pulses and a run
+  # of about 6.8 ms in front of the bits.
+  after_last_run_over_us: 4000
+frame:
+  bits: 64
+  # A receiver with a short idle hears one high half, then the bits;
+  # another hears the bits alone; and a first 0 can lose its low half
+  # in the silence before the frame.
+  align: [drop_half, as_is, lost_zero]
+check:
+  # Byte 7 is the sum of bytes 0 to 6, plus 0xAA.
+  kind: sum
+  over: [0, 1, 2, 3, 4, 5, 6]
+  add: 0xAA
+  equals_byte: 7
+fields:
+  address: {bytes: [0, 5, 6]}
+  channel: {bytes: [4]}
+  button: {bytes: [1]}
+# The counter, in the clear: never a field, never shown.
+counter: {bytes: [2, 3]}
+identity:
+  layouts:
+    - {remote: [address, channel], button: button}
+  card: address
+names:
+  # The handset numbers its channels from 0x80: 0x82 is Channel 2.
+  channel: {number: {offset: -128, at_least: 128}}
+  # The button keeps its code: "Button 13".
+  button: {}
+rolling:
+  # 6 counts a normal press, as measured, 1 or 2 for a quick tap.
+  counter: {bits: 16, step: 6, scope: channel}
+# Made-up frames: this map's own tests.
+vectors:
+  - {fields: {address: "3C7E19", channel: "42", button: "01"}, counter: 291}
+  - {fields: {address: "A05B77", channel: "85", button: "13"}, counter: 65535}
+  - {fields: {address: "000001", channel: "00", button: "04"}, counter: 0}
