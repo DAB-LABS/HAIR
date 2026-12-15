@@ -2,10 +2,11 @@
  * The Held mark: a small stopwatch and the seconds, with no unit, no
  * outline and no fill, so it falls away at the end of the row (owner).
  * Its hover says "Held 9.1 s". Shown only when a button's latest press
- * was held (press-history.ts); a regular press shows nothing. The same pill wherever a hold can be shown: a heard row in
- * the Mirror, its history popover, and a Sniffer row that has a button.
+ * was held (press-history.ts); a regular press shows nothing. The same
+ * mark wherever a hold can be shown: a heard row in the Mirror, its
+ * history popover, and a Sniffer row that has a button.
  *
- * ``entityId`` is the trigger's Button entity; the pill reads its state
+ * ``entityId`` is the trigger's Button entity; the mark reads its state
  * from ``hass``, so it changes the moment a press ends. ``seconds``
  * draws a given length instead (the history popover's lines).
  */

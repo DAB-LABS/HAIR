@@ -1,6 +1,6 @@
-"""The Held pill and the Mirror's history popover, in the panel.
+"""The Held mark and the Mirror's history popover, in the panel.
 
-``press-history.ts`` decides what the Held pill shows (only a held latest
+``press-history.ts`` decides what the Held mark shows (only a held latest
 press, its seconds) and which day a press falls on; it is transpiled with
 the repo's own TypeScript and run under node, as ``test_candy_text_js.py``
 does. Skipped when the frontend toolchain is not installed; the source

@@ -3,7 +3,7 @@
  * the end of its Mirror row (owner's pick: a popover, not a row that
  * opens, since there is little to fill one). About ten lines show, and it
  * scrolls to the last 50: when each press started, which receiver heard
- * it, and the Held pill when it was held. Read from Home Assistant's
+ * it, and the Held mark when it was held. Read from Home Assistant's
  * history of the button's entity (``hair/mirror/presses``); nothing is
  * kept for it. Read only: nothing to copy, nothing to change.
  *

@@ -1305,6 +1305,8 @@
     "devsettings.temp_sensor_label": "Датчик температуры",
     "devsettings.humidity_sensor_label": "Датчик влажности",
     "devsettings.speed_cycle_section_label": "Переключение скорости",
+    "devsettings.speed_steps_section_label": "Скорости вентилятора",
+    "devsettings.speed_steps_help": "Каждое нажатие Скорость + или Скорость - меняет скорость на одну ступень. Оставьте пустым для четырёх.",
     "devsettings.speed_cycle_intro": "Кнопка «Переключение скорости» переводит вентилятор по его скоростям по кругу. Укажите, сколько их, и HAIR нажмёт её столько раз, сколько нужно, чтобы дойти до нужной скорости.",
     "devsettings.speed_steps_label": "Число скоростей",
     "devsettings.speed_cycle_off_label": "Выключение входит в цикл",

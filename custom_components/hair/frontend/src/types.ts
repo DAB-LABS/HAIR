@@ -1925,7 +1925,7 @@ export interface DismissActivityEvent {
 export interface IRTrigger {
     id: string;
     name: string;
-    /** Its Button entity, whose last event the Held pill reads
+    /** Its Button entity, whose last event the Held mark reads
      *  (hair/triggers; press_history.py). */
     button_entity_id?: string | null;
     signal_fingerprint: string;

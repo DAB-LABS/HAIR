@@ -1208,6 +1208,8 @@
     "devsettings.temp_sensor_label": "Sensore di temperatura",
     "devsettings.humidity_sensor_label": "Sensore di umidità",
     "devsettings.speed_cycle_section_label": "Ciclo velocità",
+    "devsettings.speed_steps_section_label": "Velocità del ventilatore",
+    "devsettings.speed_steps_help": "Ogni pressione di Velocità + o Velocità - cambia di una velocità. Lascia vuoto per quattro.",
     "devsettings.speed_cycle_intro": "Il tasto Ciclo velocità fa passare il ventilatore da una velocità all'altra. Indica quante sono e HAIR lo preme tutte le volte necessarie per raggiungere una velocità.",
     "devsettings.speed_steps_label": "Numero di velocità",
     "devsettings.speed_cycle_off_label": "Spento è uno dei passi",

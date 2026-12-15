@@ -1106,7 +1106,7 @@ export class IrSignalMonitor extends LitElement {
     }
 
     /** The Button entity of the first trigger that answers this code,
-     *  whose last event the Held pill reads; null for a code no button
+     *  whose last event the Held mark reads; null for a code no button
      *  answers to, which nothing judges as held. */
     private _buttonEntityFor(signal: UnknownSignal): string | null {
         return (

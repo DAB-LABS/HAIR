@@ -162,9 +162,13 @@ class TestTheRows:
 class TestProblemsShowWhereTheyAre:
     def test_the_speed_problem_is_under_its_row(self):
         text = _read(DIALOG)
-        speed = _method(text, "private _renderSpeedCycleRows()")
+        # The Speeds row is shared by the speed cycle and the Speed Up
+        # and Down section, and carries the problem under it.
+        speed = _method(text, "private _renderSpeedsRow(id: string)")
         assert "const problem = this._speedError;" in speed
         assert '<p class="help err" role="alert">${problem}</p>' in speed
+        cycle = _method(text, "private _renderSpeedCycleRows()")
+        assert 'this._renderSpeedsRow("speed-steps")' in cycle
         validation = _method(text, "private get _validationError()")
         assert validation.index("this._speedError") < validation.index(
             "this._power?.validationError"

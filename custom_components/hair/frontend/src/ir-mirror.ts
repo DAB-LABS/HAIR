@@ -180,7 +180,7 @@ const TRIGGER_DRAWER_ID = "__hair_triggers_drawer__";
 
 interface MirrorRowView {
     kind: "sent" | "heard";
-    /** A heard row's trigger: its Held pill and its history. */
+    /** A heard row's trigger: its Held mark and its history. */
     triggerId?: string;
     /** The catalog device that holds the row: the Mirror's own for a
      *  send, the Sniffer remote for a heard button. */
@@ -1131,7 +1131,7 @@ export class IrMirror extends LitElement {
         `;
     }
 
-    /** A trigger's Button entity, whose last event the Held pill reads. */
+    /** A trigger's Button entity, whose last event the Held mark reads. */
     private _buttonEntity(triggerId: string | undefined): string | null {
         if (!triggerId) return null;
         return this._triggers.find((tr) => tr.id === triggerId)?.button_entity_id ?? null;

@@ -4599,7 +4599,7 @@ async def ws_get_triggers(
             if trigger.trigger_remote_id is None
             else []
         )
-        # Its Button entity, whose last event the panel's Held pill reads.
+        # Its Button entity, whose last event the panel's Held mark reads.
         row["button_entity_id"] = button_entity_id(hass, trigger.id)
     connection.send_result(msg["id"], rows)
 

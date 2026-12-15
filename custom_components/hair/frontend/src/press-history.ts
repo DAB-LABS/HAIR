@@ -1,9 +1,9 @@
 /**
  * A heard button's presses, as the Mirror's history popover and the
- * Held pill read them (press_history.py). Plain functions, so the node
+ * Held mark read them (press_history.py). Plain functions, so the node
  * tests run them.
  *
- * The Held pill shows only when a button's latest press was held, with
+ * The Held mark shows only when a button's latest press was held, with
  * its length in seconds; a regular press shows nothing (owner). It reads
  * the button's own Home Assistant entity: its state is the last event,
  * and a Released carries ``duration_s``.

@@ -261,7 +261,9 @@ class TestHAIRMediaPlayerEntity:
         assert int(f) & MediaPlayerEntityFeature.TURN_OFF
         assert int(f) & MediaPlayerEntityFeature.VOLUME_STEP
         assert int(f) & MediaPlayerEntityFeature.VOLUME_MUTE
-        assert int(f) & MediaPlayerEntityFeature.SELECT_SOURCE
+        # The Source button steps to the next input; it is not an input
+        # list, so no input picker is offered for it (GH #377).
+        assert not int(f) & MediaPlayerEntityFeature.SELECT_SOURCE
 
     def test_supported_features_power_toggle(self):
         """power_toggle alone should enable both TURN_ON and TURN_OFF."""
@@ -883,10 +885,11 @@ class TestHAIRLightEntity:
         assert entity.color_mode == ColorMode.ONOFF
         assert entity.supported_color_modes == {ColorMode.ONOFF}
 
-    def test_color_mode_brightness(self):
+    def test_brightness_buttons_leave_the_light_on_off(self):
+        """HAIR cannot set or read a level, so no slider is offered."""
         entity, _ = self._make(command_mapping={"brightness_up": "Bright+"})
-        assert entity.color_mode == ColorMode.BRIGHTNESS
-        assert entity.supported_color_modes == {ColorMode.BRIGHTNESS}
+        assert entity.color_mode == ColorMode.ONOFF
+        assert entity.supported_color_modes == {ColorMode.ONOFF}
 
     def test_initial_state(self):
         entity, _ = self._make()
