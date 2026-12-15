@@ -834,6 +834,7 @@ _NO_HOLD: dict[str, Any] = {
     "hold_likely": False,
     "hold_candidate": False,
     "hold_ear": None,
+    "hold_hint": False,
 }
 
 

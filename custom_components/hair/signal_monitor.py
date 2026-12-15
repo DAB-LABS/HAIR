@@ -2868,7 +2868,8 @@ class SignalMonitor:
         self, signal: Any, receiver_entity_id: str | None, arrived_at: float
     ) -> bool:
         """True when the capture came from a paired hold ear, which is
-        then done with: the Candy Drawer prints it, nothing else reads it.
+        then done with: the Candy Drawer prints it, and its timing goes to
+        the Button entities (``_hold_ear_feed``). Nothing else reads it.
 
         Any other infrared capture is offered to the suggester, which
         only watches. Neither may ever stop a capture: an error here
@@ -2896,7 +2897,54 @@ class SignalMonitor:
                     raw=EventParser.timings_to_raw(timings),
                     carrier_hz=int(modulation) if modulation else None,
                 ))
+        self._hold_ear_feed(signal, receiver_entity_id, main, arrived_at)
         return True
+
+    def _hold_ear_feed(
+        self, signal: Any, ear: str, main: str, arrived_at: float
+    ) -> None:
+        """A hold ear's frame, to the Button entities' press tracker only.
+
+        Decoded read only and matched by identity under its main
+        receiver (trigger_manager.on_hold_ear_frame); a ditto continues
+        its own last frame's press. A frame that is HAIR's own send asks
+        the echo claim read only (``_echo_recognized``), so the main
+        receiver's claim is never spent here, and continues nothing.
+        Never raises: the capture is already done with.
+        """
+        manager = self._trigger_manager
+        if manager is None:
+            return
+        try:
+            at = self._hold_now(arrived_at)
+            if EventParser.is_native_repeat(signal):
+                manager.on_hold_ear_ditto(
+                    ear, main,
+                    sample_from_timings(EventParser.timings_to_raw(signal.timings), at),
+                )
+                return
+            parsed = EventParser.parse_received_signal(signal)
+            if parsed is None:
+                return
+            n = normalize(parsed)
+            if self._echo_recognized(n, ear):
+                manager.hold_ear_echo(ear)
+                return
+            raw = n.raw_timings or parsed.raw_timings
+            if not raw:
+                return
+            manager.on_hold_ear_frame(
+                ear, main, n.sig_fp,
+                protocol=n.protocol,
+                code=n.code,
+                byte_hash=n.byte_hash,
+                decoded_fingerprint=n.decoded_fingerprint,
+                norm_fp=n.norm_fp,
+                decode_covers=n.decode_covers,
+                sample=sample_from_timings(list(raw), at),
+            )
+        except Exception:
+            _LOGGER.debug("No hold timing for a hold ear's frame", exc_info=True)
 
     # -----------------------------------------------------------------
     # Native receiver callback (HA 2026.6+)
@@ -3086,7 +3134,8 @@ class SignalMonitor:
         arrived_at = time.time()
         # A paired hold ear says only how long a button stays down. Its
         # captures leave here, before anything else reads them: no ditto
-        # anchor, no echo claim, no Sniffer row, no trigger, no code.
+        # anchor, no echo claim, no Sniffer row, no fire, no code. Only
+        # their timing goes on, to the Button entities.
         # It answers False: none of what HAIR answers for is in it.
         if self._hold_ear_capture(signal, receiver_entity_id, arrived_at):
             return False

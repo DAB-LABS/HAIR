@@ -1438,6 +1438,9 @@ export interface CaptureReceiverRow {
     /** Its pill shows the stopwatch: it is, or could be, a hold receiver. */
     hold_candidate?: boolean;
     hold_ear?: string | null;
+    /** The grey hint: an ESPHome receiver with no hold receiver on its
+     *  board (hold_ear.py). */
+    hold_hint?: boolean;
 }
 
 // ---------------------------------------------------------------------------

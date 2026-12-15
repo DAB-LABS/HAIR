@@ -291,7 +291,12 @@ class TriggerManager:
         capture matched, while the dittos keep coming. It reaches
         nothing but the hold tracker.
         """
-        key = receiver_entity_id or "__legacy__"
+        self._continue_hold(
+            receiver_entity_id or "__legacy__",
+            dataclasses.replace(sample, receiver=receiver_entity_id),
+        )
+
+    def _continue_hold(self, key: str, sample: Sample) -> None:
         last = self._last_hold_match.get(key)
         if last is None:
             return
@@ -300,9 +305,64 @@ class TriggerManager:
             self._last_hold_match.pop(key, None)
             return
         self._last_hold_match[key] = (trigger_ids, sample.at)
-        sample = dataclasses.replace(sample, receiver=receiver_entity_id)
         for trigger_id in trigger_ids:
             self._observe_hold(trigger_id, sample)
+
+    # --- a hold receiver's frames (hold_ear.py) ------------------------
+    #
+    # A hold receiver hands over every repeat of a held button as it
+    # comes, ahead of its main receiver. Its frames reach the hold
+    # tracker and nothing else: no fire, no hit, no fire window, no
+    # Signal event. They are matched by identity as any capture is, under
+    # the MAIN receiver's scope (a hold receiver is in no scope of its
+    # own), and the Button events name the main receiver. Its dittos are
+    # keyed on the hold receiver itself, so they continue what its own
+    # last frame matched and never the main receiver's.
+
+    def on_hold_ear_frame(
+        self,
+        ear: str,
+        main: str,
+        fingerprint: str,
+        *,
+        protocol: str | None,
+        code: str | None,
+        sample: Sample,
+        byte_hash: str | None = None,
+        decoded_fingerprint: str | None = None,
+        norm_fp: str | None = None,
+        decode_covers: bool | None = None,
+    ) -> list[str]:
+        """A full frame from ``ear``, the hold receiver of ``main``.
+
+        Returns the triggers whose press it continued (or opened).
+        """
+        try:
+            triggers = self._store.get_triggers_for_signal(
+                protocol, code, fingerprint, byte_hash, decoded_fingerprint,
+                norm_fp, decode_covers,
+            )
+            ids = [t.id for t in triggers if self._receiver_scope_matches(t, main)]
+        except Exception:
+            _LOGGER.debug("No trigger look-up for a hold receiver's frame", exc_info=True)
+            ids = []
+        if not ids:
+            # Another button: its dittos are not this press's.
+            self._last_hold_match.pop(ear, None)
+            return []
+        self._last_hold_match[ear] = (ids, sample.at)
+        sample = dataclasses.replace(sample, receiver=main, ear=True)
+        for trigger_id in ids:
+            self._observe_hold(trigger_id, sample)
+        return ids
+
+    def on_hold_ear_ditto(self, ear: str, main: str, sample: Sample) -> None:
+        """An NEC ditto from ``ear``: it continues its last frame's press."""
+        self._continue_hold(ear, dataclasses.replace(sample, receiver=main, ear=True))
+
+    def hold_ear_echo(self, ear: str) -> None:
+        """``ear`` heard HAIR's own send: its dittos continue nothing."""
+        self._last_hold_match.pop(ear, None)
 
     def forget_hold(self, trigger_id: str) -> None:
         """A trigger went away: drop its open press without a word."""

@@ -26,7 +26,9 @@ TSC = FRONTEND / "node_modules" / ".bin" / "tsc"
 TOOLCHAIN_MISSING = not TSC.exists() or shutil.which("node") is None
 
 DRIVER = """
-import { hasHoldToggle, holdToggle, holdClick, holdTitleKey } from "./hold-toggle.js";
+import {
+    hasHoldToggle, holdToggle, holdClick, holdTitleKey, HOLD_DOCS_URL,
+} from "./hold-toggle.js";
 import { formatBlock } from "./candy-text.js";
 
 const base = { receiver_entity_id: "infrared.bench_hold", always_on: true, hold_candidate: true };
@@ -58,6 +60,21 @@ const out = {
         hold_for: null, hold_choices: [], hold_ear: "infrared.bench_hold",
     }),
     onHasToggle: hasHoldToggle({ ...base, hold_for: "infrared.bench_main", hold_choices: [] }),
+    lone: {
+        has: hasHoldToggle({
+            receiver_entity_id: "infrared.kitchen", always_on: true,
+            hold_candidate: false, hold_choices: [], hold_hint: true,
+        }),
+        ...show({
+            receiver_entity_id: "infrared.kitchen", always_on: true,
+            hold_candidate: false, hold_choices: [], hold_hint: true,
+        }),
+    },
+    loneNoHint: hasHoldToggle({
+        receiver_entity_id: "infrared.kitchen", always_on: true,
+        hold_candidate: false, hold_choices: [], hold_hint: false,
+    }),
+    docsUrl: HOLD_DOCS_URL,
     hold: formatBlock({
         ts: 1793473471.218, dir: "rx", medium: "ir", stage: "hold", verdict: null,
         entity_id: "infrared.bench_hold", name: "Bench hold",
@@ -160,6 +177,35 @@ def test_on_click_turns_it_off_and_is_not_suggested_again(run):
     assert s["title"] == "hold.title_on"
 
 
+def test_a_lone_esphome_receiver_shows_the_grey_hint(run):
+    assert run["lone"]["has"] is True
+    assert run["loneNoHint"] is False
+    lone = run["lone"]
+    assert lone["hint"] is True and lone["on"] is False and lone["taken"] is False
+    assert lone["title"] == "hold.title_hint"
+
+
+def test_the_hints_click_opens_the_docs_and_saves_nothing(run):
+    assert run["lone"]["click"] == {"docs": run["docsUrl"]}
+    assert run["docsUrl"] == (
+        "https://github.com/DAB-LABS/HAIR/blob/main/docs/receiver-timing.md#held-buttons"
+    )
+
+
+def test_the_hint_links_to_a_section_that_exists():
+    docs = (FRONTEND.parent.parent.parent / "docs" / "receiver-timing.md").read_text(
+        encoding="utf-8"
+    )
+    assert "\n## Held buttons\n" in docs
+
+
+def test_the_hints_click_opens_a_new_tab():
+    src = (SRC / "ir-hold-toggle.ts").read_text(encoding="utf-8")
+    click = src.split("private _click(): void {", 1)[1].split("\n    }\n", 1)[0]
+    assert 'window.open(action.docs, "_blank", "noopener");' in click
+    assert click.index('"docs" in action') < click.index("this._save(")
+
+
 def test_a_hold_frame_prints_as_timing_not_a_press(run):
     lines = run["hold"].split("\n")
     assert "hold timing, not a press" in lines[0]
@@ -195,7 +241,7 @@ def test_the_pill_carries_the_hold_glyph_not_a_caret():
 def test_on_and_off_look_different_at_rest():
     src = (SRC / "ir-hold-toggle.ts").read_text(encoding="utf-8")
     assert 'class="glyph ${s.on ? "on" : "off"}"' in src
-    assert 'aria-pressed=${s.on ? "true" : "false"}' in src
+    assert 'aria-pressed=${s.hint ? nothing : s.on ? "true" : "false"}' in src
     styles = src.split("static styles", 1)[1]
     on_css = styles.split(".glyph.on {", 1)[1].split("}", 1)[0]
     off_css = styles.split(".glyph.off {", 1)[1].split("}", 1)[0]
@@ -225,6 +271,7 @@ def test_the_chooser_opens_in_the_top_layer_and_stays_on_screen():
 NEW_KEYS = (
     "hold.title_off", "hold.title_on",
     "hold.choose_title", "hold.times_for", "hold.save_failed", "hold.title_taken",
+    "hold.title_hint",
 )
 GONE_KEYS = (
     "hold.caret", "hold.caret_suggested", "hold.menu_title", "hold.explain",
@@ -254,6 +301,7 @@ def test_the_english_is_his_wording_in_title_case():
     assert en["hold.title_on"] == "Recognizing Holds: Click for Individual Presses"
     assert en["hold.title_off"] == "Individual Presses: Click to Recognize Holds"
     assert en["hold.title_taken"] == "Individual Presses: {main} Recognizes Holds"
+    assert en["hold.title_hint"] == "No Hold Receiver: Some ESPHome Boards Can Add One"
 
 
 def test_the_stopwatch_alone_says_the_state_no_hold_word_on_the_pill():
