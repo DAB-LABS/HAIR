@@ -121,6 +121,9 @@ export class IrListenChip extends LitElement {
     /** Where this radio receiver listens and whether HAIR can set it
      *  (listening PR 1); null until the row has read it. */
     @property({ attribute: false }) public tuning: ReceiverTuning | null = null;
+    /** No exit arrow to the device page: inside a dialog, leaving for
+     *  another page would drop what the dialog holds. */
+    @property({ type: Boolean, attribute: "no-exit" }) public noExit = false;
 
     @state() private _bloomed = false;
     @state() private _busy = false;
@@ -444,7 +447,7 @@ export class IrListenChip extends LitElement {
                     ${word ? html`<span class="word">${word}</span>` : nothing}
                 </button>
                 <span class="pickers" @click=${this._stop}>${this._renderPickers(row, live, look)}</span>
-                ${row.ha_device_id
+                ${row.ha_device_id && !this.noExit
                     ? html`<span class="exit" @click=${this._stop}
                           >${renderExitToEntityBtn(
                               `/config/devices/device/${row.ha_device_id}`,

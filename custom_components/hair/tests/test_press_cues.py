@@ -647,7 +647,9 @@ class TestEndToEnd:
         single = await r.feed([(0.0, NEC_POWER, RX_A),
                                (0.015, NEC_POWER, RX_B)])
         assert single == 1
-        assert r.hits() == 2  # each receiver counts its own, as before
+        # One press: one hit, however many receivers heard it (hits
+        # count presses).
+        assert r.hits() == 1
         assert await r.feed([(1.0, NEC_POWER, RX_A),
                              (0.015, NEC_POWER, RX_B),
                              (0.185, NEC_POWER, RX_A),

@@ -361,9 +361,10 @@ class TestOneFramePerCapture:
         press = _kl_press(11)
         identity = rolling_identity(rf_frames.analyze(press).frame)
         monitor._trigger_manager = _knows(identity.fingerprint)
-        for frame in self._frames(press):
-            _answer(monitor, frame, ALWAYS_ON, now=1_000.0)
-        # Nothing recorded yet: the burst's vote is what records the press.
+        frame = self._same_code(press)[0]
+        _answer(monitor, frame, ALWAYS_ON, now=1_000.0)
+        # Nothing recorded by the answer: the burst's vote, at its second
+        # agreeing copy, is what records the press.
         assert monitor._rf_replay.check(identity, 1_000.0, record=False) == NEW
 
 

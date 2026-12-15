@@ -183,6 +183,8 @@ export class IrCaptureSwitchMenu extends LitElement {
     private _onKey(e: KeyboardEvent): void {
         e.stopPropagation();
         if (e.key === "Escape") {
+            // An open menu takes Escape, so a dialog around it stays.
+            if (this._menu !== null) e.preventDefault();
             if (this._picking) this._picking = false;
             else this._closeMenu();
         }

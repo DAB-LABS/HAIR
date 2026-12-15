@@ -318,7 +318,10 @@ export class IrListenTune extends LitElement {
 
     private _onKey(e: KeyboardEvent): void {
         e.stopPropagation();
-        if (e.key === "Escape") this._close();
+        if (e.key !== "Escape") return;
+        // An open panel takes Escape, so a dialog around the pill stays.
+        if (this._panel !== null) e.preventDefault();
+        this._close();
     }
 
     render() {

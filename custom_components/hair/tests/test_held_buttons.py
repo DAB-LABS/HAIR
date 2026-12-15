@@ -374,6 +374,46 @@ class TestTheFields:
         assert data["receiver_entity_id"] == "infrared.a"
 
 
+class TestMoreOfARadioPress:
+    """A split radio press votes at its second copy; its later frames go
+    to the hold tracker through ``on_more`` and nowhere else."""
+
+    def _more(self, manager, clock, tm, start, end, rid="infrared.rx"):
+        clock.run_until(end)
+        tm.t = end
+        manager.on_more(rid, Sample(start=start, end=end, at=end))
+
+    def test_a_held_radio_key_is_held_then_released(self, mock_hass, store, monkeypatch):
+        manager, clock, tm, presses, fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        _cap(manager, clock, tm, t0, 0.100)  # the press, at its second copy
+        for k in range(3, 40):
+            self._more(manager, clock, tm, t0, t0 + 0.05 * k)
+        clock.run_until(t0 + 10)
+        assert [kind for _, kind in presses] == [BUTTON_EVENT_HELD, BUTTON_EVENT_RELEASED]
+        assert len(fires) == 1
+
+    def test_a_tap_stays_pressed(self, mock_hass, store, monkeypatch):
+        manager, clock, tm, presses, _fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        _cap(manager, clock, tm, t0, 0.100)
+        self._more(manager, clock, tm, t0, t0 + 0.15)
+        clock.run_until(t0 + 10)
+        assert [kind for _, kind in presses] == [BUTTON_EVENT_PRESSED]
+
+    def test_more_on_another_receiver_continues_nothing(self, mock_hass, store, monkeypatch):
+        manager, clock, tm, presses, _fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        _cap(manager, clock, tm, t0, 0.100)
+        for k in range(3, 40):
+            self._more(manager, clock, tm, t0, t0 + 0.05 * k, rid="infrared.other")
+        clock.run_until(t0 + 10)
+        assert [kind for _, kind in presses] == [BUTTON_EVENT_PRESSED]
+
+
 class TestDittos:
     def _ditto(self, manager, clock, tm, start, rid="infrared.rx"):
         at = start + 0.012 + 0.080
@@ -529,30 +569,37 @@ class TestSignalMonitorHelpers:
         monitor._trigger_manager.on_ditto.assert_called_once()
 
 
-# --- a radio burst says whether the hold cap cut it -------------------------
+# --- a radio burst: its press at the second copy, then more of it -----------
 
 class TestBurstSpan:
+    """A split radio press votes at its second agreeing copy (rf_burst):
+    the press carries its span so far, and every later frame tells the
+    Button entities the press is still on the air (``on_more``), so a
+    hold is heard while it lasts."""
+
     def _assembler(self, monkeypatch):
         from custom_components.hair import rf_burst
 
         monkeypatch.setattr(rf_burst, "vote", lambda frames: SimpleNamespace())
+        monkeypatch.setattr(rf_burst, "_agreed", lambda frames: True)
         monkeypatch.setattr(
             "custom_components.hair.rf_tune.restamp", lambda signal, tuned: signal
         )
         clock = _Clock()
-        seen = []
+        seen, more = [], []
         assembler = rf_burst.BurstAssembler(
             on_burst=lambda *_a: seen.append(assembler.last_ended),
             on_lone=lambda _fp: None,
+            on_more=lambda _fp, opened, last: more.append((opened, last)),
             call_at=lambda when, fn: clock.call_later(when - clock.t, fn),
             now=clock.now,
         )
-        return assembler, clock, seen
+        return assembler, clock, seen, more
 
-    def test_a_held_key_is_cut_then_ends_by_silence(self, monkeypatch):
+    def test_a_held_key_is_a_press_per_hold_and_more_between(self, monkeypatch):
         from custom_components.hair.const import RF_BURST_HOLD_S
 
-        assembler, clock, seen = self._assembler(monkeypatch)
+        assembler, clock, seen, more = self._assembler(monkeypatch)
         t = 0.0
         while t <= 2.0:
             clock.run_until(t)
@@ -560,19 +607,21 @@ class TestBurstSpan:
             t += 0.05
         clock.run_until(5.0)
         assert len(seen) == 2
-        first, last = seen
-        assert first[2] is True
-        assert first[0] == pytest.approx(0.0)
-        assert first[1] < RF_BURST_HOLD_S
-        assert last[2] is False
+        first, second = seen
+        assert first[0] == pytest.approx(0.0) and first[1] == pytest.approx(0.05)
+        assert second[0] >= RF_BURST_HOLD_S - 0.05
+        # Every frame after each vote said the press was still on the air.
+        assert more and all(opened in (first[0], second[0]) for opened, _last in more)
+        assert max(last for _opened, last in more) == pytest.approx(2.0, abs=0.06)
 
-    def test_a_tap_is_not_cut(self, monkeypatch):
-        assembler, clock, seen = self._assembler(monkeypatch)
+    def test_a_tap_is_one_press(self, monkeypatch):
+        assembler, clock, seen, more = self._assembler(monkeypatch)
         for t in (0.0, 0.05, 0.10):
             clock.run_until(t)
             assembler.add("fp", ("piece", "parts"))
         clock.run_until(2.0)
         assert [s[2] for s in seen] == [False]
+        assert len(more) == 1
 
 
 class TestTheSweepKeepsLiveTriggerRows:
@@ -627,3 +676,221 @@ class TestTheIcons:
         """So a user's own icon in the entity settings always wins."""
         assert getattr(HAIRTriggerButtonEntity, "_attr_icon", None) is None
         assert getattr(HAIRTriggerEventEntity, "_attr_icon", None) is None
+
+
+class TestARadioPressBridgesADropout:
+    """A radio press from a board that hands over one frame per capture
+    keeps a release floor of ``HOLD_RADIO_RELEASE_MIN_S``: a few copies
+    the board misses mid-hold do not close the press as a tap
+    (single_press before long_press_start)."""
+
+    def _more(self, manager, clock, tm, start, end, *, floor):
+        clock.run_until(end)
+        tm.t = end
+        manager.on_more("infrared.rx", Sample(start=start, end=end, at=end, release_floor=floor))
+
+    def _press(self, manager, clock, tm, start, end, *, floor):
+        clock.run_until(end)
+        tm.t = end
+        return manager.on_signal_captured(
+            "fp1", "pronto", "0000 0001", receiver_entity_id="infrared.rx",
+            hold_sample=Sample(start=start, end=end, at=end, unit=0.11, release_floor=floor),
+        )
+
+    def _hold(self, mock_hass, store, monkeypatch, frames, floor):
+        manager, clock, tm, presses, fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        self._press(manager, clock, tm, t0, t0 + frames[1], floor=floor)
+        for t in frames[2:]:
+            self._more(manager, clock, tm, t0, t0 + t, floor=floor)
+        clock.run_until(t0 + 10)
+        return [kind for _, kind in presses], fires
+
+    HOLE = [0.0, 0.11, 0.22] + [round(0.11 * k, 2) for k in range(5, 13)]
+
+    def test_a_hold_with_a_hole_is_one_hold(self, mock_hass, store, monkeypatch):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        kinds, fires = self._hold(
+            mock_hass, store, monkeypatch, self.HOLE, HOLD_RADIO_RELEASE_MIN_S
+        )
+        assert kinds == [BUTTON_EVENT_HELD, BUTTON_EVENT_RELEASED]
+        assert len(fires) == 1
+
+    def test_a_tap_is_still_pressed_once(self, mock_hass, store, monkeypatch):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        kinds, fires = self._hold(
+            mock_hass, store, monkeypatch, [0.0, 0.11, 0.22], HOLD_RADIO_RELEASE_MIN_S
+        )
+        assert kinds == [BUTTON_EVENT_PRESSED]
+        assert len(fires) == 1
+
+    def test_the_trigger_fires_at_the_press_not_at_the_release(
+        self, mock_hass, store, monkeypatch
+    ):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        manager, clock, tm, _presses, fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        fired = self._press(manager, clock, tm, t0, t0 + 0.11, floor=HOLD_RADIO_RELEASE_MIN_S)
+        assert fired and len(fires) == 1
+
+    def test_a_tap_is_pressed_after_the_floor(self, mock_hass, store, monkeypatch):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        manager, clock, tm, presses, _fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        self._press(manager, clock, tm, t0, t0 + 0.11, floor=HOLD_RADIO_RELEASE_MIN_S)
+        clock.run_until(t0 + 0.11 + HOLD_RADIO_RELEASE_MIN_S - 0.05)
+        assert presses == []
+        clock.run_until(t0 + 0.11 + HOLD_RADIO_RELEASE_MIN_S + 0.05)
+        assert [kind for _, kind in presses] == [BUTTON_EVENT_PRESSED]
+
+    def test_two_presses_a_floor_apart_are_two(self, mock_hass, store, monkeypatch):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        manager, clock, tm, presses, _fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        self._press(manager, clock, tm, t0, t0 + 0.11, floor=HOLD_RADIO_RELEASE_MIN_S)
+        t1 = t0 + 0.11 + HOLD_RADIO_RELEASE_MIN_S + 0.2
+        self._press(manager, clock, tm, t1, t1 + 0.11, floor=HOLD_RADIO_RELEASE_MIN_S)
+        clock.run_until(t1 + 10)
+        assert [kind for _, kind in presses] == [BUTTON_EVENT_PRESSED, BUTTON_EVENT_PRESSED]
+
+
+class TestTheMonitorSetsTheFloor:
+    def test_a_burst_press_and_its_more_carry_it(self, fake_hass):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+        from custom_components.hair.tests.test_rf_hear import _monitor
+
+        monitor, _store = _monitor(fake_hass)
+        parsed = SimpleNamespace(hold_span=(10.0, 10.11, 0.0, 0.11), raw_timings=[500, -500])
+        sample = monitor._hold_sample(parsed, SimpleNamespace(raw_timings=None), None)
+        assert sample.release_floor == HOLD_RADIO_RELEASE_MIN_S
+        seen = []
+        monitor._trigger_manager = SimpleNamespace(on_more=lambda rid, s: seen.append(s))
+        monitor._candy = False
+        monitor._rf_burst_more("rx", "fp", 10.0, 10.3)
+        assert seen and seen[0].release_floor == HOLD_RADIO_RELEASE_MIN_S
+
+    def test_a_whole_capture_has_none(self, fake_hass):
+        from custom_components.hair.tests.test_rf_hear import _monitor
+
+        monitor, _store = _monitor(fake_hass)
+        parsed = SimpleNamespace(hold_span=None, rf_capture_raw=None, raw_timings=[500, -500, 500])
+        sample = monitor._hold_sample(parsed, SimpleNamespace(raw_timings=None), None)
+        assert sample.release_floor == 0.0
+
+
+class TestARadioBurstNeedsLongerToBeHeld:
+    """A radio press from a board that hands over one frame per capture
+    is Held only once it has aired ``HOLD_RADIO_HOLD_MIN_S``: a remote
+    that sends a fixed burst of about half a second however long its
+    button is down then always reads as a press, where the half-second
+    floor made each press a coin toss between Pressed and Held."""
+
+    def _run(self, mock_hass, store, monkeypatch, frames, *, hold_floor):
+        from custom_components.hair.const import HOLD_RADIO_RELEASE_MIN_S
+
+        manager, clock, tm, presses, fires = _manager(mock_hass, store, monkeypatch)
+        store.add_trigger(_trigger())
+        t0 = tm.t
+        kw = {"release_floor": HOLD_RADIO_RELEASE_MIN_S, "hold_floor": hold_floor}
+        clock.run_until(t0 + frames[1])
+        tm.t = t0 + frames[1]
+        manager.on_signal_captured(
+            "fp1", "pronto", "0000 0001", receiver_entity_id="infrared.rx",
+            hold_sample=Sample(
+                start=t0, end=t0 + frames[1], at=t0 + frames[1], unit=0.05, **kw
+            ),
+        )
+        seen_at = {}
+        for t in frames[2:]:
+            clock.run_until(t0 + t)
+            tm.t = t0 + t
+            manager.on_more("infrared.rx", Sample(start=t0, end=t0 + t, at=t0 + t, **kw))
+            for _, kind in presses:
+                seen_at.setdefault(kind, t)
+        clock.run_until(t0 + 10)
+        return [kind for _, kind in presses], fires, seen_at
+
+    # Ten frames 50 ms apart, then two more a little late: 0.45 to 0.7 s
+    # on the air, the fixed burst as a board with jitter hands it over.
+    BURST = tuple(round(0.05 * k, 2) for k in range(10))
+    LATE = (*BURST, 0.6, 0.7)
+    HOLD = tuple(round(0.05 * k, 2) for k in range(27))  # 1.3 s
+
+    @pytest.mark.parametrize("late", [False, True])
+    def test_a_fixed_burst_is_a_press(self, mock_hass, store, monkeypatch, late):
+        from custom_components.hair.const import HOLD_RADIO_HOLD_MIN_S
+
+        kinds, fires, _ = self._run(
+            mock_hass, store, monkeypatch, self.LATE if late else self.BURST,
+            hold_floor=HOLD_RADIO_HOLD_MIN_S,
+        )
+        assert kinds == [BUTTON_EVENT_PRESSED]
+        assert len(fires) == 1
+
+    def test_without_the_floor_the_late_burst_reads_held(
+        self, mock_hass, store, monkeypatch
+    ):
+        """What the floor is for: the same frames with no floor."""
+        kinds, _fires, _ = self._run(
+            mock_hass, store, monkeypatch, self.LATE, hold_floor=0.0
+        )
+        assert kinds == [BUTTON_EVENT_HELD, BUTTON_EVENT_RELEASED]
+
+    def test_a_real_hold_is_held_once_it_has_aired_the_floor(
+        self, mock_hass, store, monkeypatch
+    ):
+        from custom_components.hair.const import HOLD_RADIO_HOLD_MIN_S
+
+        kinds, fires, seen_at = self._run(
+            mock_hass, store, monkeypatch, self.HOLD, hold_floor=HOLD_RADIO_HOLD_MIN_S
+        )
+        assert kinds == [BUTTON_EVENT_HELD, BUTTON_EVENT_RELEASED]
+        assert len(fires) == 1
+        # Not before the floor, and by the frame after it.
+        assert HOLD_RADIO_HOLD_MIN_S <= seen_at[BUTTON_EVENT_HELD] <= HOLD_RADIO_HOLD_MIN_S + 0.05
+
+    def test_the_floor_is_eight_tenths_of_a_second(self):
+        from custom_components.hair.const import HOLD_MIN_S, HOLD_RADIO_HOLD_MIN_S
+
+        assert HOLD_RADIO_HOLD_MIN_S == 0.8
+        assert HOLD_RADIO_HOLD_MIN_S > HOLD_MIN_S
+
+    def test_a_long_first_capture_still_sets_a_longer_threshold(self):
+        from custom_components.hair.hold_tracker import _Press
+
+        press = _Press(start=0.0, first_len=0.3, last_end=0.3, last_at=0.3, hold_floor=0.8)
+        assert press.threshold == 1.2
+        assert _Press(start=0.0, first_len=0.05, last_end=0.05, last_at=0.05).threshold == 0.5
+
+
+class TestTheMonitorSetsTheHoldFloor:
+    def test_a_burst_press_and_its_more_carry_it(self, fake_hass):
+        from custom_components.hair.const import HOLD_RADIO_HOLD_MIN_S
+        from custom_components.hair.tests.test_rf_hear import _monitor
+
+        monitor, _store = _monitor(fake_hass)
+        parsed = SimpleNamespace(hold_span=(10.0, 10.11, 0.0, 0.11), raw_timings=[500, -500])
+        sample = monitor._hold_sample(parsed, SimpleNamespace(raw_timings=None), None)
+        assert sample.hold_floor == HOLD_RADIO_HOLD_MIN_S
+        seen = []
+        monitor._trigger_manager = SimpleNamespace(on_more=lambda rid, s: seen.append(s))
+        monitor._candy = False
+        monitor._rf_burst_more("rx", "fp", 10.0, 10.3)
+        assert seen and seen[0].hold_floor == HOLD_RADIO_HOLD_MIN_S
+
+    def test_a_whole_capture_has_none(self, fake_hass):
+        from custom_components.hair.tests.test_rf_hear import _monitor
+
+        monitor, _store = _monitor(fake_hass)
+        parsed = SimpleNamespace(hold_span=None, rf_capture_raw=None, raw_timings=[500, -500, 500])
+        sample = monitor._hold_sample(parsed, SimpleNamespace(raw_timings=None), None)
+        assert sample.hold_floor == 0.0

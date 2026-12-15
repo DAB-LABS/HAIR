@@ -896,6 +896,9 @@ export type CoverDeviceClass =
 export interface TriggerRemoteInfo {
     id: string;
     name: string;
+    /** A button of it is a press of a paired rolling remote: the card's
+     *  clock glyph. */
+    paired?: boolean;
     receiver_scope: string[];
     // The ids in receiver_scope that Home Assistant no longer has
     // (receiver-scope.ts). The list call only; absent reads as none.
@@ -1599,6 +1602,27 @@ export interface UnknownDeviceSummary {
      *  of the most recently heard signal that has one. */
     medium?: Medium;
     rf_frequency_hz?: number | null;
+    /** Its radio rows are on more than one band ("Mixed bands"). */
+    rf_mixed?: boolean;
+    /** A rolling remote's card: its family, address and
+     *  pairing. Null or absent for any other card. */
+    rolling?: RollingCardInfo | null;
+}
+
+/** What a Sniffer card says about its rolling remote. Never a counter. */
+export interface RollingCardInfo {
+    family: string;
+    family_name: string;
+    /** The remote's address: what is paired. */
+    remote: string;
+    paired: boolean;
+    pairing: {
+        name: string;
+        learned_at: string;
+        refused: number;
+        last_refused: string | null;
+        out_of_step: boolean;
+    } | null;
 }
 
 export interface UnknownDevice {
@@ -1616,6 +1640,7 @@ export interface UnknownDevice {
     order?: number;
     vendor_entity_id?: string | null;
     appliance?: string | null;
+    rolling?: RollingCardInfo | null;
 }
 
 // ---------------------------------------------------------------------------

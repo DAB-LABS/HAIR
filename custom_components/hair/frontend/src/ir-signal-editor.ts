@@ -11,11 +11,10 @@
  * Replaces ir-create-signal-dialog (create) and the read-only
  * ir-pronto-popover (view/copy). Snap is layered on in a later step.
  */
-import { LitElement, html, css, nothing, svg, type PropertyValues } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { isEntityOnline } from "./entity-health.js";
-import { dotClass } from "./hair-colors.js";
-import { healthDotStyles } from "./ir-header-chip-styles.js";
+import "./ir-listen-on-picker.js";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp } from "./localize.js";
 import { rfRefusal } from "./rf-errors.js";
@@ -97,8 +96,6 @@ const ICON_COPY =
     "M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z";
 
 // mdi:menu-down and mdi:check, for Listen's receiver picker.
-const CARET = svg`<path d="M7,10L12,15L17,10H7Z" />`;
-const CHECK = svg`<path d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z" />`;
 
 /** The receiver last listened on, per browser. Storage can be missing
  *  or refuse (a private window); Listen then starts on the first
@@ -318,7 +315,6 @@ export class IrSignalEditor extends LitElement {
     @state() private _rxChoices: ListenChoice[] = [];
     /** The receiver Listen uses: the last one used in this browser. */
     @state() private _rxCurrent: string | null = null;
-    @state() private _rxMenu = false;
     /** The receiver a running listen is on, which can differ from
      *  ``_rxCurrent`` only until the picker is next opened. */
     private _rxActive: string | null = null;
@@ -591,16 +587,7 @@ export class IrSignalEditor extends LitElement {
         return isEntityOnline(this.hass?.states, entityId);
     }
 
-    /** The shared health dot: green while HA reaches the receiver, the
-     *  ember ring while it does not (ember, 2026-10-19). Bright on the
-     *  closed line, which names the receiver in use; dull in the menu,
-     *  where nothing is picked yet (owner, 2026-11-14 19:15 PT). */
-    private _rxDot(entityId: string, bright = false) {
-        return html`<span class="dot rx-dot ${dotClass(this._rxOnline(entityId), bright)}"></span>`;
-    }
-
     private _pickReceiver(entityId: string): void {
-        this._rxMenu = false;
         this._rxCurrent = entityId;
         writeLastReceiver(entityId);
     }
@@ -1096,7 +1083,6 @@ export class IrSignalEditor extends LitElement {
         this._error = null;
         try {
             await this._tangleTeardown();
-            this._rxMenu = false;
             this._rxActive = this._rxCurrent;
             this._tangleListening = true;
             this._tangleMessage = null;
@@ -1458,7 +1444,6 @@ export class IrSignalEditor extends LitElement {
         }
         this._error = null;
         this._listenMissed = false;
-        this._rxMenu = false;
         this._rxActive = this._rxCurrent;
         this._listening = true;
         try {
@@ -1542,7 +1527,6 @@ export class IrSignalEditor extends LitElement {
         if (!this._isTangle) return "";
         const waiting = this._tangleListening && !this._tangleHeard;
         return this._renderListenSplit(
-            "up",
             html`
                 <button
                     class="action-btn listen-btn ${this._tangleHeard
@@ -1590,54 +1574,23 @@ export class IrSignalEditor extends LitElement {
      * listens there; the caret opens the receivers, each saying whether
      * it opens a capture window or is always listening. With no receiver
      * to name, Listen stands alone and hears everything, as before.
-     * Each receiver's dot is its health (ember, 2026-10-19): the green
-     * dot, or the ember ring while HA cannot reach it. Whether it opens
-     * a capture window is said in words under its name. */
-    private _renderListenSplit(direction: "up" | "down", button: unknown) {
+     * The picker half is ir-listen-on-picker, which Learn shares: its menu is in the top layer and opens under the
+     * box, or over it where there is no room below. */
+    private _renderListenSplit(button: unknown) {
         const current = this._rxChoice;
         if (!current) return button;
-        const health = t(this._rxOnline(current.entityId) ? "common.online" : "common.offline");
         return html`
             <span class="split">
                 ${button}
-                <button
-                    class="action-btn rx-pick"
-                    title="${t("listen.pick_receiver")}: ${current.name}, ${health}"
-                    aria-haspopup="menu"
-                    aria-expanded=${this._rxMenu ? "true" : "false"}
+                <ir-listen-on-picker
+                    split
+                    .hass=${this.hass}
+                    .rows=${this._rxChoices}
+                    .value=${current.entityId}
+                    .label=${t("editor.listen_on", { name: current.name })}
                     ?disabled=${this._busy || this._anyListening}
-                    @click=${() => (this._rxMenu = !this._rxMenu)}
-                >
-                    ${this._rxDot(current.entityId, true)}
-                    <span class="rx-name">${t("editor.listen_on", { name: current.name })}</span>
-                    <svg class="caret" viewBox="0 0 24 24" aria-hidden="true">${CARET}</svg>
-                </button>
-                ${this._rxMenu
-                    ? html`<div class="rx-menu ${direction}" role="menu">
-                          ${this._rxChoices.map(
-                              (c) => html`<button
-                                  class="rx-item ${c.entityId === current.entityId ? "cur" : ""}"
-                                  role="menuitemradio"
-                                  aria-checked=${c.entityId === current.entityId ? "true" : "false"}
-                                  title="${c.name}, ${t(this._rxOnline(c.entityId) ? "common.online" : "common.offline")} · ${c.entityId}"
-                                  @click=${() => this._pickReceiver(c.entityId)}
-                              >
-                                  ${this._rxDot(c.entityId)}
-                                  <span class="rx-txt">
-                                      <span>${c.name}</span>
-                                      <span class="rx-sub"
-                                          >${c.capture
-                                              ? t("listen.opens_window")
-                                              : t("listen.always")}</span
-                                      >
-                                  </span>
-                                  ${c.entityId === current.entityId
-                                      ? html`<svg class="check" viewBox="0 0 24 24" aria-hidden="true">${CHECK}</svg>`
-                                      : nothing}
-                              </button>`,
-                          )}
-                      </div>`
-                    : nothing}
+                    @pick=${(e: CustomEvent<{ value: string }>) => this._pickReceiver(e.detail.value)}
+                ></ir-listen-on-picker>
             </span>
         `;
     }
@@ -1736,7 +1689,6 @@ export class IrSignalEditor extends LitElement {
                 <div class="replace-head">${t("editor.replace_title")}</div>
                 <div class="replace-row">
                     ${this._renderListenSplit(
-                        "down",
                         html`<button
                             class="action-btn listen-btn ${this._listening ? "on" : ""}"
                             @click=${this._listen}
@@ -2481,102 +2433,6 @@ export class IrSignalEditor extends LitElement {
             border-top-right-radius: 0;
             border-bottom-right-radius: 0;
         }
-        .rx-pick {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            min-width: 0;
-            max-width: 220px;
-            margin-left: -1px;
-            padding: 0 8px 0 10px;
-            border-top-left-radius: 0;
-            border-bottom-left-radius: 0;
-            color: var(--secondary-text-color);
-            text-transform: none;
-        }
-        .rx-pick:hover:not(:disabled) {
-            background: var(--secondary-background-color);
-        }
-        .rx-name {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        /* The health dot's size; its colour and ring come from the
-           shared healthDotStyles (loaded last), as in the pickers. */
-        .rx-dot {
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            flex: none;
-            --hair-ring: 7px;
-        }
-        .caret {
-            width: 16px;
-            height: 16px;
-            flex: none;
-            fill: currentColor;
-        }
-        .rx-menu {
-            position: absolute;
-            z-index: 5;
-            left: 0;
-            top: calc(100% + 4px);
-            min-width: 230px;
-            max-width: min(320px, 80vw);
-            background: var(--card-background-color);
-            border: 1px solid var(--divider-color);
-            border-radius: 8px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-            padding: 6px 0;
-        }
-        .rx-menu.up {
-            top: auto;
-            bottom: calc(100% + 4px);
-        }
-        .rx-item {
-            display: flex;
-            align-items: center;
-            gap: 9px;
-            width: 100%;
-            padding: 8px 14px;
-            border: none;
-            background: none;
-            font: inherit;
-            font-size: 0.85rem;
-            text-align: left;
-            color: var(--primary-text-color);
-            cursor: pointer;
-        }
-        .rx-item:hover,
-        .rx-item:focus-visible {
-            outline: none;
-            background: var(--secondary-background-color);
-        }
-        .rx-item.cur {
-            background: color-mix(in srgb, var(--primary-color) 10%, transparent);
-        }
-        .rx-item .rx-dot {
-            width: 7px;
-            height: 7px;
-            --hair-ring: 8px;
-        }
-        .rx-txt {
-            display: flex;
-            flex-direction: column;
-            min-width: 0;
-        }
-        .rx-sub {
-            font-size: 0.72rem;
-            color: var(--secondary-text-color);
-        }
-        .rx-item .check {
-            width: 14px;
-            height: 14px;
-            flex: none;
-            margin-left: auto;
-            fill: var(--primary-color);
-        }
         /* Amber, not red: this is a notice about the capture, not a
            refusal of it. The code is already in the box. */
         .repeat-notice {
@@ -2713,7 +2569,6 @@ export class IrSignalEditor extends LitElement {
         }
     `,
         mediumChipStyles,
-        healthDotStyles,
     ];
 }
 
