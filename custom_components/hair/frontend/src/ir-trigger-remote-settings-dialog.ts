@@ -16,6 +16,12 @@
  *   - Cover, for a Remote typed as a screen: its kind of cover (GH
  *     #313), the Device dialog's row (ir-cover-class-field.ts). Made
  *     from a Device, a Remote starts with the Device's kind.
+ *   - Pairing, for a Remote that holds a rolling remote's triggers
+ *     (Security+, Somfy RTS, MC64): one row per rolling remote, saying
+ *     whether it is paired, old codes refused, and out of step, with
+ *     Pair again (ir-rolling-learn.ts) and Forget pairing. A remote not
+ *     paired yet is paired from its Sniffer card, which this row says.
+ *     Pairing is saved as it happens, not by Save.
  *   - Make a Device, the last group's row, with its button: this dialog only
  *     asks for the mint (request-make-device) and ir-device-list.ts's
  *     <ir-promote-dialog> makes it.
@@ -27,15 +33,18 @@
  */
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "./decorators.js";
-import { t } from "./localize.js";
+import { panelLanguage, t, tp } from "./localize.js";
+import { pairedAge } from "./rolling-channel.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
-import type { HairApi } from "./api.js";
+import type { HairApi, RollingRemoteInfo } from "./api.js";
+import "./ir-rolling-learn.js";
 import type { CoverDeviceClass, TriggerRemoteInfo } from "./types.js";
 import { coverClassForSave, coverClassShown } from "./cover-class.js";
 import { renderCoverClassField } from "./ir-cover-class-field.js";
 import { settingsSectionStyles } from "./settings-section-styles.js";
 import type { IrPowerSourceSection } from "./ir-power-source-section.js";
 import "./ir-power-source-section.js";
+import { EMBER_VAR } from "./ir-header-chip-styles.js";
 
 @customElement("ir-trigger-remote-settings-dialog")
 export class IrTriggerRemoteSettingsDialog extends LitElement {
@@ -46,9 +55,130 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
     @state() private _busy = false;
     @state() private _error: string | null = null;
     @state() private _coverClass: CoverDeviceClass = "shade";
+    /** The rolling remotes among this Remote's triggers, each with its
+     *  pairing; null until read. The Pairing group shows when any. */
+    @state() private _rolling: RollingRemoteInfo[] | null = null;
+    /** The remote being learned ("family:remote"), if any. */
+    @state() private _learning: string | null = null;
+    /** The remote whose Unsync waits for a yes ("family:remote"), if any. */
+    @state() private _confirming: string | null = null;
 
     firstUpdated(): void {
         this._coverClass = coverClassShown(this.remote.cover_device_class);
+        void this._loadRolling();
+    }
+
+    private async _loadRolling(): Promise<void> {
+        if (!this.api) return;
+        try {
+            const { remotes } = await this.api.rollingRemoteInfo(this.remote.id);
+            this._rolling = remotes;
+        } catch {
+            // No Pairing group is the honest fallback: the rest of the
+            // settings work without it.
+            this._rolling = [];
+        }
+    }
+
+    private async _forget(info: RollingRemoteInfo): Promise<void> {
+        this._confirming = null;
+        if (!this.api) return;
+        try {
+            await this.api.rollingPairForget(info.family, info.remote);
+            await this._loadRolling();
+        } catch (err) {
+            this._error = (err as Error).message;
+        }
+    }
+
+    private async _clear(info: RollingRemoteInfo): Promise<void> {
+        if (!this.api) return;
+        try {
+            await this.api.rollingPairClear(info.family, info.remote);
+            await this._loadRolling();
+        } catch (err) {
+            this._error = (err as Error).message;
+        }
+    }
+
+    private _onLearned(): void {
+        this._learning = null;
+        void this._loadRolling();
+    }
+
+    private _renderRolling(info: RollingRemoteInfo) {
+        const key = `${info.family}:${info.remote}`;
+        const pairing = info.pairing;
+        const learning = this._learning === key;
+        const confirming = this._confirming === key;
+        return html`
+            <div class="rowc pair-row">
+                <span class="lab">${info.family_name} ${info.remote}</span>
+                <span class="val">
+                    <span
+                        class="pair-state"
+                        title=${pairing ? t("pair.since", { date: _date(pairing.learned_at) }) : ""}
+                        >${pairing ? _age(pairing.learned_at) : t("pair.on_card")}</span
+                    >
+                    ${learning || !pairing || confirming
+                        ? ""
+                        : html`<button
+                              class="action-btn pair-btn"
+                              ?disabled=${this._busy}
+                              @click=${() => (this._learning = key)}
+                          >
+                              ${t("pair.pair_again")}
+                          </button>`}
+                    ${pairing && !learning && !confirming
+                        ? html`<button
+                              class="action-btn forget-btn"
+                              ?disabled=${this._busy}
+                              @click=${() => (this._confirming = key)}
+                          >
+                              ${t("pair.forget")}
+                          </button>`
+                        : ""}
+                </span>
+                ${confirming
+                    ? html`<p class="help pair-warn" role="alert">
+                          ${t("pair.unsync_confirm")}
+                          <button class="action-btn" @click=${() => (this._confirming = null)}>
+                              ${t("pair.keep")}
+                          </button>
+                          <button class="action-btn forget-btn" @click=${() => this._forget(info)}>
+                              ${t("pair.forget")}
+                          </button>
+                      </p>`
+                    : ""}
+                ${pairing && pairing.refused > 0
+                    ? html`<p class="help pair-warn">
+                          ${t("pair.refused", {
+                              count: String(pairing.refused),
+                              time: _time(pairing.last_refused),
+                          })}
+                          <button class="link-btn" @click=${() => this._clear(info)}>
+                              ${t("pair.clear")}
+                          </button>
+                      </p>`
+                    : ""}
+                ${pairing?.out_of_step
+                    ? html`<p class="help pair-warn">${t("pair.out_of_step")}</p>`
+                    : ""}
+                ${learning
+                    ? html`<div class="help pair-learn">
+                          <ir-rolling-learn
+                              .api=${this.api}
+                              .family=${info.family}
+                              .remote=${info.remote}
+                              .name=${pairing?.name ?? this.remote.name}
+                              .startLabel=${t("pair.pair_again")}
+                              autostart
+                              @learn-paired=${this._onLearned}
+                          ></ir-rolling-learn>
+                      </div>`
+                    : ""}
+            </div>
+        `;
     }
 
     /** A typed Remote whose type has power gets the Power group, and
@@ -181,6 +311,11 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                               )
                             : ""}
                     </section>
+                    <section class="group-pairing" ?hidden=${!this._rolling?.length}>
+                        <div class="grp">${t("pair.section")}</div>
+                        ${(this._rolling ?? []).map((info) => this._renderRolling(info))}
+                        <p class="help pair-limit">${t("pair.not_a_lock")}</p>
+                    </section>
                     <section class="group-more">
                         <div class="grp">${t("devsettings.more_label")}</div>
                         <div class="rowc section-convert">
@@ -248,6 +383,32 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                 background: #3f8a4b;
                 opacity: 0.9;
             }
+            .pair-state {
+                margin-right: 4px;
+            }
+            .pair-warn {
+                color: var(--warning-color);
+            }
+            .forget-btn {
+                border-color: ${EMBER_VAR};
+                color: ${EMBER_VAR};
+            }
+            .link-btn {
+                background: none;
+                border: none;
+                padding: 0 0 0 6px;
+                font: inherit;
+                color: var(--primary-color);
+                cursor: pointer;
+                text-decoration: underline;
+            }
+            .pair-learn {
+                grid-column: 1 / -1;
+                padding: 6px 0 2px;
+            }
+            .pair-limit {
+                margin-top: 4px;
+            }
         `,
     ];
 }
@@ -256,4 +417,24 @@ declare global {
     interface HTMLElementTagNameMap {
         "ir-trigger-remote-settings-dialog": IrTriggerRemoteSettingsDialog;
     }
+}
+
+function _date(iso: string | null): string {
+    if (!iso) return "";
+    const when = new Date(iso);
+    return Number.isNaN(when.getTime()) ? iso : when.toLocaleDateString(panelLanguage());
+}
+
+/** "Paired today" or "Paired for N days"; the date is the tooltip. */
+function _age(iso: string | null): string {
+    const age = pairedAge(iso);
+    return "count" in age ? tp(age.key, age.count) : t(age.key);
+}
+
+function _time(iso: string | null): string {
+    if (!iso) return "";
+    const when = new Date(iso);
+    return Number.isNaN(when.getTime())
+        ? iso
+        : when.toLocaleTimeString(panelLanguage(), { hour: "2-digit", minute: "2-digit" });
 }

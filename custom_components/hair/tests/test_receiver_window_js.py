@@ -910,17 +910,21 @@ class TestHealthUsesEmbersPieces:
         assert "${this._dot(item.entityId!)}" in menu
 
     def test_the_receiver_menu_dots_are_health(self):
+        # The editor's picker half is the shared ir-listen-on-picker,
+        # which Learn uses too.
         editor = _src("ir-signal-editor.ts")
-        assert 'class="dot rx-dot ${dotClass(this._rxOnline(entityId), bright)}"' in editor
-        split = _block(editor, "private _renderListenSplit", "private _renderTangleStatus")
-        assert split.count("this._rxDot(") == 2
+        picker = _src("ir-listen-on-picker.ts")
+        assert 'class="dot rx-dot ${dotClass(this._online(entityId), bright)}"' in picker
+        menu = _block(picker, "    render() {", "    static styles")
+        assert menu.count("this._dot(") == 2
         # The closed line names the receiver in use: bright. The menu
         # rows are dull (chip and dot audit, owner 2026-11-14, answer 3).
-        assert "this._rxDot(current.entityId, true)" in split
-        assert "this._rxDot(c.entityId)" in split
-        assert "--tone" not in split
+        assert "this._dot(current.entityId, true)" in menu
+        assert "this._dot(c.entityId)" in menu
+        assert "--tone" not in menu
         assert "TONE_CAPTURE" not in editor and "TONE_ALWAYS" not in editor
-        assert "        healthDotStyles,\n    ];" in editor
+        assert "        healthDotStyles,\n    ];" in picker
+        assert "isEntityOnline(this.hass?.states, entityId)" in picker
         assert "isEntityOnline(this.hass?.states, entityId)" in editor
 
     def test_the_offline_chip_is_embers(self):
@@ -938,6 +942,7 @@ class TestHealthUsesEmbersPieces:
         split = _block(_src("ir-signal-editor.ts"), "private _renderListenSplit",
                        "private _renderTangleStatus")
         assert not self.LITERAL.search(split)
+        assert not self.LITERAL.search(_src("ir-listen-on-picker.ts"))
 
 
 class TestTheEditor:
@@ -974,12 +979,22 @@ class TestTheEditor:
     def test_listen_is_split_with_its_receiver_in_both_places(self):
         editor = _src("ir-signal-editor.ts")
         replace = _block(editor, "private _renderReplace", "private _renderRepeatNotice")
-        assert 'this._renderListenSplit(\n                        "down",' in replace
+        assert "this._renderListenSplit(\n" in replace
         tangle = _block(editor, "private _renderTangleListenButton", "private _renderDrain")
-        assert 'this._renderListenSplit(\n            "up",' in tangle
+        assert "this._renderListenSplit(\n" in tangle
         split = _block(editor, "private _renderListenSplit", "private _renderTangleStatus")
         assert "if (!current) return button;" in split
-        assert 't("listen.opens_window")' in split and 't("listen.always")' in split
+        assert "<ir-listen-on-picker\n                    split\n" in split
+        assert '.label=${t("editor.listen_on", { name: current.name })}' in split
+        assert "?disabled=${this._busy || this._anyListening}" in split
+        # The menu opens under the box, or over it with no room below:
+        # the Fix window's footer needs no direction of its own.
+        picker = _src("ir-listen-on-picker.ts")
+        assert "${t(listenOnSubKey(c))}" in picker
+        assert 'return row.capture ? "listen.opens_window" : "listen.always";' in _src(
+            "listen-pick.ts"
+        )
+        assert 'popover="manual"' in picker and "menu.showPopover();" in picker
 
     def test_each_listen_names_its_receiver(self):
         editor = _src("ir-signal-editor.ts")

@@ -133,6 +133,11 @@ class Sample:
     cap: the next one is due within that long. ``receiver`` is the
     receiver that heard it. ``ear`` marks a frame from a hold receiver
     (hold_ear.py); ``receiver`` then names its main receiver.
+    ``release_floor`` is the least release gap
+    the press keeps, set by a caller whose receiver misses frames (a
+    radio burst); 0 leaves the gap to the timing alone. ``hold_floor``
+    is the least time on the air before the press is held, set the same
+    way; 0 leaves the threshold to the timing alone.
     """
 
     start: float
@@ -142,6 +147,8 @@ class Sample:
     unit: float | None = None
     receiver: str | None = None
     ear: bool = False
+    release_floor: float = 0.0
+    hold_floor: float = 0.0
 
     @property
     def unit_len(self) -> float:
@@ -267,6 +274,10 @@ class _Press:
     # not the remote's repeat.
     gaps: list[float] = field(default_factory=list)
     last_merged: bool = False
+    # The largest release floor any of its captures asked for.
+    release_floor: float = 0.0
+    # The largest hold floor any of its captures asked for.
+    hold_floor: float = 0.0
     held: bool = False
     # A capture arrived after Held: the hold was heard while it lasted.
     heard_live: bool = False
@@ -293,7 +304,7 @@ class _Press:
 
     @property
     def threshold(self) -> float:
-        return hold_threshold(self.first_len)
+        return max(hold_threshold(self.first_len), self.hold_floor)
 
     @property
     def ear_timed(self) -> bool:
@@ -309,7 +320,7 @@ class _Press:
         # From the last ARRIVAL: a receiver hands a frame over only after
         # its own idle, so measuring from the frame's end would spend the
         # release gap on that idle.
-        gap = release_gap(self.gaps, self.first_len)
+        gap = max(release_gap(self.gaps, self.first_len), self.release_floor)
         return self.last_at + gap + self.next_within
 
     @property
@@ -419,6 +430,8 @@ class HoldTracker:
                 receiver=sample.receiver,
                 last_merged=sample.unit is not None,
                 gap_end=None if sample.ear else sample.end,
+                release_floor=sample.release_floor,
+                hold_floor=sample.hold_floor,
             )
             self._presses[trigger_id] = press
         else:
@@ -441,6 +454,8 @@ class HoldTracker:
             press.start = min(press.start, sample.start)
             press.last_at = max(press.last_at, sample.at)
             press.next_within = sample.next_within
+            press.release_floor = max(press.release_floor, sample.release_floor)
+            press.hold_floor = max(press.hold_floor, sample.hold_floor)
         press.hear(sample)
         if (
             not press.held

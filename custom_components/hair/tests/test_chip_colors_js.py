@@ -179,9 +179,9 @@ class TestTheDotRule:
         assert "background: transparent;" in _block(health, ".dot.offline")
 
     def test_the_closed_lines_are_bright_the_lists_dull(self):
-        editor = _read("ir-signal-editor.ts")
-        assert "${this._rxDot(current.entityId, true)}" in editor
-        assert "${this._rxDot(c.entityId)}" in editor
+        picker = _read("ir-listen-on-picker.ts")
+        assert "${this._dot(current.entityId, true)}" in picker
+        assert "${this._dot(c.entityId)}" in picker
         settings = _read("ir-sensor-picker.ts")
         assert "${id ? this._renderDot(id, true) : \"\"}" in settings
         assert "${this._renderDot(entityId)}" in settings

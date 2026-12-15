@@ -17,6 +17,8 @@ and fire its triggers. This check drops the simplest replay:
   can't get stuck.
 - **Security+ 1.0:** the same rule as Somfy, per remote, on its 32-bit
   rolling code.
+- **MC64:** the same rule as Somfy, on its 16-bit counter, per channel:
+  each channel of one remote keeps its own counter.
 
 It runs once per press (a voted burst), never per frame: a press repeats
 its own word, and the repeats must not refuse the press.
@@ -42,6 +44,8 @@ _SOMFY_AHEAD_MAX = _SOMFY_MODULO // 2 - 1
 # code where the remote isn't known), with the same rule as Somfy's:
 # anything ahead, up to half its range.
 _SECPLUS_MODULO = 1 << 32
+# MC64's counter is 16 bits, kept per channel of a remote.
+_MC64_MODULO = 1 << 16
 # How many remotes the memory keeps before it forgets the oldest.
 MAX_REMOTES = 512
 # The same rolling part again within this many seconds of when it was
@@ -76,6 +80,10 @@ class RollingReplay:
         self._secplus: collections.OrderedDict[str, tuple[int, float]] = (
             collections.OrderedDict()
         )
+        # Per MC64 remote and channel: the last counter, and when.
+        self._mc64: collections.OrderedDict[str, tuple[int, float]] = (
+            collections.OrderedDict()
+        )
 
     def check(self, identity: Any, now: float, *, record: bool = True) -> str:
         """``NEW``, ``HELD`` or ``REPLAY`` for one press, recording it.
@@ -107,6 +115,11 @@ class RollingReplay:
         if identity.family == "secplus_v1":
             return self._check_counter(
                 self._secplus, identity.remote, rolling, now, _SECPLUS_MODULO, record
+            )
+        if identity.family == "mc64":
+            # Its remote is the address and the channel: one counter each.
+            return self._check_counter(
+                self._mc64, identity.remote, rolling, now, _MC64_MODULO, record
             )
         return NEW
 

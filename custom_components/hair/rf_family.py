@@ -437,6 +437,38 @@ disagree on the on/off bit; the state follows elektronikforumet (0 is
 on), recorded as such, until a real capture of a known press (plan
 answer 2026-11-14). The unit is shown as its 4-bit number, since the
 sources number units differently.
+
+SPEC TABLE: MC64 (SmartWave RE606)
+==================================
+
+Source: no datasheet or published description was found. The layout
+is read from presses of a SmartWave RE606 remote, one button fast, one
+button slow and a second button slow. The presses were not kept; every
+value in the tests is made up. "MC64" is
+HAIR's own name for the code: Manchester, 64 bits.
+
+| Fact | MC64 |
+|---|---|
+| Coding | Manchester, a half-symbol of about 650 us |
+| Bit | high then low is 1, low then high is 0 |
+| Before the bits | about 118 pulses of 300 us, then a run of about 6.8 ms |
+| Athom (6 ms idle) | hears one high half, then the bits |
+| CC1101 (10 ms idle) | hears it all, its levels the other way up |
+| Bits | 64, 8 bytes, the first bit sent as the most significant |
+| Byte 0, 5, 6 | the same on every press: the remote's address |
+| Byte 1 | the button (0x01, 0x02, 0x04, 0x12 and 0x13 heard) |
+| Bytes 2, 3 | a 16-bit counter, in the clear |
+| Byte 4 | the channel: each keeps its own counter, its buttons share it |
+| Byte 7 | the sum of bytes 0 to 6, plus 0xAA, mod 256 |
+| Counter step | +1 to +6 a press, as measured (+6 a normal press) |
+
+What follows (derived): the counter is in the clear, so there is no key,
+but it moves on every press, so the code is rolling for HAIR's rules and
+a captured one is never sent. A press is filed by the address, the
+channel and the button; the card is the address, so the channels and
+buttons of one remote are rows on one card. The bits start after the
+last long run; the last half of the last bit can run into the silence
+after them, so a stream one half short gets it back as the other level.
 """
 from __future__ import annotations
 
@@ -562,6 +594,13 @@ FAMILIES: dict[str, FamilySpec] = {
             evidence="ESPHome dooya_protocol.cpp (facts only), Flipper forum "
                      "and MySensors forum measurements; held off until a "
                      "real capture (ruling 2026-11-14)",
+        ),
+        FamilySpec(
+            "mc64", "MC64",
+            aliases=("SmartWave RE606",),
+            shown=True,
+            evidence="read from presses of a SmartWave RE606 remote, measured "
+                     "and not kept; no published description",
         ),
         FamilySpec(
             "nexa_sl", "Nexa",
@@ -1311,10 +1350,106 @@ def _secplus_v1(frame: tuple[int, ...]) -> _ShapeRead | None:
     return _ShapeRead(500, (_Fit(FAMILY, fields, rolling),))
 
 
+# ---------------------------------------------------------------------------
+# Shape: 64 Manchester bits with a checksum (MC64)
+# ---------------------------------------------------------------------------
+
+_MC64_BITS = 64
+# The half-symbol it may have: about 650 us as measured, room either side for
+# another remote's clock.
+_MC64_HALF_US = (500.0, 850.0)
+_MC64_ONE_HALF = (0.6, 1.45)
+_MC64_TWO_HALVES = (1.55, 2.5)
+_MC64_CHECK_ADD = 0xAA
+# A run this long inside a frame ends the preamble (about 6.8 ms as measured).
+_MC64_LONG_US = 4000.0
+
+
+def _mc64_halves(width: float, half: float) -> int | None:
+    ratio = width / half
+    if _MC64_ONE_HALF[0] <= ratio <= _MC64_ONE_HALF[1]:
+        return 1
+    if _MC64_TWO_HALVES[0] <= ratio <= _MC64_TWO_HALVES[1]:
+        return 2
+    return None
+
+
+def _mc64_bits(levels: list[int]) -> list[int] | None:
+    # One half short: the last half ran into the silence after the frame.
+    # It is the other half of the last bit, so the other level.
+    if len(levels) == 2 * _MC64_BITS - 1:
+        levels = [*levels, 1 - levels[-1]]
+    if len(levels) != 2 * _MC64_BITS:
+        return None
+    bits: list[int] = []
+    for first, second in zip(levels[0::2], levels[1::2], strict=True):
+        if first == second:
+            return None
+        bits.append(first)
+    return bits
+
+
+def _mc64(frame: tuple[int, ...]) -> _ShapeRead | None:
+    """64 Manchester bits, high then low for 1, and a checksum byte.
+
+    Each width is one half-symbol or two, high on a mark and low on a
+    space. The frame starts on a mark: the receiver's lead half, then
+    the first bit; or the first bit itself, whose low half is lost in
+    the silence before the frame when it is a 0. Each is tried; only a
+    read whose checksum holds counts.
+    """
+    edges = canonical_edges(list(frame))
+    # The CC1101 with a short idle hears the whole transmission: about
+    # 118 pulses of 300 us, a run of about 6.8 ms, then the bits. The
+    # bits start after the last long run; their levels are counted from
+    # there, whichever way up the receiver has them.
+    longs = [i for i, width in enumerate(edges[:-1]) if width > _MC64_LONG_US]
+    if longs:
+        edges = edges[longs[-1] + 1:]
+    if len(edges) < _MC64_BITS:
+        return None
+    shortest = min(edges)
+    half = median(width for width in edges if width <= 1.45 * shortest)
+    if not _MC64_HALF_US[0] <= half <= _MC64_HALF_US[1]:
+        return None
+    # A long last run is the receiver's own idle, run on from the last
+    # bit (an Athom files it as a mark of about 6 ms); it may hold the
+    # last bit's last half, which ``_mc64_bits`` puts back.
+    if edges[-1] > _MC64_TWO_HALVES[1] * half:
+        edges = edges[:-1]
+    levels: list[int] = []
+    level = 1
+    for width in edges:
+        count = _mc64_halves(width, half)
+        if count is None:
+            return None
+        levels += [level] * count
+        level ^= 1
+    # The lead half, then the bits; the bits alone; or a first 0 whose
+    # low half is lost in the silence before the frame.
+    for stream in (levels[1:], levels, [0, *levels]):
+        bits = _mc64_bits(stream)
+        if bits is None:
+            continue
+        data = [
+            int("".join(map(str, bits[8 * i: 8 * i + 8])), 2) for i in range(8)
+        ]
+        if (sum(data[:7]) + _MC64_CHECK_ADD) & 0xFF != data[7]:
+            continue
+        if "mc64" not in FAMILIES:
+            return _ShapeRead(round(half), ())
+        return _ShapeRead(round(half), (_Fit("mc64", (
+            ("address", f"{data[0]:02X}{data[5]:02X}{data[6]:02X}"),
+            ("channel", f"{data[4]:02X}"),
+            ("button", f"{data[1]:02X}"),
+        ), data[2] << 8 | data[3]),))
+    return None
+
+
 _SHAPES = (
     _secplus_v1,
     _pt2262_ev1527, _space_first_1_2, _mark_first_1_2, _manchester_somfy,
-    _header_mark_first_1_2, _distance_1_5,
+    _header_mark_first_1_2, _distance_1_5, _mc64,
 )
 
 
@@ -1324,7 +1459,7 @@ _SHAPES = (
 
 # The families whose code changes on every press. HAIR never sends one it
 # heard: a saved one won't work a second time.
-ROLLING_FAMILIES = frozenset({"keeloq", "somfy_rts", "secplus_v1"})
+ROLLING_FAMILIES = frozenset({"keeloq", "somfy_rts", "secplus_v1", "mc64"})
 
 
 def rolling_family(frame: list[int] | tuple[int, ...] | None) -> str | None:
@@ -1377,7 +1512,13 @@ _ROLLING_FIXED = {
     # A remote and its button where the layout is known, else the whole
     # fixed code with no button: one card and one row per button.
     "secplus_v1": (("remote", "button"), ("code", None)),
+    # The counter is the channel's, so the channel is part of the remote;
+    # the card is the address alone (``_ROLLING_CARD``).
+    "mc64": ((("address", "channel"), "button"),),
 }
+# The field that keys the card, where it isn't the whole remote: an MC64
+# remote's channels are rows on one card.
+_ROLLING_CARD = {"mc64": "address"}
 # What a KeeLoq word with all four buttons carries: a seed, sent to pair a
 # receiver, in place of the encrypted part.
 KEELOQ_SEED_BUTTONS = "all (seed)"
@@ -1398,6 +1539,9 @@ class RollingIdentity:
     remote: str
     button: str
     rolling: int | None = field(default=None, repr=False, compare=False)
+    # The card's key where it isn't ``remote`` (an MC64 remote's address,
+    # whose channels each count on their own).
+    card: str | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -1406,12 +1550,49 @@ class RollingIdentity:
     @property
     def device_key(self) -> str:
         """The Sniffer card: one per remote."""
-        return f"DEV:RF:{self.family}:{self.remote}"
+        return f"DEV:RF:{self.family}:{self.card or self.remote}"
 
     @property
     def seed(self) -> bool:
         """A KeeLoq pairing word rather than a button press."""
         return self.family == "keeloq" and self.button == KEELOQ_SEED_BUTTONS
+
+
+def rolling_address(family: str, remote: str) -> str:
+    """The remote as a person holds it: the address alone for an MC64
+    remote, whose ``remote`` is the address and a channel; the remote
+    itself for every other family. A pairing and a Sniffer card are
+    both keyed by it."""
+    return remote.split("-", 1)[0] if family in _ROLLING_CARD else remote
+
+
+def channel_button(decoded_fingerprint: str | None) -> tuple[str, str] | None:
+    """An MC64 row in words, short and long: ("C2\u00b7B1", "Channel 2
+    \u00b7 Button 1"). The panel's ``channelButton`` (rolling-channel.ts),
+    the same rule: read from ``RF:mc64:<address>-<channel>:<button>``,
+    both in hex; the handset numbers its channels from 0x80, so 0x82 is
+    Channel 2; the button keeps its code less its leading zero. None for
+    any other row."""
+    parts = (decoded_fingerprint or "").split(":")
+    if len(parts) != 4 or parts[0] != "RF" or parts[1] != "mc64" or "-" not in parts[2]:
+        return None
+    try:
+        channel = int(parts[2].split("-", 1)[1], 16)
+    except ValueError:
+        return None
+    button = parts[3]
+    if not button or any(c not in "0123456789abcdefABCDEF" for c in button):
+        return None
+    channel = channel - 0x80 if channel >= 0x80 else channel
+    button = (button.lstrip("0") or "0").upper()
+    return f"C{channel}\u00b7B{button}", f"Channel {channel} \u00b7 Button {button}"
+
+
+def rolling_device_key(family: str, remote: str) -> str:
+    """The Sniffer card of a rolling remote known by its family and
+    remote (a pairing, a trigger's identity): the address alone for an
+    MC64 remote, whose remote is the address and a channel."""
+    return f"DEV:RF:{family}:{rolling_address(family, remote)}"
 
 
 def rolling_identity(
@@ -1448,12 +1629,17 @@ def _rolling_identity(frame: tuple[int, ...]) -> RollingIdentity | None:
         return None
     fit = read.fits[0]
     values = dict(fit.fields)
+    card_name = _ROLLING_CARD.get(fit.key)
     for remote_name, button_name in _ROLLING_FIXED[fit.key]:
-        if remote_name in values and (button_name is None or button_name in values):
+        names = remote_name if isinstance(remote_name, tuple) else (remote_name,)
+        if all(name in values for name in names) and (
+            button_name is None or button_name in values
+        ):
             return RollingIdentity(
                 family=fit.key,
-                remote=values[remote_name],
+                remote="-".join(values[name] for name in names),
                 button=values[button_name] if button_name else "",
                 rolling=fit.rolling,
+                card=values.get(card_name) if card_name else None,
             )
     return None

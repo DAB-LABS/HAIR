@@ -598,3 +598,55 @@ def identity_of_frame(frame: list[int] | None) -> RfCapture | None:
         short_mark_us=None,
         sl_pattern="".join("L" if label else "S" for label in labels),
     )
+
+
+def looks_deliberate(parts: FrameParts) -> bool:
+    """Does a frame no reader knows look like a remote's code?
+
+    Enough body edges, and its widths fall into a few clean clusters, as
+    a code of two or three widths does and noise rarely does. Measured on
+    HAIR's two noise hours (30,515 bodied frames): none passes. It only
+    decides how long a lone frame waits for its twin (rf_burst); the
+    twin still has to agree.
+    """
+    from statistics import median
+
+    from .const import (
+        RF_DELIBERATE_MIN_EDGES,
+        RF_DELIBERATE_SPLIT,
+        RF_DELIBERATE_SPREAD,
+        RF_DELIBERATE_WIDTHS,
+    )
+
+    body = [abs(int(v)) for v in parts.body]
+    if len(body) < RF_DELIBERATE_MIN_EDGES or min(body) <= 0:
+        return False
+    widths = sorted(body)
+    clusters = [[widths[0]]]
+    for width in widths[1:]:
+        if width > clusters[-1][-1] * RF_DELIBERATE_SPLIT:
+            if len(clusters) == RF_DELIBERATE_WIDTHS:
+                return False
+            clusters.append([width])
+        else:
+            clusters[-1].append(width)
+    for cluster in clusters:
+        middle = median(cluster)
+        if any(abs(width - middle) > RF_DELIBERATE_SPREAD * middle for width in cluster):
+            return False
+    return True
+
+
+def twins(a: FrameParts, b: FrameParts) -> bool:
+    """Do two frames match edge for edge? The proof a twin found after
+    the burst's silence needs (rf_burst): the fingerprint's two-level
+    labels alone are too coarse that far apart."""
+    from .const import RF_TWIN_FLOOR_US, RF_TWIN_TOLERANCE
+
+    if len(a.body) != len(b.body) or len(a.header) != len(b.header):
+        return False
+    for x, y in zip((*a.header, *a.body), (*b.header, *b.body), strict=True):
+        x, y = abs(int(x)), abs(int(y))
+        if abs(x - y) > max(RF_TWIN_FLOOR_US, RF_TWIN_TOLERANCE * max(x, y)):
+            return False
+    return True

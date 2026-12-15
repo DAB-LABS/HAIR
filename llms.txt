@@ -38,13 +38,13 @@ Key components:
   retuned there; codes it hears are filed at that frequency. Since 1.4.0 HAIR
   sets only a frequency the receiver accepts: its declared ranges, else its
   tuning number's own limits (rf_tune.accepted_ranges); anything else is
-  refused with the ranges it does take. A KeeLoq, Somfy RTS or Security+ 1.0 press is filed
+  refused with the ranges it does take. A KeeLoq, Somfy RTS, Security+ 1.0 or MC64 (SmartWave RE606) press is filed
   by its fixed part (remote and button), so each button can be a trigger, and a
   window that heard a code HAIR could not read says so (unread_radio on the
   receiver's row). Radio codes send
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro
   or an ESPHome radio transmitter. HAIR never sends a rolling code it captured: a
-  KeeLoq, Somfy RTS or Security+ code it heard is kept but cannot become a
+  KeeLoq, Somfy RTS, Security+ or MC64 code it heard is kept but cannot become a
   device command. Since 1.6.0 the
   radio transmit gate (tx_gate.py) holds a send on the transmitter that sent
   last until that send's planned air time has passed, measured from its ack, so

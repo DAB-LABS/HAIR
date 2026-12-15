@@ -16,6 +16,7 @@ import { substitutedHz, testRefusal } from "./rf-errors.js";
 import { BOTTOM_TOAST_MS, bottomToastStyles } from "./bottom-toast-styles.js";
 import { bandLabel } from "./rf-band.js";
 import {
+    ICON_PAIRED,
     ICON_TRASH,
     TRASH_VIEWBOX,
     editButtonStyles,
@@ -32,7 +33,7 @@ import "./ir-promote-dialog.js";
 import "./ir-promote-remote-dialog.js";
 import "./ir-use-fork-popup.js";
 import "./ir-pin-prompt-dialog.js";
-import "./ir-signal-alias.js";
+import { renderDiamonds } from "./ir-signal-alias.js";
 import "./ir-signal-editor.js";
 import "./ir-rf-editor.js";
 import "./ir-test-emitter-dialog.js";
@@ -43,7 +44,9 @@ import "./ir-assigned-popover.js";
 import "./ir-tx-knobs.js";
 import "./ir-held-pill.js";
 import "./ir-listen-row.js";
-import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR, headerChipStyles } from "./ir-header-chip-styles.js";
+import "./ir-rolling-learn.js";
+import { namedRow } from "./rolling-channel.js";
+import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR, EMBER_VAR, headerChipStyles } from "./ir-header-chip-styles.js";
 import { protoGlyphStyles, protoLabel, renderProtoGlyph } from "./ir-proto-glyph.js";
 import { filterGlyphStyles } from "./filter-glyph-styles.js";
 import { browserStorage, hiddenMedium, loadMediaShow, saveMediaShow } from "./media-filter.js";
@@ -1937,8 +1940,15 @@ export class IrSignalMonitor extends LitElement {
                                     ${tp("sniffer.signal_word", d.signal_count)}</span
                                 >
                                 <span class="stat last-seen" title=${fmtTime(d.last_seen)}>${relTime(d.last_seen)}</span>
-                                ${d.medium === "rf" && remoteBand(d)
-                                    ? html`<span class="stat band">${remoteBand(d)}</span>`
+                                ${d.medium === "rf" && d.rf_mixed
+                                    ? html`<span class="stat band">${t("sniffer.mixed_bands")}</span>`
+                                    : d.medium === "rf" && remoteBand(d)
+                                      ? html`<span class="stat band">${remoteBand(d)}</span>`
+                                      : nothing}
+                                ${d.rolling?.paired
+                                    ? html`<span class="paired-glyph" title=${t("pair.paired_glyph")}
+                                          ><ha-svg-icon .path=${ICON_PAIRED}></ha-svg-icon
+                                      ></span>`
                                     : nothing}
                             </span>
                             ${d.device_address
@@ -2078,6 +2088,210 @@ export class IrSignalMonitor extends LitElement {
         `;
     }
 
+    /** A rolling remote's sync line ("sync" is the word users
+     *  see). The line owns its look (ir-rolling-learn): the
+     *  clock and the state on the left, icons only on the right, hover
+     *  text, Unsync confirmed in place, the dots while syncing. The card
+     *  hands it the state and does the unsyncing. */
+    private _renderPairing(device: UnknownDevice) {
+        const rolling = device.rolling!;
+        const pairing = rolling.paired ? rolling.pairing : null;
+        const notes = pairing
+            ? [
+                  ...(pairing.refused > 0
+                      ? [
+                            t("pair.refused", {
+                                count: String(pairing.refused),
+                                time: pairing.last_refused ? fmtTime(pairing.last_refused) : "",
+                            }),
+                        ]
+                      : []),
+                  ...(pairing.out_of_step ? [t("pair.out_of_step")] : []),
+              ]
+            : [];
+        return html`<ir-rolling-learn
+            class="pair-strip ${pairing ? "paired" : ""}"
+            .api=${this.api}
+            .family=${rolling.family}
+            .remote=${rolling.remote}
+            .name=${pairing?.name ?? device.label ?? ""}
+            .synced=${!!pairing}
+            .learnedAt=${pairing?.learned_at ?? null}
+            .notes=${notes}
+            @learn-paired=${this._onCardPaired}
+            @unsync-confirmed=${() => void this._forgetPairing(rolling.family, rolling.remote)}
+            @click=${(e: Event) => e.stopPropagation()}
+        ></ir-rolling-learn>`;
+    }
+
+    private _onCardPaired = (): void => {
+        void this._load();
+        void this._refreshAfterSignalUpdate();
+    };
+
+    private async _forgetPairing(family: string, remote: string): Promise<void> {
+        try {
+            await this.api.rollingPairForget(family, remote);
+        } catch {
+            // The card shows what the server holds on the next load.
+        }
+        void this._load();
+        void this._refreshAfterSignalUpdate();
+    }
+
+    /** A row that arrives with a name of its own (an MC64 row): two lines,
+     *  as a Device command row. Line 1: the grip, the name (renamed in place),
+     *  quiet hits, age and band, then the protocol chip (it belongs to the
+     *  naming), and the actions on the right. Line 2: the
+     *  diamonds alone, display only. */
+    private _renderNamedRow(
+        device: UnknownDevice,
+        sig: UnknownSignal,
+        named: { channel: string; button: string },
+        flags: {
+            blooming: boolean;
+            isLatest: boolean;
+            isPrevious: boolean;
+            isGlowing: boolean;
+            isHitFlash: boolean;
+        },
+    ) {
+        const parts = carrierParts(sig);
+        const band = parts && "band" in parts ? parts.band : t("listen.band_unknown");
+        return html`
+            <div
+                class="signal-row named ${flags.blooming ? "bloom" : ""} ${this._heard.signalId === sig.id ? "last-heard" : ""}"
+            >
+                ${device.dismissed
+                    ? ""
+                    : html`<ha-svg-icon
+                          class="signal-grip"
+                          .path=${ICON_GRIP}
+                          title=${t("devdetail.drag")}
+                      ></ha-svg-icon>`}
+                <div class="named-body">
+                    <div class="named-top">
+                        <ir-signal-alias
+                            named
+                            .defaultName=${t("pair.channel_button", named)}
+                            .api=${this.api}
+                            .deviceId=${device.id}
+                            .signal=${sig}
+                            ?disabled=${device.dismissed}
+                            @alias-changed=${this._onAliasChanged}
+                        ></ir-signal-alias>
+                        <span
+                            class="named-meta ${flags.isHitFlash ? "hit-flash" : ""}"
+                            title=${[fmtTime(sig.last_seen), carrierTitle(sig)].filter(Boolean).join("\n")}
+                            >${sig.hit_count} ${tp("sniffer.hit_word", sig.hit_count)} ·
+                            ${relTime(sig.last_seen)} · ${band}</span
+                        >
+                        <ir-protocol-chip .family=${sig.rf_family ?? null}></ir-protocol-chip>
+                        <span class="named-end">
+                            ${this._renderSignalActions(
+                                device, sig, flags.isLatest, flags.isPrevious, flags.isGlowing,
+                            )}
+                        </span>
+                    </div>
+                    <div class="named-diamonds" aria-hidden="true">${renderDiamonds(sig.sl_pattern)}</div>
+                </div>
+            </div>
+        `;
+    }
+
+    /** A Sniffer row's actions (ASSIGN, TEST, TRIGGER, edit, delete), the
+     *  same on the one-line row and the two-line named row. */
+    private _renderSignalActions(
+        device: UnknownDevice,
+        sig: UnknownSignal,
+        isLatest: boolean,
+        isPrevious: boolean,
+        isGlowing: boolean,
+    ) {
+        return html`
+        <div class="signal-actions">
+            <button
+                class="action-btn assign-btn ${isLatest ? "recent-latest" : ""} ${isPrevious ? "recent-previous" : ""} ${isGlowing ? "glow" : ""}"
+                @click=${(e: Event) => {
+                    e.stopPropagation();
+                    this._onAssignClick(device.id, sig, device.label, e);
+                }}
+                ?disabled=${device.dismissed}
+                title=${sig.assignment_count && sig.assigned_to?.length
+                    ? (sig.assignment_count === 1
+                        ? t("mirror.assigned_one", {
+                              device: sig.assigned_to[0].device_name,
+                              command: sig.assigned_to[0].command_name,
+                          })
+                        : t("mirror.assigned_n", { count: sig.assignment_count }) + `\n- ${sig.assigned_to.map((a) => `${a.device_name} / ${a.command_name}`).join("\n- ")}`)
+                    : (device.dismissed
+                        ? t("sniffer.restore_first")
+                        : t("mirror.assign_title"))}
+            >${t("assign.assign")}<ir-count-dot
+                    color="green"
+                    .count=${sig.assignment_count ?? 0}
+                ></ir-count-dot></button>
+            <button
+                class="action-btn test-btn"
+                @click=${(e: Event) => {
+                    e.stopPropagation();
+                    this._openTestDialog(sig);
+                }}
+                ?disabled=${device.dismissed || this._testingSignalId === sig.id}
+                title=${device.dismissed
+                    ? t("sniffer.restore_first")
+                    : t("mirror.test_title")}
+            >${this._testingSignalId === sig.id
+                ? (this._testResult ?? t("mirror.sending"))
+                : t("mirror.test")}</button>
+            <button
+                class="action-btn trigger-btn"
+                @click=${(e: Event) => {
+                    e.stopPropagation();
+                    this._openTriggerDialog(device.id, sig, e);
+                }}
+                ?disabled=${device.dismissed}
+                title=${this._hasTrigger(sig)
+                    ? t("mirror.trigger_edit")
+                    : (device.dismissed
+                        ? t("sniffer.restore_first")
+                        : t("sniffer.trigger_create"))}
+            >${t("cmdrow.trigger")}<ir-count-dot
+                    color="yellow"
+                    .count=${this._triggerCountFor(sig)}
+                ></ir-count-dot></button>
+            <span class="edit-trash-group">
+                ${sig.code || sig.medium === "rf"
+                    ? renderEditBtn(
+                          (e: Event) =>
+                              this._openEditSignal(
+                                  device.id,
+                                  sig,
+                                  e,
+                              ),
+                          t("cmdrow.edit_code"),
+                          device.dismissed,
+                      )
+                    : ""}
+                <button
+                    class="trash-btn"
+                    title=${t("sniffer.delete_signal_title")}
+                    aria-label=${t("sniffer.delete_signal_title")}
+                    @click=${(e: Event) => {
+                        e.stopPropagation();
+                        this._openDelete(device.id, sig);
+                    }}
+                >
+                    <ha-svg-icon
+                        .path=${ICON_TRASH}
+                        .viewBox=${TRASH_VIEWBOX}
+                    ></ha-svg-icon>
+                </button>
+            </span>
+        </div>
+        `;
+    }
+
     private _renderExpanded(device: UnknownDevice) {
         return html`
             <div class="expanded">
@@ -2085,6 +2299,7 @@ export class IrSignalMonitor extends LitElement {
                     <span>${t("sniffer.signals_head", { count: device.signals.length })}</span>
                     <span class="first-seen">${t("sniffer.first_seen", { time: fmtTime(device.first_seen) })}</span>
                 </div>
+                ${device.rolling && !device.dismissed ? this._renderPairing(device) : nothing}
                 <div class="signal-list">
                     ${keyed(
                         this._signalsVersion,
@@ -2098,6 +2313,12 @@ export class IrSignalMonitor extends LitElement {
                             const isGlowing = this._glowSignalIds.has(sig.id);
                             const isHitFlash = this._hitFlashSignalIds.has(sig.id);
                             const blooming = this._bloomed.has(`sig:${sig.id}`);
+                            const named = namedRow(sig);
+                            if (named) {
+                                return this._renderNamedRow(device, sig, named, {
+                                    blooming, isLatest, isPrevious, isGlowing, isHitFlash,
+                                });
+                            }
                             return html`
                             <div
                                 class="signal-row ${blooming ? "bloom" : ""} ${this._heard.signalId === sig.id ? "last-heard" : ""}"
@@ -2168,86 +2389,7 @@ export class IrSignalMonitor extends LitElement {
                                         (sig.medium === "rf" ? t("listen.band_unknown") : "")}</span
                                     >
                                 </div>
-                                <div class="signal-actions">
-                                    <button
-                                        class="action-btn assign-btn ${isLatest ? "recent-latest" : ""} ${isPrevious ? "recent-previous" : ""} ${isGlowing ? "glow" : ""}"
-                                        @click=${(e: Event) => {
-                                            e.stopPropagation();
-                                            this._onAssignClick(device.id, sig, device.label, e);
-                                        }}
-                                        ?disabled=${device.dismissed}
-                                        title=${sig.assignment_count && sig.assigned_to?.length
-                                            ? (sig.assignment_count === 1
-                                                ? t("mirror.assigned_one", {
-                                                      device: sig.assigned_to[0].device_name,
-                                                      command: sig.assigned_to[0].command_name,
-                                                  })
-                                                : t("mirror.assigned_n", { count: sig.assignment_count }) + `\n- ${sig.assigned_to.map((a) => `${a.device_name} / ${a.command_name}`).join("\n- ")}`)
-                                            : (device.dismissed
-                                                ? t("sniffer.restore_first")
-                                                : t("mirror.assign_title"))}
-                                    >${t("assign.assign")}<ir-count-dot
-                                            color="green"
-                                            .count=${sig.assignment_count ?? 0}
-                                        ></ir-count-dot></button>
-                                    <button
-                                        class="action-btn test-btn"
-                                        @click=${(e: Event) => {
-                                            e.stopPropagation();
-                                            this._openTestDialog(sig);
-                                        }}
-                                        ?disabled=${device.dismissed || this._testingSignalId === sig.id}
-                                        title=${device.dismissed
-                                            ? t("sniffer.restore_first")
-                                            : t("mirror.test_title")}
-                                    >${this._testingSignalId === sig.id
-                                        ? (this._testResult ?? t("mirror.sending"))
-                                        : t("mirror.test")}</button>
-                                    <button
-                                        class="action-btn trigger-btn"
-                                        @click=${(e: Event) => {
-                                            e.stopPropagation();
-                                            this._openTriggerDialog(device.id, sig, e);
-                                        }}
-                                        ?disabled=${device.dismissed}
-                                        title=${this._hasTrigger(sig)
-                                            ? t("mirror.trigger_edit")
-                                            : (device.dismissed
-                                                ? t("sniffer.restore_first")
-                                                : t("sniffer.trigger_create"))}
-                                    >${t("cmdrow.trigger")}<ir-count-dot
-                                            color="yellow"
-                                            .count=${this._triggerCountFor(sig)}
-                                        ></ir-count-dot></button>
-                                    <span class="edit-trash-group">
-                                        ${sig.code || sig.medium === "rf"
-                                            ? renderEditBtn(
-                                                  (e: Event) =>
-                                                      this._openEditSignal(
-                                                          device.id,
-                                                          sig,
-                                                          e,
-                                                      ),
-                                                  t("cmdrow.edit_code"),
-                                                  device.dismissed,
-                                              )
-                                            : ""}
-                                        <button
-                                            class="trash-btn"
-                                            title=${t("sniffer.delete_signal_title")}
-                                            aria-label=${t("sniffer.delete_signal_title")}
-                                            @click=${(e: Event) => {
-                                                e.stopPropagation();
-                                                this._openDelete(device.id, sig);
-                                            }}
-                                        >
-                                            <ha-svg-icon
-                                                .path=${ICON_TRASH}
-                                                .viewBox=${TRASH_VIEWBOX}
-                                            ></ha-svg-icon>
-                                        </button>
-                                    </span>
-                                </div>
+                                ${this._renderSignalActions(device, sig, isLatest, isPrevious, isGlowing)}
                             </div>
                         `;
                             },
@@ -2854,6 +2996,70 @@ export class IrSignalMonitor extends LitElement {
             color: var(--secondary-text-color);
             font-weight: 400;
         }
+        /* A rolling remote's line, above its rows. */
+        .pair-strip {
+            display: block;
+            margin: 0 0 10px;
+            padding: 6px 8px 6px 10px;
+            border-radius: 8px;
+            background: var(--secondary-background-color);
+            font-size: 0.85rem;
+        }
+        .pair-hint {
+            color: var(--primary-text-color);
+        }
+        .pair-warn {
+            color: var(--warning-color, #ffa600);
+        }
+        /* The prominent clock, left of the pairing line. */
+        .pair-clock {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .pair-clock ha-svg-icon {
+            color: var(--primary-color);
+            --mdc-icon-size: 20px;
+            width: 20px;
+            height: 20px;
+        }
+        /* Forget, sized and coloured like the row's delete icon. */
+        .pair-forget {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: none;
+            border: none;
+            padding: 3px;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--disabled-text-color, #999);
+            transition: background 150ms ease, color 150ms ease;
+        }
+        .pair-forget:hover {
+            background: color-mix(in srgb, ${EMBER_VAR} 20%, transparent);
+            color: ${EMBER_VAR};
+        }
+        .pair-forget ha-svg-icon {
+            --mdc-icon-size: 18px;
+        }
+        /* The small, muted clock after a paired card's name. */
+        .paired-glyph {
+            display: inline-flex;
+            align-items: center;
+            color: var(--secondary-text-color);
+            flex: 0 0 auto;
+        }
+        .paired-glyph ha-svg-icon {
+            --mdc-icon-size: 14px;
+            width: 14px;
+            height: 14px;
+        }
+        .channel-chip {
+            font-size: 0.75rem;
+            color: var(--secondary-text-color);
+            white-space: nowrap;
+        }
         .signal-list {
             display: flex;
             flex-direction: column;
@@ -2877,6 +3083,72 @@ export class IrSignalMonitor extends LitElement {
             border-radius: 4px;
             gap: 8px;
             flex-wrap: wrap;
+        }
+        /* A row that arrives with a name (an MC64 row): two lines, on the
+           Device command row's anatomy (ir-command-row). The grip, then a body
+           whose first line is the name, the quiet meta and the protocol
+           chip, with the actions pushed right; the second line is the
+           diamonds alone, under the name's first letter. */
+        .signal-row.named {
+            flex-wrap: nowrap;
+            align-items: flex-start;
+            padding: 7px 9px;
+        }
+        .signal-row.named .signal-grip {
+            margin-top: 6px;
+        }
+        .named-body {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .named-top {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 4px 12px;
+            min-height: 28px;
+        }
+        .named-meta {
+            font-size: 0.8rem;
+            color: var(--secondary-text-color);
+            white-space: nowrap;
+            transition: color 300ms ease;
+        }
+        .named-meta.hit-flash {
+            color: var(--primary-color);
+        }
+        .named-end {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            margin-left: auto;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        .named-diamonds {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1px;
+            line-height: 1;
+        }
+        .named-diamonds .diamond {
+            font-size: 0.7rem;
+        }
+        .named-diamonds .diamond.long {
+            color: ${DIAMOND_LONG_VAR};
+        }
+        .named-diamonds .diamond.short {
+            color: ${DIAMOND_SHORT_VAR};
+        }
+        @media (max-width: 768px) {
+            /* On a phone the actions take their own line between the
+               name and the diamonds, as the Device row wraps. */
+            .named-end {
+                flex-basis: 100%;
+            }
         }
         /* Mobile layout.
            On narrow viewports the diamond pattern inside .signal-info

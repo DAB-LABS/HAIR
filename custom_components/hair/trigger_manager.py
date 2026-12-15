@@ -364,6 +364,26 @@ class TriggerManager:
         """``ear`` heard HAIR's own send: its dittos continue nothing."""
         self._last_hold_match.pop(ear, None)
 
+    def on_more(self, receiver_entity_id: str | None, sample: Sample) -> None:
+        """More of a radio press that already voted on this receiver (a
+        board that hands over one frame per capture votes at the second
+        copy, rf_burst): it continues the press of the triggers that
+        press matched, for the hold tracker only."""
+        from .const import RF_LONE_WAIT_S
+
+        key = receiver_entity_id or "__legacy__"
+        last = self._last_hold_match.get(key)
+        if last is None:
+            return
+        trigger_ids, at = last
+        if sample.at - at > RF_LONE_WAIT_S:
+            self._last_hold_match.pop(key, None)
+            return
+        self._last_hold_match[key] = (trigger_ids, sample.at)
+        sample = dataclasses.replace(sample, receiver=receiver_entity_id)
+        for trigger_id in trigger_ids:
+            self._observe_hold(trigger_id, sample)
+
     def forget_hold(self, trigger_id: str) -> None:
         """A trigger went away: drop its open press without a word."""
         with contextlib.suppress(Exception):

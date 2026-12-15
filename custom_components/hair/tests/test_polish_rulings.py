@@ -3066,10 +3066,18 @@ class TestRemoteCardDropsTheTriggerCountLine:
         # Between the name and the footer there is only a typed Remote's
         # type line (heard state round 2a, the Device card's meta line);
         # still no trigger count. The medium glyphs sit in the footer,
-        # after the pills (owner, 2026-11-06 19:06).
+        # after the pills. A paired rolling
+        # remote's glyph sits in the header, beside the name.
         text = _read("ir-device-list.ts")
         assert (
             '<div class="card-name">${remote.name}</div>\n'
+            "                                ${remote.paired\n"
+            '                                    ? html`<span class="paired-glyph" '
+            'title=${t("pair.paired_glyph")}\n'
+            "                                          ><ha-svg-icon .path=${ICON_PAIRED}>"
+            "</ha-svg-icon\n"
+            "                                      ></span>`\n"
+            '                                    : ""}\n'
             "                            </div>\n"
             "                            ${this._renderMeta(\n"
             "                                remote.device_type ? "

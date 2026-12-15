@@ -13,6 +13,7 @@ import { toolbarStyles } from "./ir-toolbar-styles.js";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp, tv } from "./localize.js";
 import {
+    ICON_PAIRED,
     ICON_TRASH,
     TRASH_VIEWBOX,
     ICON_SETTINGS,
@@ -2988,6 +2989,11 @@ export class IrDeviceList extends LitElement {
                             <div class="card-header">
                                 <ha-svg-icon class="trigger-icon" .path=${ICON_TRIGGER}></ha-svg-icon>
                                 <div class="card-name">${remote.name}</div>
+                                ${remote.paired
+                                    ? html`<span class="paired-glyph" title=${t("pair.paired_glyph")}
+                                          ><ha-svg-icon .path=${ICON_PAIRED}></ha-svg-icon
+                                      ></span>`
+                                    : ""}
                             </div>
                             ${this._renderMeta(
                                 remote.device_type ? t(DEVICE_TYPE_LABEL_KEYS[remote.device_type]) : "",
@@ -3645,6 +3651,18 @@ export class IrDeviceList extends LitElement {
             /* Long card names (eg the Athom proxy transmitter title) can
                otherwise squeeze the flex item below its intrinsic size. */
             flex-shrink: 0;
+        }
+        /* A paired rolling remote: a small, muted clock after the name. */
+        .paired-glyph {
+            display: inline-flex;
+            align-items: center;
+            flex: 0 0 auto;
+            color: var(--secondary-text-color);
+        }
+        .paired-glyph ha-svg-icon {
+            --mdc-icon-size: 14px;
+            width: 14px;
+            height: 14px;
         }
         .card-name {
             font-size: 0.95rem;

@@ -6,11 +6,18 @@
  * diamond blue). Click the diamonds (or the alias) to edit inline; the x
  * clears it back to the diamonds, Enter/blur saves, Esc cancels.
  *
+ * A row that arrives with a name of its own (``named``, an MC64 row's
+ * "Channel 6 · Button 4", ``defaultName``) shows that name instead, as
+ * a Device command row does: a dashed underline and a pencil on hover,
+ * a click to rename in place. Its diamonds are drawn by the host on a
+ * line of their own (``renderDiamonds``), display only. Saving the
+ * default name stores nothing, so the row keeps following it.
+ *
  * Owns its own edit state and persists via api.setSignalAlias. Emits
  * ``alias-changed`` ({ id, alias }) on save so the host can sync
  * its local model, and ``alias-error`` (message) on failure.
  */
-import { LitElement, html, css, type PropertyValues } from "lit";
+import { LitElement, html, css, type PropertyValues, type TemplateResult } from "lit";
 import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR } from "./ir-header-chip-styles.js";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
@@ -21,12 +28,27 @@ import type { UnknownSignal } from "./types.js";
 const ICON_PENCIL =
     "M14.06,9L15,9.94L5.92,19H5V18.08L14.06,9M17.66,3C17.41,3 17.15,3.1 16.96,3.29L15.13,5.12L18.88,8.87L20.71,7.04C21.1,6.65 21.1,6.02 20.71,5.63L18.37,3.29C18.17,3.09 17.92,3 17.66,3M14.06,6.19L3,17.25V21H6.75L17.81,9.94L14.06,6.19Z";
 
+/** A signal's long and short diamonds, display only: the two-line
+ *  row's second line draws them with this (its host styles
+ *  ``.diamond.long`` and ``.diamond.short``). */
+export function renderDiamonds(pattern: string | null | undefined): TemplateResult {
+    return html`${[...(pattern ?? "")].map((ch) =>
+        ch === "L"
+            ? html`<span class="diamond long">◆</span>`
+            : html`<span class="diamond short">◇</span>`,
+    )}`;
+}
+
 @customElement("ir-signal-alias")
 export class IrSignalAlias extends LitElement {
     @property({ attribute: false }) public api!: HairApi;
     @property() public deviceId = "";
     @property({ attribute: false }) public signal!: UnknownSignal;
     @property({ type: Boolean }) public disabled = false;
+    /** The row arrives with a name: show and rename that, not diamonds. */
+    @property({ type: Boolean }) public named = false;
+    /** The name it arrives with ("Channel 6 · Button 4"). */
+    @property({ attribute: false }) public defaultName = "";
 
     @state() private _editing = false;
     @state() private _draft = "";
@@ -42,7 +64,7 @@ export class IrSignalAlias extends LitElement {
     private _startEdit(e?: Event): void {
         if (this.disabled) return;
         e?.stopPropagation();
-        this._draft = this.signal.alias ?? "";
+        this._draft = this.signal.alias || (this.named ? this.defaultName : "");
         this._editing = true;
     }
 
@@ -56,8 +78,11 @@ export class IrSignalAlias extends LitElement {
 
     private async _commit(): Promise<void> {
         if (!this._editing) return;
-        const alias = this._draft.trim();
+        let alias = this._draft.trim();
         this._editing = false;
+        // The name it arrives with is no alias: keep following it.
+        if (this.named && alias === this.defaultName) alias = "";
+        if (alias === (this.signal.alias ?? "")) return;
         await this._save(alias);
     }
 
@@ -111,6 +136,14 @@ export class IrSignalAlias extends LitElement {
                     >✕</button>
                 </span>
             `;
+        }
+        if (this.named) {
+            return html`<span
+                class="editable-name ${this.disabled ? "locked" : ""}"
+                title=${this.disabled ? "" : t("cmdrow.rename")}
+                @click=${(e: Event) => this._startEdit(e)}
+                >${sig.alias || this.defaultName}<span class="rename-pencil">&#9998;</span></span
+            >`;
         }
         if (sig.alias) {
             return html`
@@ -238,6 +271,41 @@ export class IrSignalAlias extends LitElement {
         .alias-name {
             font-size: 0.9rem;
             color: var(--primary-color);
+        }
+        /* A named row's name, as a Device command row's (ir-command-row). */
+        .editable-name {
+            cursor: pointer;
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            font-weight: 500;
+            font-size: 0.95rem;
+            color: var(--primary-text-color);
+            border-bottom: 1px dashed transparent;
+            transition: border-color 150ms ease;
+        }
+        .editable-name:hover {
+            border-bottom-color: var(--primary-color);
+        }
+        .editable-name.locked {
+            cursor: default;
+        }
+        .editable-name.locked:hover {
+            border-bottom-color: transparent;
+        }
+        .rename-pencil {
+            position: absolute;
+            left: 100%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            font-size: 0.7rem;
+            color: var(--secondary-text-color);
+            opacity: 0;
+            transition: opacity 150ms ease;
+        }
+        .editable-name:not(.locked):hover .rename-pencil {
+            opacity: 1;
         }
         .alias-edit {
             display: inline-flex;

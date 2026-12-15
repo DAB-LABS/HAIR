@@ -412,6 +412,19 @@ HOLD_FIRST_FACTOR = 4.0
 HOLD_RELEASE_MIN_S = 0.25
 HOLD_RELEASE_FACTOR = 2.5
 HOLD_RELEASE_MAX_S = 1.0
+# A radio press from a board that hands over one frame per capture
+# (a burst, rf_burst) keeps at least this long a release gap: such a
+# board misses a few copies mid-hold, and at 0.25 s a hole of three
+# missed frames would close a hold as a tap before it was held. Only
+# the Button entity's Pressed waits longer; the trigger fires at the
+# burst's vote as before.
+HOLD_RADIO_RELEASE_MIN_S = 0.6
+# And such a press is HELD only once it has aired this long: a remote
+# that sends a fixed burst of about half a second however long its
+# button is down airs 0.4 to 0.7 s as a board with jitter hands it
+# over, which HOLD_MIN_S made a coin toss between Pressed and Held. A
+# remote that repeats while held is Held once it has aired this long.
+HOLD_RADIO_HOLD_MIN_S = 0.8
 # And at least this many times the code's own length (the first capture,
 # or its repeat period): an air conditioner handset that sends its
 # 300 ms message again after a 100 ms pause sends one press.
@@ -743,6 +756,21 @@ CC1101_BANDS_HZ = (
     (387_000_000, 464_000_000),
     (779_000_000, 928_000_000),
 )
+# A paired rolling remote (rf_pairing): a press fires when its counter is
+# 1 to this many presses ahead of the last one accepted. Further ahead is
+# out of step until the very next press. Security+ 1.0 counts 3 a press,
+# so its window is 3,072 counts, as its own receivers use.
+PAIR_WINDOW_PRESSES = 1024
+PAIR_STORAGE_KEY = "hair_rolling_pairs"
+# A paired remote's counter is written this long after a press, and on stop.
+PAIR_SAVE_DELAY_S = 1.0
+# How long a Learn session waits for its two presses.
+PAIR_LEARN_S = 30.0
+# Pairing from a remote's Sniffer card: a press HAIR heard from that
+# remote this recently counts as the first of the two, so one more press
+# pairs it. Older than this, or not remembered (a restart), it asks for
+# two. Memory only.
+PAIR_SEED_S = 600.0
 # A radio row's sends when nothing measured its repeats; a measured
 # count seeds from rf_repeats_observed, never below RF_MIN_SEND_COUNT.
 RF_DEFAULT_SEND_COUNT = 4
@@ -760,6 +788,26 @@ RF_EDIT_UNSUPPORTED = "rf_edit_unsupported"
 RF_BURST_SILENCE_S = 0.2
 RF_BURST_HOLD_S = 1.5
 RF_PENDING_MAX = 64
+# A burst votes at its second agreeing copy (rf_burst). A burst still
+# holding one frame that is worth waiting for (a family reader knows it,
+# or it looks like a deliberate code: rf_frames.looks_deliberate) waits
+# up to RF_LONE_WAIT_S for its twin instead of RF_BURST_SILENCE_S; a twin
+# found after the silence must match it edge for edge (rf_frames.twins:
+# each width within RF_TWIN_TOLERANCE, or RF_TWIN_FLOOR_US). A lone frame
+# whose fingerprint comes back within RF_NEAR_MISS_S is a near miss.
+RF_LONE_WAIT_S = 1.0
+RF_NEAR_MISS_S = 1.0
+RF_TWIN_TOLERANCE = 0.15
+RF_TWIN_FLOOR_US = 60
+# A deliberate code, for a frame no reader knows: at least this many body
+# edges, its widths in at most RF_DELIBERATE_WIDTHS clusters (a width more
+# than RF_DELIBERATE_SPLIT times the last starts a new one), every width
+# within RF_DELIBERATE_SPREAD of its cluster's median. Measured on the two
+# noise hours: no noise frame passes.
+RF_DELIBERATE_MIN_EDGES = 24
+RF_DELIBERATE_WIDTHS = 4
+RF_DELIBERATE_SPLIT = 2.0
+RF_DELIBERATE_SPREAD = 0.35
 # HAIR's own listen window for an always-on radio receiver: the mode and
 # length a Listen opens with, and the lengths the listen door accepts.
 RF_SOFTWARE_WINDOW_MODE = "sliding"
