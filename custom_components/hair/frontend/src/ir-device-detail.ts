@@ -71,6 +71,7 @@ import "./ir-device-settings-dialog.js";
 import type { HairApi } from "./api.js";
 import { pinFillNotice } from "./api.js";
 import "./ir-tangle-section.js";
+import { type TypeChangeEntity, typeChangeEntity, typeChangeRemovals } from "./type-change.js";
 import type {
     ActionOption,
     GroupRunResult,
@@ -118,6 +119,18 @@ const DEVICE_TYPES: { value: DeviceTypeId; label: string }[] = [
     { value: "other", label: "Other" },
 ];
 
+/** The Map action pick that makes a media player command one of its
+ *  named inputs (GH #377); the backend's NAMED_INPUT_KEY. */
+const NAMED_INPUT_KEY = "input";
+
+/** The sentence the type change confirmation opens with, by what
+ * happens to the device's entity (`typeChangeEntity`). */
+const TYPE_CHANGE_ENTITY_MESSAGE: Record<TypeChangeEntity, string> = {
+    replace: "devdetail.type_change_msg",
+    add: "devdetail.type_change_msg_add",
+    remove: "devdetail.type_change_msg_remove",
+};
+
 @customElement("ir-device-detail")
 export class IrDeviceDetail extends LitElement {
     @property({ attribute: false }) public api!: HairApi;
@@ -155,6 +168,9 @@ export class IrDeviceDetail extends LitElement {
      * _closeSaveFlow -- see either for the full story. */
     @state() private _pendingWigSaved = false;
     @state() private _commandToDelete: IRCommand | null = null;
+    /** A device type picked but not yet confirmed (every type change is
+     *  confirmed before it saves). */
+    @state() private _pendingType: string | null = null;
     /** The grouped commands a command delete would leave a missing step
      *  in, asked for as the confirm opens (grouped-signals.md). */
     @state() private _deleteGroups: GroupUser[] = [];
@@ -468,9 +484,43 @@ export class IrDeviceDetail extends LitElement {
     // Device type / emitter changes
     // ---------------------------------------------------------------
 
-    private async _onTypeChanged(e: Event) {
-        const newType = (e.target as HTMLSelectElement).value;
+    /** A type change is confirmed before it saves: it replaces the
+     *  device's Home Assistant entity, and on an air conditioner or a
+     *  media player it removes the presets or named inputs. The select
+     *  goes back to the saved type until the change is confirmed, so a
+     *  cancel leaves everything as it was. */
+    private _onTypeChanged(e: Event) {
+        const select = e.target as HTMLSelectElement;
+        const newType = select.value;
+        select.value = this.device.device_type;
         if (newType === this.device.device_type) return;
+        this._pendingType = newType;
+    }
+
+    private _typeChangeMessage(newType: string): string {
+        const entity = typeChangeEntity(this.device.device_type, newType);
+        const parts = [
+            t(TYPE_CHANGE_ENTITY_MESSAGE[entity], {
+                name: this.device.name,
+                type: t(`device_type.${newType}`),
+                old: t(`device_type.${this.device.device_type}`),
+            }),
+        ];
+        const removals = typeChangeRemovals(this.device, newType);
+        if (removals.kind) {
+            parts.push(
+                t(`devdetail.type_change_${removals.kind}`, {
+                    names: removals.names.join(", "),
+                }),
+            );
+        }
+        return parts.join(" ");
+    }
+
+    private async _confirmTypeChange() {
+        const newType = this._pendingType;
+        this._pendingType = null;
+        if (!newType || newType === this.device.device_type) return;
         this._busy = true;
         try {
             this.device = await this.api.updateDevice(this.device.id, {
@@ -890,6 +940,10 @@ export class IrDeviceDetail extends LitElement {
 
     /** Look up the human label for the action mapped to a command. */
     private _getActionLabel(commandName: string): string | null {
+        if (this._isNamedInput(commandName)) {
+            const opt = this._actionOptions.find((o) => o.key === NAMED_INPUT_KEY);
+            return opt ? tv(opt.label) : NAMED_INPUT_KEY;
+        }
         const mapping = this.device.entity_config?.command_mapping ?? {};
         for (const [key, val] of Object.entries(mapping)) {
             if (val.toLowerCase() === commandName.toLowerCase()) {
@@ -1099,6 +1153,9 @@ export class IrDeviceDetail extends LitElement {
                 entity_config: {
                     ...this.device.entity_config,
                     command_mapping: result.mapping,
+                    // A media player's Named Input changes the input
+                    // list, which the door returns beside the mapping.
+                    ...(result.starred ? { starred: result.starred } : {}),
                 },
             };
             this._flash(actionKey ? t("devdetail.mapped_to", { action: actionKey }) : t("devdetail.mapping_cleared"));
@@ -1125,8 +1182,18 @@ export class IrDeviceDetail extends LitElement {
         return holders;
     }
 
+    /** A media player's Named Input (GH #377): the command is in the
+     *  input list, kept in ``starred``, rather than in the mapping. */
+    private _isNamedInput(commandName: string): boolean {
+        return (
+            this.device.device_type === "media_player" &&
+            this._isStarred(commandName)
+        );
+    }
+
     /** Find the action key currently mapped to a command name. */
     private _getCurrentActionKey(commandName: string): string {
+        if (this._isNamedInput(commandName)) return NAMED_INPUT_KEY;
         const mapping = this.device.entity_config?.command_mapping ?? {};
         for (const [key, val] of Object.entries(mapping)) {
             if (val.toLowerCase() === commandName.toLowerCase()) {
@@ -1980,6 +2047,18 @@ export class IrDeviceDetail extends LitElement {
                       @wig-saved=${this._onWigSaved}
                       @closed=${this._closeSaveFlow}
                   ></ir-save-perfect-dialog>`
+                : ""}
+            ${this._pendingType
+                ? html`
+                      <ir-confirm-dialog
+                          title=${t("devdetail.type_change_title")}
+                          message=${this._typeChangeMessage(this._pendingType)}
+                          confirmLabel=${t("devdetail.type_change_confirm")}
+                          .destructive=${true}
+                          @confirmed=${this._confirmTypeChange}
+                          @closed=${() => (this._pendingType = null)}
+                      ></ir-confirm-dialog>
+                  `
                 : ""}
             ${this._commandToDelete
                 ? html`

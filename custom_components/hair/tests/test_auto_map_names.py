@@ -143,10 +143,20 @@ DIRECTION_349 = {
 # mean direction (GH #349). On every other type they still map nothing.
 FAN_ONLY = {"forward": "direction_forward", "reverse": "direction_toggle"}
 
+# The Play/Pause, Next and Previous keys: "Play/Pause" was left out while
+# it could only have meant Play or Pause. It now has a key of its own.
+MEDIA_KEYS = {
+    "play/pause": "play_pause",
+    "play pause": "play_pause",
+    "next": "next",
+    "previous": "previous",
+    "prev": "previous",
+}
+
 LEFT_OUT = [
     "exit", "enter", "home", "setup", "info", "channel prev",
     "previous channel", "input hdmi 1", "input tv", "input select",
-    "standby", "play/pause", "forward", "reverse", "skip", "fan speed",
+    "standby", "forward", "reverse", "skip", "fan speed",
     "fan", "speed", "swing", "rotate", "dimmer", "dim", "bright", "light",
     "open/close", "eject", "sleep", "arrow enter", "digit 1", "1",
 ]
@@ -178,7 +188,10 @@ class TestTable:
             assert AUTO_MAP_RULES[name] == key, name
 
     def test_the_table_is_exactly_the_old_one_plus_the_new_names(self):
-        assert AUTO_MAP_RULES == {**PINNED_BEFORE, **NEW, **DIRECTION_349}
+        assert AUTO_MAP_RULES == {
+            **PINNED_BEFORE, **NEW, **DIRECTION_349, **MEDIA_KEYS,
+        }
+        assert not set(MEDIA_KEYS) & (set(NEW) | set(PINNED_BEFORE) | set(DIRECTION_349))
         assert not set(NEW) & set(PINNED_BEFORE)
         assert not set(DIRECTION_349) & (set(NEW) | set(PINNED_BEFORE))
 

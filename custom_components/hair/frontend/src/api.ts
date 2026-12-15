@@ -1074,8 +1074,11 @@ export class HairApi {
         deviceId: string,
         commandName: string,
         actionKey: string | null,
-    ): Promise<{ mapping: Record<string, string> }> {
-        return this.hass.connection.sendMessagePromise<{ mapping: Record<string, string> }>({
+    ): Promise<{ mapping: Record<string, string>; starred?: string[] }> {
+        return this.hass.connection.sendMessagePromise<{
+            mapping: Record<string, string>;
+            starred?: string[];
+        }>({
             type: "hair/device/update-mapping",
             device_id: deviceId,
             command_name: commandName,

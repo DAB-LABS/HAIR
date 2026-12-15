@@ -415,7 +415,7 @@ def test_the_action_list_offers_only_what_the_entity_tracks():
     keys = [o["key"] for o in remote_action_options("media_player")]
     assert keys == [
         "turn_on", "turn_off", "power_toggle", "volume_up", "volume_down",
-        "mute", "play", "pause", "stop",
+        "mute", "play", "pause", "stop", "play_pause",
     ]
     # Power Toggle as Fan and Media Player have it (GH #344).
     assert [o["key"] for o in remote_action_options("light")] == [

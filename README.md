@@ -374,7 +374,7 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 
 | Type | HA entity | Controls |
 |------|-----------|----------|
-| Media Player | `media_player` | Power, volume, mute, play, pause, stop |
+| Media Player | `media_player` | Power, volume, mute, play, pause, play/pause, stop, next and previous track, named inputs |
 | AC | `climate` | HVAC modes, temperature presets or a full state matrix, fan modes, swing |
 | Fan | `fan` | Power, speed stepping, direct speed levels (1-10) or one speed-cycle button, oscillate |
 | Light | `light` | On/off |
@@ -382,7 +382,7 @@ On a state-matrix climate device the same dialog also takes a temperature sensor
 | Screen | `cover` | Open, close, stop; shown as an awning, blind, curtain, shade, shutter, garage door or gate |
 | Other | `remote` | Generic IR and RF command sender |
 
-Every device also gets a `remote` entity for arbitrary Pronto codes and a `button` entity for each learned command.
+Every device also gets a `button` entity for each learned command, and a `remote` entity. `remote.send_command` takes a command's name, the action mapped to it (`fast_forward`, `navigate_up`), or the name a remote dashboard card uses for that action (`up`, `center`, `back`, `volume_mute`), so a card set up as a generic IR remote drives a HAIR device without renaming anything.
 
 A fan with one button that steps through its speeds gets speed control once that button is mapped to Speed Cycle and the fan's settings say how many speeds it has; HAIR presses it as many times as it takes, and since it counts presses rather than reading the fan, turning the fan off and on lines the count up again. A handset pinned to the fan in the same room should use **Track only** (see [Set up triggers](#set-up-triggers)): the fan hears the press itself, HAIR sends nothing and still counts the step. A ceiling fan that runs in reverse gets Home Assistant's direction control once Direction Forward and Direction Reverse, a Direction Toggle, or reverse speeds (Speed 1 (Reverse) and so on) are mapped.
 
