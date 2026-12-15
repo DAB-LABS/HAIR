@@ -19,6 +19,7 @@ Every code here is made up.
 """
 from __future__ import annotations
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -434,3 +435,304 @@ def _counters(monitor):
         family: {remote: entry[0] for remote, entry in memory.items()}
         for family, memory in memories.items()
     }
+
+
+# ---------------------------------------------------------------------------
+# A rolling remote held down, losing the air for a moment
+# ---------------------------------------------------------------------------
+
+MC64_STEP = 0.113
+
+
+def _held_with_a_gap(code):
+    """An MC64 button held for 2.5 s, a third of a second with no copy
+    heard, then 1 s more of the same frame with the same counter: the
+    key never came up. The first chain of bursts ends by silence in the
+    gap, so the copies after it open a new press for the rolling check
+    to judge, more than ``HELD_S`` after the hold's first vote."""
+    first = _copies(code, 0.0, 2.5, step=MC64_STEP)
+    after = _copies(code, first[-1][0] + 0.4, 1.0, step=MC64_STEP)
+    return first + after
+
+
+async def _rolling_run(fake_hass, caplog, *, paired):
+    from custom_components.hair.rf_family import rolling_identity
+    from custom_components.hair.tests.test_rf_rolling_pairing import NOW, _pairs
+
+    code = _mc64(0x0123)
+    identity = rolling_identity(code)
+    pairs = await _pairs()
+    if paired:
+        pairs.pair(identity.family, identity.remote, "Blind",
+                   counter=0x0123 - 6, now_iso=NOW)
+
+    def hook(mon):
+        mon.rolling_pairs = pairs
+        mon._rolling_pairs_loaded = True
+
+    caplog.set_level(logging.DEBUG, logger="custom_components.hair")
+    seen = await _run(fake_hass, _held_with_a_gap(code), trigger_code=code,
+                      monitor_hook=hook)
+    seen.pairing = pairs.get(identity.family, identity.remote)
+    seen.identity = identity
+    return seen
+
+
+def _refusals(caplog):
+    return [
+        record for record in caplog.records
+        if "refused" in record.getMessage() or "already heard" in record.getMessage()
+    ]
+
+
+@pytest.mark.asyncio
+class TestARollingRemoteHeldThroughAGap:
+    async def test_a_paired_remote_is_still_held_after_the_gap(self, fake_hass, caplog):
+        """The bursts that go on the press keep the paired remote's held
+        stamp fresh, so the frame heard after the gap is the same press
+        still down: no refusal, no warning, the counter where the press
+        put it."""
+        seen = await _rolling_run(fake_hass, caplog, paired=True)
+        assert seen.pairing.refused == 0
+        assert seen.pairing.last_refused is None
+        assert seen.pairing.counters == {seen.identity.remote: 0x0123}
+        assert not [r for r in _refusals(caplog) if r.levelno >= logging.WARNING]
+        assert _refusals(caplog) == []
+        # One fire, one hit, one look-up: the hold with its gap is one
+        # press. The Button entity hears two holds, the gap being longer
+        # than the silence.
+        assert len(seen.fires) == 1
+        assert seen.fires[0] == pytest.approx(MC64_STEP, abs=0.005)
+        assert list(seen.hits.values()) == [1]
+        assert len(seen.calls) == 1
+        assert len(seen.pushes) == 1
+        assert _kinds(seen) == [
+            "long_press_start", "long_press_end", "long_press_start", "long_press_end",
+        ]
+        # The held stamp was refreshed after the gap, by the press after it.
+        held_at = seen.pairing.held[seen.identity.remote] - seen.base
+        assert held_at > 2.9
+
+    async def test_an_unpaired_remote_is_not_a_replay_after_the_gap(
+        self, fake_hass, caplog
+    ):
+        """The same for a remote nobody paired, judged by the in-memory
+        check: the frame after the gap is held, not a code already heard."""
+        seen = await _rolling_run(fake_hass, caplog, paired=False)
+        assert seen.pairing is None
+        assert _refusals(caplog) == []
+        assert len(seen.fires) == 1
+        assert list(seen.hits.values()) == [1]
+        assert len(seen.calls) == 1
+        counter, heard_at = seen.monitor._rf_replay._mc64[seen.identity.remote]
+        assert counter == 0x0123
+        assert heard_at - seen.base > 2.9
+        assert _kinds(seen) == [
+            "long_press_start", "long_press_end", "long_press_start", "long_press_end",
+        ]
+
+
+# ---------------------------------------------------------------------------
+# The silence that joins a cut burst to the next, to the microsecond
+# ---------------------------------------------------------------------------
+
+
+class _Calls:
+    def __init__(self):
+        self.presses, self.going_on, self.more = [], [], []
+
+
+def _assembler_at(loop, going_on=True):
+    from custom_components.hair.rf_burst import BurstAssembler
+
+    calls = _Calls()
+    assembler = BurstAssembler(
+        on_burst=lambda analysis, signal, frames, fp: calls.presses.append(loop.now),
+        on_lone=lambda fp: None,
+        on_more=lambda fp, opened, last: calls.more.append(opened),
+        on_going_on=(
+            (lambda fp, opened, last, analysis: calls.going_on.append(opened))
+            if going_on else None
+        ),
+        call_at=loop.call_at,
+        now=loop.time,
+    )
+    return assembler, calls
+
+
+def _after_a_cut_burst(gap, going_on=True):
+    """A burst whose copies run until 0.1 s before its hold cap (so the
+    cap cuts it with the key down), then copies again ``gap`` after its
+    last one. Returns the assembler's calls and the next burst's
+    opening time less the cut burst's last copy.
+
+    The clock sits near zero, where the cut burst's last copy (at
+    ``RF_BURST_SILENCE_S``) and the next copy (at twice that) are floats
+    whose difference is exactly ``RF_BURST_SILENCE_S``. Near the fake
+    loop's usual start (1,000 s) no two clock readings differ by exactly
+    that float, so the boundary could not be tested there."""
+    from custom_components.hair import rf_frames
+    from custom_components.hair.tests.test_rf_always_on import FakeLoop
+    from custom_components.hair.tests.test_rf_burst_patience import CODE, _parts
+
+    loop = FakeLoop()
+    loop.now = -10.0
+    assembler, calls = _assembler_at(loop, going_on)
+    parts = _parts(CODE)
+    fp = rf_frames.frame_fingerprint(parts[1])
+    last = RF_BURST_SILENCE_S
+    opened = last - (RF_BURST_HOLD_S - 0.1)
+    copies = 28
+    for index in range(copies + 1):
+        at = last if index == copies else opened + (last - opened) * index / copies
+        loop.advance_to(at)
+        assembler.add(fp, parts)
+    assert len(calls.presses) == 1
+    assert loop.now == last
+    nxt = last + gap
+    loop.advance_to(nxt)
+    assert loop.now == nxt
+    assembler.add(fp, parts)
+    loop.advance_to(nxt + 0.05)
+    assembler.add(fp, parts)
+    loop.advance_to(nxt + 5.0)
+    return calls, nxt - last
+
+
+class TestTheSilenceAfterACut:
+    def test_a_burst_exactly_the_silence_after_is_the_press_going_on(self):
+        calls, gap = _after_a_cut_burst(RF_BURST_SILENCE_S)
+        assert gap == RF_BURST_SILENCE_S  # the exact boundary, no rounding
+        assert len(calls.presses) == 1
+        assert calls.going_on == [2 * RF_BURST_SILENCE_S]
+
+    def test_a_burst_a_millisecond_later_is_a_new_press(self):
+        calls, gap = _after_a_cut_burst(RF_BURST_SILENCE_S + 0.001)
+        assert gap > RF_BURST_SILENCE_S
+        assert len(calls.presses) == 2
+        assert calls.going_on == []
+
+    def test_a_burst_well_inside_the_silence_goes_on(self):
+        calls, _gap = _after_a_cut_burst(RF_BURST_SILENCE_S - 0.1)
+        assert len(calls.presses) == 1
+        assert len(calls.going_on) == 1
+
+    def test_without_going_on_it_is_more(self):
+        """With no ``on_going_on`` the press going on reaches ``on_more``."""
+        calls, _gap = _after_a_cut_burst(RF_BURST_SILENCE_S, going_on=False)
+        assert len(calls.presses) == 1
+        assert calls.going_on == []
+        # The next burst's vote, then its later copy, as more of the press.
+        assert 2 * RF_BURST_SILENCE_S in calls.more
+
+
+# ---------------------------------------------------------------------------
+# Same code or not
+# ---------------------------------------------------------------------------
+
+
+def _voted(timings):
+    from custom_components.hair import rf_frames
+
+    (parts,) = rf_frames.bodied_pieces(rf_frames.split_frames(timings))
+    return rf_frames.vote([parts, parts])
+
+
+def _nudged(index, width):
+    """The made-up fan code with one width changed."""
+    code = _fan()
+    code[index] = width
+    return code
+
+
+class TestSameCode:
+    def test_different_buttons_are_not(self):
+        from custom_components.hair.rf_burst import _same_code
+
+        high, light = _voted(_fan("high")), _voted(_fan("light"))
+        assert high.fingerprint != light.fingerprint
+        assert not _same_code(high, light)
+
+    def test_another_fingerprint_is_not_even_with_the_same_frame(self):
+        """Stand-ins carrying only what the check reads: the fingerprint
+        decides first, whatever the hash and the frame say."""
+        from types import SimpleNamespace
+
+        from custom_components.hair.rf_burst import _same_code
+
+        press = _voted(_fan())
+        other = SimpleNamespace(
+            fingerprint="another", frame_hash=press.frame_hash, frame=list(press.frame)
+        )
+        assert not _same_code(press, other)
+        assert not _same_code(other, press)
+
+    def test_the_same_frame_is(self):
+        from custom_components.hair.rf_burst import _same_code
+
+        assert _same_code(_voted(_fan()), _voted(_fan()))
+
+    def test_a_twin_across_a_level_is(self):
+        """One short mark read 55 us wide (150 to 205): a level of its own
+        for the frame hash, within the twin floor edge for edge."""
+        from custom_components.hair.rf_burst import _same_code
+
+        code = _fan()
+        assert code[4] == 150
+        press, other = _voted(code), _voted(_nudged(4, 205))
+        assert press.fingerprint == other.fingerprint
+        assert press.frame_hash != other.frame_hash
+        assert _same_code(press, other)
+        assert _same_code(other, press)
+
+    def test_a_frame_that_is_not_a_twin_is_not(self):
+        """One long mark read 600 us wide: still long, so the same
+        two-level labels, but too far from 450 us to be the same frame."""
+        from custom_components.hair.rf_burst import _same_code
+
+        assert _fan()[2] == 450
+        press, other = _voted(_fan()), _voted(_nudged(2, 600))
+        assert press.fingerprint == other.fingerprint
+        assert press.frame_hash != other.frame_hash
+        assert not _same_code(press, other)
+
+    def test_no_frame_is_not_and_does_not_raise(self):
+        from types import SimpleNamespace
+
+        from custom_components.hair.rf_burst import _same_code
+
+        press = _voted(_fan())
+        broken = SimpleNamespace(
+            fingerprint=press.fingerprint, frame_hash="other", frame=None
+        )
+        assert not _same_code(press, broken)
+        assert not _same_code(broken, press)
+        empty = SimpleNamespace(
+            fingerprint=press.fingerprint, frame_hash="other", frame=[]
+        )
+        assert not _same_code(empty, press)
+
+
+# ---------------------------------------------------------------------------
+# A known limit: two receivers, one losing the air
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+class TestKnownLimitTwoReceiversOneLosesTheAir:
+    async def test_a_hole_on_one_receiver_is_a_second_press(self, fake_hass):
+        """A known limit, not a design: each receiver's chain of bursts is
+        judged by itself. The second receiver loses a 5 s hold for 0.4 s
+        while the first hears it throughout; the second receiver's chain
+        ends by silence, and its next burst is a new press there. Today
+        that is two fires and two hits; the Button entity still hears one
+        hold."""
+        code = _fan()
+        one = _copies(code, 0.0, 5.0)
+        two = [(at + 0.01, c, SECOND) for at, c, _r in one if not 2.5 <= at < 2.9]
+        seen = await _run(fake_hass, one + two, trigger_code=code)
+        assert len(seen.fires) == 2
+        assert list(seen.hits.values()) == [2]
+        assert [rid for _at, _fp, rid in seen.calls] == [RID, SECOND, SECOND]
+        assert seen.calls[2][0] == pytest.approx(2.934, abs=0.01)
+        assert _kinds(seen) == ["long_press_start", "long_press_end"]
