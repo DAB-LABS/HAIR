@@ -22,8 +22,8 @@
 #     IR Mate. Touch sensor, RGB LED, and vibration motor are not configured.
 #   - For the full hardware config, see xiao-ir-mate-full.yaml.
 #   - An IR hold receiver (a second receiver on the IR pin, 10 ms idle) lets
-#     HAIR see a held button while it is held. Pair it with the RX receiver
-#     in HAIR; unpaired, HAIR hears every press twice.
+#     HAIR see a held button while it is held. HAIR knows it by the word
+#     "hold" in its name and only times held buttons with it.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
 #     updates are encrypted with the `api` key (`ota: encryption:`), which
 #     ESPHome added in 2026.9.0; 2026.9.1 keeps that key in safe mode, so
@@ -36,8 +36,8 @@
 substitutions:
   name: ir-mate
   friendly_name: IR Mate
-  # Name of the IR hold receiver's entity, after the friendly name. HAIR suggests
-  # pairing a receiver with "hold" in its name, so keep that word if you rename it.
+  # Name of the IR hold receiver's entity, after the friendly name. HAIR knows a
+  # hold receiver by the word "hold" in this name, so keep that word if you rename it.
   hold_receiver_name: Hold RX
 
 esphome:
@@ -98,8 +98,8 @@ remote_receiver:
   # waits for 80 ms of silence, so a held Samsung or Sony button reaches
   # Home Assistant as one capture after release. This one ends a capture
   # after 10 ms, so it hands over every repeat while the button is down.
-  # It does nothing for HAIR until you pair it with the receiver above in
-  # HAIR's receiver settings; until then HAIR hears every press twice.
+  # HAIR knows it by the word "hold" in its name and only times held
+  # buttons with it. Turned off in HAIR, it hears every press twice.
   # During a hold it reports about ten captures a second; exclude its
   # entity from the recorder if you don't want those in the history.
   # Remove this block and the hold entry under infrared: if you don't want it.

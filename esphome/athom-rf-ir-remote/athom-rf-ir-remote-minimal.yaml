@@ -36,8 +36,8 @@
 #     remote on the IR receiver and a 433.92 MHz remote on the RF receiver.
 #     IR send was not part of this run. Rolling codes it hears are never sent.
 #   - The IR hold receiver (a second receiver on the IR pin, 10 ms idle)
-#     lets HAIR see a held button while it is held. Pair it with the IR
-#     Proxy Receiver in HAIR; unpaired, HAIR hears every press twice. This
+#     lets HAIR see a held button while it is held. HAIR knows it by the
+#     word "hold" in its name and only times held buttons with it. This
 #     layout ran on the hardware on 2026-12-04 (ESPHome 2026.11.2, HA
 #     2026.12.0b2): a held Samsung code came through the hold receiver one
 #     repeat at a time, and a 293-pair Daikin press came through the IR
@@ -57,8 +57,8 @@
 substitutions:
   name: athom-rf-ir-remote
   friendly_name: Athom RF IR Remote
-  # Name of the IR hold receiver's entity. HAIR suggests pairing a receiver
-  # with "hold" in its name, so keep that word if you rename it.
+  # Name of the IR hold receiver's entity. HAIR knows a hold receiver
+  # by the word "hold" in this name, so keep that word if you rename it.
   hold_receiver_name: IR Hold Receiver
 
 esphome:
@@ -123,8 +123,8 @@ remote_receiver:
   # waits for 80 ms of silence, so a held Samsung or Sony button reaches
   # Home Assistant as one capture after release. This one ends a capture
   # after 10 ms, so it hands over every repeat while the button is down.
-  # It does nothing for HAIR until you pair it with the IR Proxy Receiver
-  # in HAIR's receiver settings; until then HAIR hears every press twice.
+  # HAIR knows it by the word "hold" in its name and only times held
+  # buttons with it. Turned off in HAIR, it hears every press twice.
   # Remove this block and the hold receiver entry below if you don't
   # want it, and give the 64 symbols back to the receiver above (384).
   - id: ir_hold_receiver

@@ -223,7 +223,7 @@ remote_receiver:
   # add `allow_other_uses: true` under the IR receiver's pin above, and
   # remove the RF transmitter and its radio_frequency entry (or set the IR
   # receiver's two buffer lines to 256, which cuts the longest presses).
-  # Then pair it with the IR Proxy Receiver in HAIR. During a hold it
+  # HAIR knows it by the word "hold" in its name. During a hold it
   # reports about ten captures a second; exclude its entity from the
   # recorder if you don't want those in the history.
   # - id: ir_hold_receiver
@@ -259,7 +259,7 @@ infrared:
     remote_receiver_id: ir_receiver
 
   # Optional hold receiver (see the remote_receiver block). Keep the word
-  # "hold" in its name: HAIR suggests pairing by it.
+  # "hold" in its name: HAIR knows a hold receiver by it.
   # - platform: ir_rf_proxy
   #   name: IR Hold Receiver
   #   id: ir_proxy_hold_receiver

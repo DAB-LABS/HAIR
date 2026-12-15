@@ -30,8 +30,8 @@
 #     sends out, even when fully covered. This can be confusing when adjusting
 #     the RGB LED pattern.
 #   - An IR hold receiver (a second receiver on the IR pin, 10 ms idle) lets
-#     HAIR see a held button while it is held. Pair it with the Receiver
-#     in HAIR; unpaired, HAIR hears every press twice.
+#     HAIR see a held button while it is held. HAIR knows it by the word
+#     "hold" in its name and only times held buttons with it.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. The LED
 #     is set with `channel_colors`, which replaced `rgb_order` in 2026.8.0.
 #     OTA updates are encrypted with the `api` key (`ota: encryption:`),
@@ -45,8 +45,8 @@
 substitutions:
   name: m5stack-ir-proxy
   friendly_name: M5Stack Infrared Proxy
-  # Name of the IR hold receiver's entity, after the friendly name. HAIR suggests
-  # pairing a receiver with "hold" in its name, so keep that word if you rename it.
+  # Name of the IR hold receiver's entity, after the friendly name. HAIR knows a
+  # hold receiver by the word "hold" in this name, so keep that word if you rename it.
   hold_receiver_name: Hold Receiver
 
 esphome:
@@ -204,8 +204,8 @@ remote_receiver:
   # waits for 80 ms of silence, so a held Samsung or Sony button reaches
   # Home Assistant as one capture after release. This one ends a capture
   # after 10 ms, so it hands over every repeat while the button is down.
-  # It does nothing for HAIR until you pair it with the receiver above in
-  # HAIR's receiver settings; until then HAIR hears every press twice.
+  # HAIR knows it by the word "hold" in its name and only times held
+  # buttons with it. Turned off in HAIR, it hears every press twice.
   # During a hold it reports about ten captures a second; exclude its
   # entity from the recorder if you don't want those in the history.
   # Remove this block and the hold entry under infrared: if you don't want it.
