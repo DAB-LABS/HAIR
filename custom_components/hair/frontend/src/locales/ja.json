@@ -1208,6 +1208,8 @@
     "devsettings.temp_sensor_label": "温度センサー",
     "devsettings.humidity_sensor_label": "湿度センサー",
     "devsettings.speed_cycle_section_label": "スピード切替",
+    "devsettings.speed_steps_section_label": "ファンの段数",
+    "devsettings.speed_steps_help": "スピード＋またはスピード－を1回押すごとに1段変わります。空欄なら4段です。",
     "devsettings.speed_cycle_intro": "スピード切替ボタンはファンの風量を順に切り替えます。段数を設定すると、HAIR は目的の風量になるまで必要な回数だけ押します。",
     "devsettings.speed_steps_label": "風量の段数",
     "devsettings.speed_cycle_off_label": "切も段の一つ",

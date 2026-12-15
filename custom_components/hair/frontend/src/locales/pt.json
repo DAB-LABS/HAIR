@@ -1208,6 +1208,8 @@
     "devsettings.temp_sensor_label": "Sensor de temperatura",
     "devsettings.humidity_sensor_label": "Sensor de umidade",
     "devsettings.speed_cycle_section_label": "Ciclo de velocidade",
+    "devsettings.speed_steps_section_label": "Velocidades do ventilador",
+    "devsettings.speed_steps_help": "Cada toque em Velocidade + ou Velocidade - muda uma velocidade. Deixe vazio para quatro.",
     "devsettings.speed_cycle_intro": "O botão Ciclo de velocidade passa a ventoinha pelas suas velocidades. Indique quantas são, e o HAIR carrega nele as vezes necessárias para chegar a uma velocidade.",
     "devsettings.speed_steps_label": "Número de velocidades",
     "devsettings.speed_cycle_off_label": "Desligado é um dos passos",

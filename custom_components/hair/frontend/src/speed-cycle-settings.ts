@@ -23,6 +23,29 @@ export function hasSpeedCycle(
     );
 }
 
+/** A named speed or its reverse twin: ``speed_3``, ``speed_3_reverse``. */
+const NAMED_SPEED = /^speed_\d+(_reverse)?$/;
+
+/** A fan stepped by Speed Up and Down alone gets the Speeds row: a
+ * Speed Up or Speed Down is mapped, and no Speed Cycle or named speed
+ * is (those set the count themselves). One slider step is then one
+ * press. The fan entity's rule (fan.py _up_down_speeds) differs in one
+ * case: Speed Cycle and Speed Up/Down mapped with no count set, where
+ * the entity steps by Up/Down until a count is set; the Speed Cycle
+ * section's Speeds row sets that same count. */
+export function hasSpeedSteps(
+    device: Pick<IRDevice, "device_type"> &
+        Partial<Pick<IRDevice, "entity_config">>,
+): boolean {
+    if (device.device_type !== "fan") return false;
+    const mapping = device.entity_config?.command_mapping ?? {};
+    if (!mapping.speed_up && !mapping.speed_down) return false;
+    if (mapping.speed_cycle) return false;
+    return !Object.entries(mapping).some(
+        ([key, value]) => !!value && NAMED_SPEED.test(key),
+    );
+}
+
 /** The number of speeds the field saves as: null for an empty field
  * (no speed control), the integer when it is one in range, and NaN
  * for anything else, which the editor refuses to save. */

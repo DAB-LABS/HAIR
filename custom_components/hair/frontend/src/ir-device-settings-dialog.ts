@@ -89,6 +89,7 @@ import {
     MAX_SPEED_STEPS,
     MIN_SPEED_STEPS,
     hasSpeedCycle,
+    hasSpeedSteps,
     speedStepsForSave,
 } from "./speed-cycle-settings.js";
 import { settingsSectionStyles } from "./settings-section-styles.js";
@@ -99,7 +100,12 @@ import {
 import "./ir-sensor-picker.js";
 import { sensorsOfClass, type SourceStateShape } from "./state-source.js";
 
-export type SettingsSectionId = "power" | "climate" | "speed_cycle" | "cover";
+export type SettingsSectionId =
+    | "power"
+    | "climate"
+    | "speed_cycle"
+    | "speed_steps"
+    | "cover";
 
 const POWER_ELIGIBLE_TYPES: ReadonlySet<DeviceTypeId> = new Set([
     "ac",
@@ -116,6 +122,8 @@ const POWER_ELIGIBLE_TYPES: ReadonlySet<DeviceTypeId> = new Set([
  * device's full payload carries `matrix` exactly when it has a loaded
  * climate lattice, so that field alone decides it. SPEED CYCLE (GH
  * Discussion #201) is for a fan with a Speed Cycle command mapped.
+ * SPEED STEPS is for a fan stepped by Speed Up and Down alone: only the
+ * number of speeds, so one slider step is one press.
  * COVER (GH #313) is for a screen, whatever it has mapped. */
 export function settingsSections(
     device: Pick<IRDevice, "device_type" | "matrix"> &
@@ -127,6 +135,9 @@ export function settingsSections(
     }
     if (hasSpeedCycle(device)) {
         sections.push("speed_cycle");
+    }
+    if (hasSpeedSteps(device)) {
+        sections.push("speed_steps");
     }
     if (device.matrix) {
         sections.push("climate");
@@ -218,9 +229,10 @@ export class IrDeviceSettingsDialog extends LitElement {
         );
     }
 
-    /** The speed cycle's problem, shown under its Speeds row. */
+    /** The Speeds row's problem, shown under it (speed cycle or steps). */
     private get _speedError(): string | null {
-        return settingsSections(this.device).includes("speed_cycle") &&
+        const sections = settingsSections(this.device);
+        return (sections.includes("speed_cycle") || sections.includes("speed_steps")) &&
             Number.isNaN(speedStepsForSave(this._speedSteps))
             ? t("devsettings.validation_speed_steps")
             : null;
@@ -344,6 +356,9 @@ export class IrDeviceSettingsDialog extends LitElement {
             patch.speed_cycle_includes_off = this._cycleIncludesOff;
             patch.speed_cycle_turn_on = this._cycleTurnOn;
         }
+        if (sections.includes("speed_steps")) {
+            patch.fan_speed_steps = speedStepsForSave(this._speedSteps);
+        }
         if (sections.includes("cover")) {
             patch.cover_device_class = coverClassForSave(this._coverClass);
         }
@@ -428,6 +443,14 @@ export class IrDeviceSettingsDialog extends LitElement {
                 >
                     <div class="grp">${t("devsettings.speed_cycle_section_label")}</div>
                     ${this._renderSpeedCycleRows()}
+                </section>
+                <section
+                    class="group-speed-steps"
+                    ?hidden=${!this._shows("speed_steps")}
+                >
+                    <div class="grp">${t("devsettings.speed_steps_section_label")}</div>
+                    ${this._renderSpeedsRow("speed-steps-updown")}
+                    <p class="help">${t("devsettings.speed_steps_help")}</p>
                 </section>
                 <section class="group-cover" ?hidden=${!this._shows("cover")}>
                     <div class="grp">${t("devsettings.cover_title")}</div>
@@ -718,21 +741,17 @@ export class IrDeviceSettingsDialog extends LitElement {
         });
     }
 
-    /** Fan speed cycle (GH Discussion #201): the number of speeds the
-     * one button steps through, whether off is one of them, and where
-     * turning the fan on lands when it is not. The help line is the
-     * honest part: HAIR counts presses, it does not read the speed. */
-    private _renderSpeedCycleRows() {
+    /** The number of speeds, shared by the speed cycle and the Speed
+     * Up and Down section. Each section renders its own row (both stay
+     * in the DOM behind ?hidden), so each input gets its own id. */
+    private _renderSpeedsRow(id: string) {
         const problem = this._speedError;
-        const drift = html`<p class="help">
-            ${t("devsettings.speed_cycle_drift_short")}
-        </p>`;
         return html`
             <div class="rowc">
-                <label class="lab" for="speed-steps">${t("devsettings.speeds_row")}</label>
+                <label class="lab" for=${id}>${t("devsettings.speeds_row")}</label>
                 <span class="val">
                     <input
-                        id="speed-steps"
+                        id=${id}
                         type="number"
                         min=${MIN_SPEED_STEPS}
                         max=${MAX_SPEED_STEPS}
@@ -745,6 +764,19 @@ export class IrDeviceSettingsDialog extends LitElement {
                 </span>
                 ${problem ? html`<p class="help err" role="alert">${problem}</p>` : ""}
             </div>
+        `;
+    }
+
+    /** Fan speed cycle (GH Discussion #201): the number of speeds the
+     * one button steps through, whether off is one of them, and where
+     * turning the fan on lands when it is not. The help line is the
+     * honest part: HAIR counts presses, it does not read the speed. */
+    private _renderSpeedCycleRows() {
+        const drift = html`<p class="help">
+            ${t("devsettings.speed_cycle_drift_short")}
+        </p>`;
+        return html`
+            ${this._renderSpeedsRow("speed-steps")}
             <div class="rowc">
                 <label class="lab" for="speed-off">${t("devsettings.speed_off_row")}</label>
                 <span class="val">
