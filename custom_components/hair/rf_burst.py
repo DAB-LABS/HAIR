@@ -26,10 +26,20 @@ only say the press is still on the air
 votes is a lone frame (``on_lone``).
 
 A burst ends when no frame of its fingerprint has arrived for
-``RF_BURST_SILENCE_S``, or ``RF_BURST_HOLD_S`` after it began, so a key
-held for several seconds becomes a press every ``RF_BURST_HOLD_S``. At
-most ``RF_PENDING_MAX`` bursts are open at once; opening one more ends
-the oldest first.
+``RF_BURST_SILENCE_S``, or ``RF_BURST_HOLD_S`` after it began. At most
+``RF_PENDING_MAX`` bursts are open at once; opening one more ends the
+oldest first.
+
+A HELD KEY IS ONE PRESS. A key held for several seconds sends copies
+without a pause, so its burst is cut at ``RF_BURST_HOLD_S`` and the next
+copy opens another. A burst of the same fingerprint that opens within
+``RF_BURST_SILENCE_S`` of a cut burst's last copy, and votes the same
+code, is that press going on: it is handed on as more of it
+(``on_going_on``, or ``on_more`` when no such callback is given), never
+as a new press, and if it is cut too the one after it goes on the same
+way, for as long as the key is down. A burst that ended by silence is a
+press that ended, and the next burst is a new press. A burst that votes
+a different code is a new press.
 
 A LONE FRAME WORTH WAITING FOR. A remote whose same frame comes back
 more than ``RF_BURST_SILENCE_S`` later (Security+ 1.0 sends its two
@@ -93,6 +103,9 @@ class _Burst:
     # Its wait holds only while nothing else on the receiver votes (a
     # frame no reader knows: during a press it is a damaged copy).
     strict: bool = False
+    # What the press it belongs to voted: its own vote, or the vote of
+    # the press it goes on (a held key).
+    analysis: Any = None
 
 
 class BurstAssembler:
@@ -103,6 +116,10 @@ class BurstAssembler:
     how many frames the burst held and the fingerprint it was keyed by;
     ``on_lone(fingerprint)`` is called for each burst that ended without
     a vote (a lone frame).
+    ``on_going_on(fingerprint, opened_at, last_at, analysis)`` receives a
+    burst that voted as the press before it going on (a held key cut by
+    the hold cap), with that press's vote; without it, such a burst goes
+    to ``on_more`` like any later frame of a press.
     ``call_at(when, fn)`` schedules ``fn`` at the clock's ``when`` and
     returns a handle with ``cancel()``; ``now()`` reads that clock.
     """
@@ -115,6 +132,7 @@ class BurstAssembler:
         call_at: Callable[[float, Callable[[], None]], Any],
         now: Callable[[], float],
         on_more: Callable[[str, float, float], None] | None = None,
+        on_going_on: Callable[[str, float, float, RfCapture], None] | None = None,
         on_near_miss: Callable[[str, float], None] | None = None,
         patience: Callable[
             [tuple[FramePiece, FrameParts]], float | tuple[float, bool]
@@ -123,6 +141,7 @@ class BurstAssembler:
         self._on_burst = on_burst
         self._on_lone = on_lone
         self._on_more = on_more
+        self._on_going_on = on_going_on
         self._on_near_miss = on_near_miss
         self._patience = patience
         self._call_at = call_at
@@ -131,6 +150,10 @@ class BurstAssembler:
         # When each fingerprint's last lone frame was heard: a near miss
         # is the same fingerprint again within RF_NEAR_MISS_S.
         self._lone_at: dict[str, float] = {}
+        # Per fingerprint, the last burst that the hold cap cut with the
+        # key still down: when its last copy came and what its press
+        # voted. Only the next burst of that fingerprint reads it.
+        self._cut: dict[str, tuple[float, Any]] = {}
         # When this receiver last voted a press (``_patient``).
         self._last_vote_at = float("-inf")
         self._timer: Any = None
@@ -224,10 +247,12 @@ class BurstAssembler:
         anything else on the receiver voted after it opened."""
         return not burst.strict or self._last_vote_at < burst.opened_at
 
-    def _deadline(self, burst: _Burst) -> float:
+    def _silence(self, burst: _Burst) -> float:
         waiting = len(burst.frames) < 2 or burst.slow
-        silence = burst.wait if waiting and self._patient(burst) else RF_BURST_SILENCE_S
-        return min(burst.last_at + silence, burst.opened_at + RF_BURST_HOLD_S)
+        return burst.wait if waiting and self._patient(burst) else RF_BURST_SILENCE_S
+
+    def _deadline(self, burst: _Burst) -> float:
+        return min(burst.last_at + self._silence(burst), burst.opened_at + RF_BURST_HOLD_S)
 
     def flush(self) -> None:
         """End every open burst now, voting each."""
@@ -239,12 +264,14 @@ class BurstAssembler:
         """Drop every open burst unvoted (the receiver is going away, or
         HAIR is stopping): half a press is not worth a row."""
         self._open.clear()
+        self._cut.clear()
         self._cancel()
 
     def _end(self, burst: _Burst) -> None:
         if self._open.get(burst.fingerprint) is burst:
             del self._open[burst.fingerprint]
         if burst.voted:
+            self._note_cut(burst)
             return
         if len(burst.frames) >= RF_MIN_FRAMES:
             # Its copies never agreed exactly: the vote at its end picks
@@ -253,17 +280,48 @@ class BurstAssembler:
             if analysis is not None:
                 burst.voted = True
                 self._press(burst, analysis)
+                self._note_cut(burst)
                 return
+        self._cut.pop(burst.fingerprint, None)
         self._lone_at.pop(burst.fingerprint, None)
         self._lone_at[burst.fingerprint] = burst.last_at
         if len(self._lone_at) > RF_PENDING_MAX:
             self._lone_at.pop(next(iter(self._lone_at)))
         self._on_lone(burst.fingerprint)
 
+    def _note_cut(self, burst: _Burst) -> None:
+        """A voted burst ended: remember it if the hold cap cut it with
+        the key still down, so the next burst can go on its press; forget
+        any such note if it ended by silence."""
+        cap = burst.opened_at + RF_BURST_HOLD_S
+        if self._now() >= cap and cap <= burst.last_at + self._silence(burst):
+            self._cut[burst.fingerprint] = (burst.last_at, burst.analysis)
+            if len(self._cut) > RF_PENDING_MAX:
+                self._cut.pop(next(iter(self._cut)))
+        else:
+            self._cut.pop(burst.fingerprint, None)
+
     def _press(self, burst: _Burst, analysis: RfCapture) -> None:
-        """Hand a voted press on, the moment it voted."""
+        """Hand a voted press on, the moment it voted, or as more of the
+        press before it when it is that press going on (a held key)."""
         from .rf_tune import restamp
 
+        cut = self._cut.pop(burst.fingerprint, None)
+        if (
+            cut is not None
+            and burst.opened_at - cut[0] <= RF_BURST_SILENCE_S
+            and _same_code(cut[1], analysis)
+        ):
+            burst.analysis = cut[1]
+            self._last_vote_at = self._now()
+            if self._on_going_on is not None:
+                self._on_going_on(
+                    burst.fingerprint, burst.opened_at, burst.last_at, cut[1]
+                )
+            elif self._on_more is not None:
+                self._on_more(burst.fingerprint, burst.opened_at, burst.last_at)
+            return
+        burst.analysis = analysis
         # The press so far, for the Button entities: its later frames
         # arrive through ``on_more``.
         self.last_ended = (burst.opened_at, burst.last_at, False)
@@ -297,6 +355,25 @@ class BurstAssembler:
         for burst in [b for b in self._open.values() if now >= self._deadline(b)]:
             self._end(burst)
         self._arm()
+
+
+def _same_code(press: Any, analysis: Any) -> bool:
+    """Did this burst vote the code of the press it would go on? The
+    same frame hash, or failing that (one receiver's spread moves a width
+    across a level now and then) the two voted frames matching edge for
+    edge."""
+    from .rf_frames import split_body
+
+    if getattr(press, "fingerprint", None) != getattr(analysis, "fingerprint", None):
+        return False
+    if getattr(press, "frame_hash", None) == getattr(analysis, "frame_hash", None):
+        return True
+    try:
+        a = split_body(tuple(abs(int(v)) for v in press.frame))
+        b = split_body(tuple(abs(int(v)) for v in analysis.frame))
+        return bool(a.body) and twins(a, b)
+    except Exception:
+        return False
 
 
 def _agreed(frames: list[tuple[FramePiece, FrameParts]]) -> bool:

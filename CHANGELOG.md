@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a receiver that hands over a radio press one copy at a time, the press fires at its second matching copy instead of after the remote stops sending. A single copy of a code HAIR can read, or of one that looks like a remote's, waits up to a second for its twin.
 - A radio card whose rows are on different bands says "Mixed bands" in its header.
 - The Candy Drawer says what a synced remote's press was (in step, a new channel, an old code refused, out of step), notes a lone frame whose twin came too late, and prints no `.sub` for a rolling code.
+- Holding a radio button counts as one press. Its Signal entity fires once and its Sniffer row takes one hit, where both used to repeat about every 1.5 seconds for as long as the button was down. The Button entity's Held and Released are unchanged; an automation that relied on the repeated Signal during a hold should use those.
 
 ### Fixed
 

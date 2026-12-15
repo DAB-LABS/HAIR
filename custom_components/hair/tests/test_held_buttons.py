@@ -596,7 +596,7 @@ class TestBurstSpan:
         )
         return assembler, clock, seen, more
 
-    def test_a_held_key_is_a_press_per_hold_and_more_between(self, monkeypatch):
+    def test_a_held_key_is_one_press_and_more_after_it(self, monkeypatch):
         from custom_components.hair.const import RF_BURST_HOLD_S
 
         assembler, clock, seen, more = self._assembler(monkeypatch)
@@ -606,12 +606,14 @@ class TestBurstSpan:
             assembler.add("fp", ("piece", "parts"))
             t += 0.05
         clock.run_until(5.0)
-        assert len(seen) == 2
-        first, second = seen
+        assert len(seen) == 1
+        (first,) = seen
         assert first[0] == pytest.approx(0.0) and first[1] == pytest.approx(0.05)
-        assert second[0] >= RF_BURST_HOLD_S - 0.05
-        # Every frame after each vote said the press was still on the air.
-        assert more and all(opened in (first[0], second[0]) for opened, _last in more)
+        # Every frame after the vote said the press was still on the air,
+        # the burst after the hold cap's cut included.
+        opened = sorted({opened for opened, _last in more})
+        assert len(opened) == 2 and opened[0] == pytest.approx(0.0)
+        assert opened[1] >= RF_BURST_HOLD_S - 0.05
         assert max(last for _opened, last in more) == pytest.approx(2.0, abs=0.06)
 
     def test_a_tap_is_one_press(self, monkeypatch):

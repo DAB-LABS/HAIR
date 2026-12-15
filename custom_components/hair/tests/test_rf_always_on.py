@@ -28,7 +28,6 @@ import pytest
 from custom_components.hair import rf_frames
 from custom_components.hair.const import (
     MEDIUM_RF,
-    RF_BURST_HOLD_S,
     RF_BURST_SILENCE_S,
     RF_FREQUENCY_SOURCE_RECEIVER,
     RF_FREQUENCY_SOURCE_SIGNAL,
@@ -294,7 +293,7 @@ class TestBurstAssembler:
         assert [a.votes for a, _ in bursts] == [2]
         assert len(failed) == 4
 
-    def test_a_held_key_becomes_a_burst_every_hold(self, frame_parts):
+    def test_a_held_key_is_one_press(self, frame_parts):
         loop = FakeLoop()
         assembler, bursts, _failed = self._assembler(loop)
         fp = rf_frames.frame_fingerprint(frame_parts[1])
@@ -303,7 +302,9 @@ class TestBurstAssembler:
             loop.advance_to(1_000.0 + index * FRAME_PERIOD_S)
             assembler.add(fp, frame_parts)
         loop.advance_to(loop.now + 1.0)
-        assert len(bursts) == round(3.0 / RF_BURST_HOLD_S)
+        # A burst every RF_BURST_HOLD_S, and each after the first is the
+        # same press going on.
+        assert len(bursts) == 1
 
     def test_the_pending_map_is_bounded(self, frame_parts):
         loop = FakeLoop()
