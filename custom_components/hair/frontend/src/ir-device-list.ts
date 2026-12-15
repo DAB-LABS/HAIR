@@ -845,7 +845,8 @@ export class IrDeviceList extends LitElement {
         const receiverEntityIds = new Set<string>();
         if (this.api) {
             try {
-                const receivers = await this.api.listReceivers();
+                // Hold ears too: they are receivers, never emitters.
+                const receivers = await this.api.listReceivers(true);
                 for (const r of receivers) {
                     receiverEntityIds.add(r.entity_id);
                 }
@@ -853,7 +854,8 @@ export class IrDeviceList extends LitElement {
                 // resolves receiver_entity_ids to friendly names from it.
                 // (Previously this method only kept the id Set for the
                 // emitter-exclusion check below and threw the names away.)
-                this._receivers = receivers;
+                // A hold ear is in no picker.
+                this._receivers = receivers.filter((r) => !r.hold_for);
             } catch {
                 // Pre-2026.6 or non-fatal error.
             }

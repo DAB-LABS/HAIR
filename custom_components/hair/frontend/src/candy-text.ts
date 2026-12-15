@@ -42,7 +42,8 @@ export interface CandyEvent {
     verdict?: CandyVerdict;
     known_from?: "echo" | "device" | "trigger" | "sniffer" | null;
     known_name?: string | null;
-    stage?: "press" | "frame" | "static" | null;
+    /** ``hold``: a frame from a hold ear, timing only (hold_ear.py). */
+    stage?: "press" | "frame" | "static" | "hold" | null;
     // Radio
     frequency_hz?: number | null;
     frequency_source?: string | null;
@@ -316,6 +317,7 @@ function headerLine(e: CandyEvent, timeZone?: string): string {
     }
     const parts = [`${time}${GAP}RX${GAP}${who(e.name, e.entity_id)}`];
     if (e.ditto) parts.push("repeat frame (ditto)");
+    if (e.stage === "hold") parts.push("hold timing, not a press");
     const echo = echoLabel(e);
     if (echo) parts.push(echo);
     const known = knownWords(e);
@@ -339,7 +341,7 @@ export function formatBlock(e: CandyEvent, timeZone?: string): string {
         lines.push(rawLine(e.raw));
         return lines.join("\n");
     }
-    if (!e.ditto) {
+    if (!e.ditto && e.stage !== "hold") {
         lines.push(decodeLine(e));
         lines.push(`Pronto: ${e.pronto || "none"}`);
     }
