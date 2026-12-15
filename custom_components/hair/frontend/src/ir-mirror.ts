@@ -103,6 +103,8 @@ import "./ir-count-dot.js";
 import "./ir-trigger-popover.js";
 import "./ir-assigned-popover.js";
 import "./ir-tx-knobs.js";
+import "./ir-held-pill.js";
+import "./ir-press-history.js";
 import { findPanelHost } from "./ir-candy-drawer.js";
 import type { CandyLabels } from "./candy-console.js";
 import { openCandyPopout } from "./candy-controller.js";
@@ -178,6 +180,8 @@ const TRIGGER_DRAWER_ID = "__hair_triggers_drawer__";
 
 interface MirrorRowView {
     kind: "sent" | "heard";
+    /** A heard row's trigger: its Held mark and its history. */
+    triggerId?: string;
     /** The catalog device that holds the row: the Mirror's own for a
      *  send, the Sniffer remote for a heard button. */
     deviceId: string;
@@ -230,6 +234,14 @@ export class IrMirror extends LitElement {
     @state() private _menuOpen: SplitGroup | null = null;
     /** The heard rows (hair/mirror/heard). */
     @state() private _heard: MirrorHeardRow[] = [];
+    /** The heard row whose recent presses are open, under its caret. */
+    @state() private _history: {
+        triggerId: string;
+        name: string;
+        top: number;
+        left: number;
+        opener: HTMLElement;
+    } | null = null;
     /** HAIR's Devices, so a send can link to the Device that made it. */
     @state() private _hairDevices: DeviceSummary[] = [];
     @state() private _bloomIds = new Set<string>();
@@ -730,6 +742,7 @@ export class IrMirror extends LitElement {
         const title = h.trigger_name || sig.alias || this._decodedDisplay(sig) || "";
         return {
             kind: "heard",
+            triggerId: h.trigger_id,
             deviceId: h.device_id,
             sig,
             title,
@@ -1102,7 +1115,55 @@ export class IrMirror extends LitElement {
                       @closed=${() => (this._candyOpen = false)}
                   ></ir-candy-drawer>`
                 : ""}
+            ${this._history
+                ? html`<ir-press-history
+                      .api=${this.api}
+                      .hass=${this.hass}
+                      .triggerId=${this._history.triggerId}
+                      .name=${this._history.name}
+                      .top=${this._history.top}
+                      .left=${this._history.left}
+                      .opener=${this._history.opener}
+                      .nameOf=${(id: string) => this._friendlyReceiver(id)}
+                      @close=${() => (this._history = null)}
+                  ></ir-press-history>`
+                : nothing}
         `;
+    }
+
+    /** A trigger's Button entity, whose last event the Held mark reads. */
+    private _buttonEntity(triggerId: string | undefined): string | null {
+        if (!triggerId) return null;
+        return this._triggers.find((tr) => tr.id === triggerId)?.button_entity_id ?? null;
+    }
+
+    /** The caret at the end of a heard row: the row itself still opens
+     *  its Remote; the caret opens the button's recent presses. */
+    private _renderHistoryButton(triggerId: string, name: string) {
+        const open = this._history?.triggerId === triggerId;
+        return html`<button
+            class="hist-btn ${open ? "open" : ""}"
+            title=${t("presses.open")}
+            aria-label=${t("presses.open")}
+            aria-expanded=${open ? "true" : "false"}
+            @click=${(e: Event) => {
+                e.stopPropagation();
+                this._toggleHistory(triggerId, name, e.currentTarget as HTMLElement);
+            }}
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${CHEVRON_RIGHT} />`}</svg>
+        </button>`;
+    }
+
+    private _toggleHistory(triggerId: string, name: string, button: HTMLElement): void {
+        if (this._history?.triggerId === triggerId) {
+            this._history = null;
+            return;
+        }
+        const box = button.getBoundingClientRect();
+        // Right-aligned under the caret, and kept on screen.
+        const left = Math.max(8, Math.min(box.right - 340, window.innerWidth - 348));
+        this._history = { triggerId, name, top: box.bottom + 4, left, opener: button };
     }
 
     /** The Candy Drawer: its own window where it can be, else a dialog
@@ -1486,7 +1547,10 @@ export class IrMirror extends LitElement {
                           >`
                         : ""}
                     ${heardRow
-                        ? ""
+                        ? html`<ir-held-pill
+                              .hass=${this.hass}
+                              .entityId=${this._buttonEntity(r.triggerId)}
+                          ></ir-held-pill>`
                         : html`<ir-tx-knobs
                               .sendCount=${sendCount}
                               .spacingMs=${sig.send_spacing_ms ?? null}
@@ -1561,9 +1625,14 @@ export class IrMirror extends LitElement {
                               e.preventDefault();
                               this._navigate(link);
                           }}
-                          >${inner}<svg class="go" viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${CHEVRON_RIGHT} />`}</svg></a
+                          >${inner}${heardRow
+                              ? nothing
+                              : html`<svg class="go" viewBox="0 0 24 24" aria-hidden="true">${svg`<path d=${CHEVRON_RIGHT} />`}</svg>`}</a
                       >`
                     : html`<div class="mrow-link">${inner}</div>`}
+                ${heardRow && r.triggerId
+                    ? this._renderHistoryButton(r.triggerId, r.title)
+                    : nothing}
                     <span class="mrow-btns">
                     <button
                         class="action-btn assign-btn"
@@ -2230,6 +2299,42 @@ export class IrMirror extends LitElement {
                 fill: var(--primary-color);
                 transform: translateX(2px);
             }
+            /* A heard row's caret: its own button, which opens the
+               button's recent presses (ir-press-history.ts). */
+            .hist-btn {
+                flex: none;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 28px;
+                height: 28px;
+                margin-left: -6px;
+                padding: 0;
+                border: none;
+                border-radius: 50%;
+                background: none;
+                color: color-mix(in srgb, var(--secondary-text-color) 75%, transparent);
+                cursor: pointer;
+            }
+            .hist-btn svg {
+                width: 20px;
+                height: 20px;
+                fill: currentColor;
+                transition: transform 140ms ease;
+            }
+            .hist-btn:hover,
+            .hist-btn:focus-visible,
+            .hist-btn.open {
+                outline: none;
+                color: var(--primary-text-color);
+                background: var(--secondary-background-color);
+            }
+            .hist-btn.open svg {
+                transform: rotate(90deg);
+            }
+            .mrow-title ir-held-pill {
+                margin-left: 2px;
+            }
             /* The silver bloom a send makes while you watch: the WHOLE
                card glows and fades (owner bench note -- the old left-edge
                chip read as a sliver). Now rides the shared .bloom class
@@ -2493,6 +2598,15 @@ export class IrMirror extends LitElement {
                    still marks the link. */
                 .mrow-link .go {
                     display: none;
+                }
+                /* The history caret sits in the row's top corner. */
+                .mrow {
+                    position: relative;
+                }
+                .hist-btn {
+                    position: absolute;
+                    top: 6px;
+                    right: 6px;
                 }
                 .mrow-btns {
                     grid-area: btns;

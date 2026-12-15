@@ -1509,5 +1509,17 @@
     "candy.unknown": "Unknown",
     "candy.static": "Static",
     "candy.static_hidden": "{name}: {count} static captures hidden",
-    "candy.closed": "--- connection to Home Assistant closed ---"
+    "candy.closed": "--- connection to Home Assistant closed ---",
+    "held.title": "Held {seconds} s",
+    "presses.open": "Recent presses",
+    "presses.title": "Recent presses of {name}",
+    "presses.count": "last {count}",
+    "presses.today": "Today {time}",
+    "presses.yesterday": "Yesterday {time}",
+    "presses.loading": "Reading history…",
+    "presses.no_history": "Home Assistant keeps no history for this button.",
+    "presses.none": "No presses in Home Assistant's history.",
+    "presses.failed": "The presses could not be read. Try again.",
+    "presses.held_now": "held now",
+    "presses.foot": "A held press shows how long. From Home Assistant's history."
 }

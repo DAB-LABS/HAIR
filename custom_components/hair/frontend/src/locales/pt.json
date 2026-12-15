@@ -1509,5 +1509,17 @@
     "candy.unknown": "Desconhecido",
     "candy.static": "Estática",
     "candy.static_hidden": "{name}: {count} capturas de estática ocultas",
-    "candy.closed": "--- ligação ao Home Assistant fechada ---"
+    "candy.closed": "--- ligação ao Home Assistant fechada ---",
+    "held.title": "Mantido {seconds} s",
+    "presses.open": "Pressões recentes",
+    "presses.title": "Pressões recentes de {name}",
+    "presses.count": "últimas {count}",
+    "presses.today": "Hoje {time}",
+    "presses.yesterday": "Ontem {time}",
+    "presses.loading": "Lendo o histórico…",
+    "presses.no_history": "O Home Assistant não guarda histórico deste botão.",
+    "presses.none": "Não há pressões no histórico do Home Assistant.",
+    "presses.failed": "Não foi possível ler as pressões. Tente de novo.",
+    "presses.held_now": "mantido agora",
+    "presses.foot": "Uma pressão mantida mostra quanto durou. Do histórico do Home Assistant."
 }

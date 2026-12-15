@@ -1509,5 +1509,17 @@
     "candy.unknown": "未知",
     "candy.static": "噪声",
     "candy.static_hidden": "{name}：已隐藏 {count} 次噪声捕获",
-    "candy.closed": "--- 与 Home Assistant 的连接已关闭 ---"
+    "candy.closed": "--- 与 Home Assistant 的连接已关闭 ---",
+    "held.title": "长按 {seconds} 秒",
+    "presses.open": "最近的按键",
+    "presses.title": "{name} 最近的按键",
+    "presses.count": "最近 {count} 条",
+    "presses.today": "今天 {time}",
+    "presses.yesterday": "昨天 {time}",
+    "presses.loading": "正在读取历史记录…",
+    "presses.no_history": "Home Assistant 没有保存此按钮的历史记录。",
+    "presses.none": "Home Assistant 的历史记录中没有按键。",
+    "presses.failed": "无法读取按键。请重试。",
+    "presses.held_now": "正在长按",
+    "presses.foot": "长按会显示持续多久。来自 Home Assistant 的历史记录。"
 }

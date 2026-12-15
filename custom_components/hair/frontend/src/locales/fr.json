@@ -1509,5 +1509,17 @@
     "candy.unknown": "Inconnu",
     "candy.static": "Parasites",
     "candy.static_hidden": "{name} : {count} captures de parasites masquées",
-    "candy.closed": "--- connexion à Home Assistant fermée ---"
+    "candy.closed": "--- connexion à Home Assistant fermée ---",
+    "held.title": "Maintenu {seconds} s",
+    "presses.open": "Appuis récents",
+    "presses.title": "Appuis récents de {name}",
+    "presses.count": "{count} derniers",
+    "presses.today": "Aujourd'hui {time}",
+    "presses.yesterday": "Hier {time}",
+    "presses.loading": "Lecture de l'historique…",
+    "presses.no_history": "Home Assistant ne garde pas d'historique pour ce bouton.",
+    "presses.none": "Aucun appui dans l'historique de Home Assistant.",
+    "presses.failed": "Les appuis n'ont pas pu être lus. Réessayez.",
+    "presses.held_now": "maintenu",
+    "presses.foot": "Un appui maintenu indique sa durée. Depuis l'historique de Home Assistant."
 }
