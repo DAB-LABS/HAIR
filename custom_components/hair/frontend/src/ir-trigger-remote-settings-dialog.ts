@@ -22,12 +22,21 @@
  *     Pair again (ir-rolling-learn.ts) and Forget pairing. A remote not
  *     paired yet is paired from its Sniffer card, which this row says.
  *     Pairing is saved as it happens, not by Save.
+ *   - Pinned devices, for a Remote pinned to any Device: one row per
+ *     Device, the same row the Device's own settings show for the pin
+ *     (ir-pin-row.ts): what the pin does with the presses (send every
+ *     press, every press but Power, or track only) and its Ignore
+ *     echoes box. A pin is one record whichever end edits it. Each
+ *     Device is read on open for its name and whether its power goes
+ *     round on one button; a Device that can't be read is left out.
+ *     Saved by Save.
  *   - Make a Device, the last group's row, with its button: this dialog only
  *     asks for the mint (request-make-device) and ir-device-list.ts's
  *     <ir-promote-dialog> makes it.
  *
  * The footer is the Device dialog's: Delete on the left; Duplicate and,
- * with the Power or the Cover group, Save on the right. A Remote with nothing to
+ * with the Power, the Cover or the Pinned devices group, Save on the
+ * right. A Remote with nothing to
  * save here gets no Save. Delete and Duplicate dispatch request-delete
  * and request-duplicate, so the Remote card's own flows do the work.
  */
@@ -45,6 +54,17 @@ import { settingsSectionStyles } from "./settings-section-styles.js";
 import type { IrPowerSourceSection } from "./ir-power-source-section.js";
 import "./ir-power-source-section.js";
 import { EMBER_VAR } from "./ir-header-chip-styles.js";
+import { pinIgnoresEchoes, pinModeOf, pinWrite, type PinMode } from "./pin-mode.js";
+import { renderPinRow } from "./ir-pin-row.js";
+
+/** A Device this Remote pins, as the Pinned devices group needs it. */
+interface PinnedDevice {
+    id: string;
+    name: string;
+    /** Whether its power goes round on one button (GH #183), which
+     *  offers "every press except Power". */
+    toggles: boolean;
+}
 
 @customElement("ir-trigger-remote-settings-dialog")
 export class IrTriggerRemoteSettingsDialog extends LitElement {
@@ -62,10 +82,94 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
     @state() private _learning: string | null = null;
     /** The remote whose Unsync waits for a yes ("family:remote"), if any. */
     @state() private _confirming: string | null = null;
+    /** The Devices this Remote pins, read on open; null until read. */
+    @state() private _pinned: PinnedDevice[] | null = null;
+    /** Each pin's chosen mode and Ignore echoes box, by Device id. */
+    @state() private _modes: Record<string, PinMode> = {};
+    @state() private _ignoreEchoes: Record<string, boolean> = {};
 
     firstUpdated(): void {
         this._coverClass = coverClassShown(this.remote.cover_device_class);
+        const ids = this.remote.pinned_device_ids ?? [];
+        this._modes = Object.fromEntries(ids.map((id) => [id, pinModeOf(this.remote, id)]));
+        this._ignoreEchoes = Object.fromEntries(
+            ids.map((id) => [id, pinIgnoresEchoes(this.remote, id)]),
+        );
         void this._loadRolling();
+        void this._loadPinned();
+    }
+
+    /** Each pinned Device's name and toggle power, from its own record.
+     *  One that can't be read is left out: its row could offer the
+     *  wrong choices. */
+    private async _loadPinned(): Promise<void> {
+        const ids = this.remote.pinned_device_ids ?? [];
+        if (!this.api || !ids.length) {
+            this._pinned = [];
+            return;
+        }
+        const api = this.api;
+        const read = await Promise.all(
+            ids.map(async (id): Promise<PinnedDevice | null> => {
+                try {
+                    const device = await api.getDevice(id);
+                    return {
+                        id,
+                        name: device.name,
+                        toggles: device.power_is_toggle === true,
+                    };
+                } catch {
+                    return null;
+                }
+            }),
+        );
+        this._pinned = read.filter((d): d is PinnedDevice => d !== null);
+    }
+
+    private _renderPinned() {
+        return (this._pinned ?? []).map((device) =>
+            renderPinRow({
+                id: `pin-dev-${device.id}`,
+                name: device.name,
+                mode: this._modes[device.id] ?? "send",
+                ignoreEchoes: this._ignoreEchoes[device.id] ?? true,
+                toggles: device.toggles,
+                busy: this._busy,
+                onMode: (mode) => (this._modes = { ...this._modes, [device.id]: mode }),
+                onIgnoreEchoes: (ignore) =>
+                    (this._ignoreEchoes = { ...this._ignoreEchoes, [device.id]: ignore }),
+            }),
+        );
+    }
+
+    /** Whether this save has written any pin yet. */
+    private _pinsWritten = false;
+
+    /** Write each pin whose mode or Ignore echoes box changed; true
+     *  when any did. */
+    private async _writePins(): Promise<boolean> {
+        if (!this.api) return false;
+        let changed = false;
+        for (const device of this._pinned ?? []) {
+            const write = pinWrite(
+                {
+                    mode: pinModeOf(this.remote, device.id),
+                    ignoreEchoes: pinIgnoresEchoes(this.remote, device.id),
+                },
+                {
+                    mode: this._modes[device.id] ?? "send",
+                    ignoreEchoes: this._ignoreEchoes[device.id] ?? true,
+                },
+                device.toggles,
+            );
+            if (!write) continue;
+            await this.api.setPinMode(
+                this.remote.id, device.id, write.mode, write.ignoreEchoes,
+            );
+            this._pinsWritten = true;
+            changed = true;
+        }
+        return changed;
     }
 
     private async _loadRolling(): Promise<void> {
@@ -194,9 +298,15 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
         return this.remote.device_type === "screen";
     }
 
+    /** A Remote pinned to a Device it could read gets the Pinned
+     * devices group, and Save with it. */
+    private get _hasPins(): boolean {
+        return (this._pinned ?? []).length > 0;
+    }
+
     /** Whether there is anything here to save. */
     private get _saves(): boolean {
-        return this._hasPower || this._hasCover;
+        return this._hasPower || this._hasCover || this._hasPins;
     }
 
     private get _power(): IrPowerSourceSection | null {
@@ -267,11 +377,24 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                     }),
                 );
             }
+            await this._writePins();
             this._close();
         } catch (err) {
             this._error = (err as Error).message;
         } finally {
             this._busy = false;
+            // The same event the Device dialog sends for a pin, so both
+            // ends and the cards read the stored pin again; sent for
+            // every pin written, even when a later one failed.
+            if (this._pinsWritten) {
+                this._pinsWritten = false;
+                this.dispatchEvent(
+                    new CustomEvent("remote-pins-changed", {
+                        bubbles: true,
+                        composed: true,
+                    }),
+                );
+            }
         }
     }
 
@@ -315,6 +438,10 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
                         <div class="grp">${t("pair.section")}</div>
                         ${(this._rolling ?? []).map((info) => this._renderRolling(info))}
                         <p class="help pair-limit">${t("pair.not_a_lock")}</p>
+                    </section>
+                    <section class="group-pins" ?hidden=${!this._hasPins}>
+                        <div class="grp">${t("devsettings.pinned_devices_label")}</div>
+                        ${this._renderPinned()}
                     </section>
                     <section class="group-more">
                         <div class="grp">${t("devsettings.more_label")}</div>
@@ -373,7 +500,7 @@ export class IrTriggerRemoteSettingsDialog extends LitElement {
             /* The Device settings dialog's footer, so the two read as one
                family: Delete alone on the left, the constructive side on
                the right, greys but for Save. Save shows only with the
-               Power or the Cover group. */
+               Power, the Cover or the Pinned devices group. */
             .dialog-actions .save-btn {
                 background: #3f8a4b;
                 border-color: #3f8a4b;

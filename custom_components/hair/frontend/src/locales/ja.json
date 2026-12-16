@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "オフ",
     "devsettings.after_off_gone": "ここで選んだコマンドがなくなったため、HAIR はもう一度オフを送ります。",
     "devsettings.relay_section_label": "ピン留めしたリモコン",
+    "devsettings.pinned_devices_label": "ピン留めしたデバイス",
     "devsettings.pin_remote_label": "ピン留めしたリモコン:",
     "devsettings.pin_mode_send": "すべての押下を送信",
     "devsettings.pin_mode_except_power": "電源以外のすべての押下を送信",

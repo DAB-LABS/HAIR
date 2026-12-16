@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HAIR reads the UC7078T ceiling fan remote (also sold as RC-HD6R) when it is heard near its own 303.875 MHz; it used to label it HT12E, and a frame of the same shape on another band, or on a frequency HAIR doesn't know, still reads as HT12E. Each remote gets one card with a row per button, named High, Medium, Low, Reverse, Off and Light, and its codes send like any fixed code. Rows you already have stay on their card as they are and keep working; a button first heard after updating goes to the new card.
 - A radio remote can be added with one file and, for most, no code: see `custom_components/hair/rf_maps/README.md`.
 - A pinned Remote has an Ignore echoes box for each Device it drives, in the Device's settings after the pin's choice, checked by default. Uncheck it when the Remote's receiver can't hear the Device's emitter, and repeated presses of the same button are sent right away instead of waiting about two seconds. Thanks @Orionox (#378).
+- A Remote's settings list the Devices it is pinned to, under Pinned devices, with the same choice and Ignore echoes box as the Device's settings, so a pin can be set from either end.
 
 ### Changed
 

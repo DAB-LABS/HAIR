@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Apagar",
     "devsettings.after_off_gone": "El comando elegido aquí ya no existe, así que HAIR vuelve a enviar Apagar.",
     "devsettings.relay_section_label": "Mandos anclados",
+    "devsettings.pinned_devices_label": "Dispositivos anclados",
     "devsettings.pin_remote_label": "Mando vinculado:",
     "devsettings.pin_mode_send": "Enviar cada pulsación",
     "devsettings.pin_mode_except_power": "Enviar cada pulsación salvo Encendido",

@@ -53,3 +53,24 @@ export function pinShowsIgnoreEchoes(mode: PinMode): boolean {
 export function pinModeShown(mode: PinMode, toggles: boolean): PinMode {
     return mode === "except_power" && !toggles ? "send" : mode;
 }
+
+/** What to write for one pin, from either end's settings dialog: only
+ *  what was changed in that dialog, so a dialog opened before the other
+ *  end saved never writes back the other end's old value. Null when
+ *  nothing changed. The menu's choice is read as shown (a Power it
+ *  can't leave out is every press). A Track only pin has no box, so
+ *  only a pin that sends can write it; the server reads a Track only
+ *  pin as checked. */
+export function pinWrite(
+    stored: { mode: PinMode; ignoreEchoes: boolean },
+    chosen: { mode: PinMode; ignoreEchoes: boolean },
+    toggles: boolean,
+): { mode?: PinMode; ignoreEchoes?: boolean } | null {
+    const mode = pinModeShown(chosen.mode, toggles);
+    const write: { mode?: PinMode; ignoreEchoes?: boolean } = {};
+    if (mode !== stored.mode) write.mode = mode;
+    if (pinShowsIgnoreEchoes(mode) && chosen.ignoreEchoes !== stored.ignoreEchoes) {
+        write.ignoreEchoes = chosen.ignoreEchoes;
+    }
+    return write.mode === undefined && write.ignoreEchoes === undefined ? null : write;
+}

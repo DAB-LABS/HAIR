@@ -61,14 +61,8 @@ import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
-import {
-    pinIgnoresEchoes,
-    pinModeChoices,
-    pinModeOf,
-    pinModeShown,
-    pinShowsIgnoreEchoes,
-    type PinMode,
-} from "./pin-mode.js";
+import { pinIgnoresEchoes, pinModeOf, pinWrite, type PinMode } from "./pin-mode.js";
+import { renderPinRow } from "./ir-pin-row.js";
 import type { HairApi } from "./api.js";
 import type {
     CoverDeviceClass,
@@ -376,15 +370,7 @@ export class IrDeviceSettingsDialog extends LitElement {
         }
         try {
             await this.api.updateDevice(this.device.id, patch);
-            const relayChanged = await this._savePinModes();
-            if (relayChanged) {
-                this.dispatchEvent(
-                    new CustomEvent("remote-pins-changed", {
-                        bubbles: true,
-                        composed: true,
-                    }),
-                );
-            }
+            await this._savePinModes();
             // Bare event, no detail -- matches the house convention
             // (ir-device-list.ts _onExpandedDeviceChanged): the
             // ancestor always does a full refetch on device-changed
@@ -401,8 +387,22 @@ export class IrDeviceSettingsDialog extends LitElement {
             this._error = (err as Error).message;
         } finally {
             this._busy = false;
+            // Every pin that was written is told, even when a later one
+            // failed, so the Remote cards don't show a stale pin.
+            if (this._pinsWritten) {
+                this._pinsWritten = false;
+                this.dispatchEvent(
+                    new CustomEvent("remote-pins-changed", {
+                        bubbles: true,
+                        composed: true,
+                    }),
+                );
+            }
         }
     }
+
+    /** Whether this save has written any pin yet. */
+    private _pinsWritten = false;
 
     /** Write each pin whose mode or Ignore echoes box changed; true
      * when any did. Runs after the device's own save, so a power toggle
@@ -413,15 +413,19 @@ export class IrDeviceSettingsDialog extends LitElement {
         for (const remote of this._pinningRemotes()) {
             const chosen = this._modes[remote.id];
             if (chosen === undefined) continue;
-            const mode = pinModeShown(chosen, toggles);
-            const before = pinModeOf(remote, this.device.id);
-            // A Track only pin has no box: the server reads it checked.
-            const ignore = pinShowsIgnoreEchoes(mode)
-                ? (this._ignoreEchoes[remote.id] ?? true)
-                : true;
-            const ignoredBefore = pinIgnoresEchoes(remote, this.device.id);
-            if (mode === before && ignore === ignoredBefore) continue;
-            await this.api.setPinMode(remote.id, this.device.id, mode, ignore);
+            const write = pinWrite(
+                {
+                    mode: pinModeOf(remote, this.device.id),
+                    ignoreEchoes: pinIgnoresEchoes(remote, this.device.id),
+                },
+                { mode: chosen, ignoreEchoes: this._ignoreEchoes[remote.id] ?? true },
+                toggles,
+            );
+            if (!write) continue;
+            await this.api.setPinMode(
+                remote.id, this.device.id, write.mode, write.ignoreEchoes,
+            );
+            this._pinsWritten = true;
             changed = true;
         }
         return changed;
@@ -713,70 +717,24 @@ export class IrDeviceSettingsDialog extends LitElement {
         </span>`;
     }
 
-    /** Pinned remotes (GH #294, GH #183): one row per Remote pinning
-     * this device, its name and one menu: send every press, send every
-     * press but Power (a toggle-power device only), or track only and
-     * send nothing. What the choice does is the menu's tooltip. After
-     * the menu, on a pin that sends, the Ignore echoes box (GH #378),
-     * checked by default, its hover line saying when to uncheck it. */
+    /** Pinned remotes (GH #294, GH #183, GH #378): one row per Remote
+     * pinning this device, the row the Remote's own settings show for
+     * the same pin (ir-pin-row.ts). */
     private _renderRelayRows() {
         const toggles = this._toggles();
-        const choices = pinModeChoices(toggles);
-        return this._pinningRemotes().map((remote) => {
-            const mode = pinModeShown(this._modes[remote.id] ?? "send", toggles);
-            return html`
-                <div class="rowc pin-row">
-                    <label class="lab pin-remote-name" for=${`pin-${remote.id}`}
-                        >${remote.name}</label
-                    >
-                    <span class="val">
-                        <span class="select-wrap">
-                            <select
-                                id=${`pin-${remote.id}`}
-                                title=${t(`devsettings.pin_mode_${mode}_desc`)}
-                                .value=${mode}
-                                @change=${(e: Event) =>
-                                    (this._modes = {
-                                        ...this._modes,
-                                        [remote.id]: (e.target as HTMLSelectElement)
-                                            .value as PinMode,
-                                    })}
-                                ?disabled=${this._busy}
-                            >
-                                ${choices.map(
-                                    (choice) => html`<option
-                                        value=${choice}
-                                        ?selected=${mode === choice}
-                                    >
-                                        ${t(`devsettings.pin_mode_${choice}`)}
-                                    </option>`,
-                                )}
-                            </select>
-                            <span class="select-chevron" aria-hidden="true"></span>
-                        </span>
-                        ${pinShowsIgnoreEchoes(mode)
-                            ? html`<label
-                                  class="tick pin-ignore-echoes"
-                                  title=${t("devsettings.pin_ignore_echoes_desc")}
-                              >
-                                  <input
-                                      type="checkbox"
-                                      .checked=${this._ignoreEchoes[remote.id] ?? true}
-                                      @change=${(e: Event) =>
-                                          (this._ignoreEchoes = {
-                                              ...this._ignoreEchoes,
-                                              [remote.id]: (e.target as HTMLInputElement)
-                                                  .checked,
-                                          })}
-                                      ?disabled=${this._busy}
-                                  />
-                                  <span class="now">${t("devsettings.pin_ignore_echoes")}</span>
-                              </label>`
-                            : ""}
-                    </span>
-                </div>
-            `;
-        });
+        return this._pinningRemotes().map((remote) =>
+            renderPinRow({
+                id: `pin-${remote.id}`,
+                name: remote.name,
+                mode: this._modes[remote.id] ?? "send",
+                ignoreEchoes: this._ignoreEchoes[remote.id] ?? true,
+                toggles,
+                busy: this._busy,
+                onMode: (mode) => (this._modes = { ...this._modes, [remote.id]: mode }),
+                onIgnoreEchoes: (ignore) =>
+                    (this._ignoreEchoes = { ...this._ignoreEchoes, [remote.id]: ignore }),
+            }),
+        );
     }
 
     /** The number of speeds, shared by the speed cycle and the Speed

@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Uit",
     "devsettings.after_off_gone": "De hier gekozen opdracht bestaat niet meer, dus HAIR stuurt opnieuw Uit.",
     "devsettings.relay_section_label": "Vastgezette afstandsbedieningen",
+    "devsettings.pinned_devices_label": "Vastgezette apparaten",
     "devsettings.pin_remote_label": "Gekoppelde afstandsbediening:",
     "devsettings.pin_mode_send": "Elke druk versturen",
     "devsettings.pin_mode_except_power": "Elke druk versturen behalve Aan/uit",

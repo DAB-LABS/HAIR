@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Off",
     "devsettings.after_off_gone": "The command picked here is gone, so HAIR sends Off again.",
     "devsettings.relay_section_label": "Pinned remotes",
+    "devsettings.pinned_devices_label": "Pinned devices",
     "devsettings.pin_remote_label": "Pinned remote:",
     "devsettings.pin_mode_send": "Send every press",
     "devsettings.pin_mode_except_power": "Send every press except Power",

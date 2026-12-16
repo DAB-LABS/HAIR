@@ -1355,6 +1355,7 @@
     "devsettings.after_off_default": "Выкл.",
     "devsettings.after_off_gone": "Выбранной здесь команды больше нет, поэтому HAIR снова отправляет «Выкл.».",
     "devsettings.relay_section_label": "Закреплённые пульты",
+    "devsettings.pinned_devices_label": "Закреплённые устройства",
     "devsettings.pin_remote_label": "Привязанный пульт:",
     "devsettings.pin_mode_send": "Отправлять каждое нажатие",
     "devsettings.pin_mode_except_power": "Отправлять каждое нажатие, кроме питания",

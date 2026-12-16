@@ -392,13 +392,13 @@ ever runs away, HAIR cuts that one pairing for a minute and writes a warning
 naming the Remote, the Device, and the command; the handset's triggers keep
 firing throughout.
 
-**Track only.** A pin's third choice, in the Device's settings beside **Send
-every press** and **Send every press except Power**. HAIR sends nothing and
-only moves the Device's state to match each press, for a device that hears the
-handset itself.
+**Track only.** A pin's third choice, in the Device's settings (or the
+Remote's, under **Pinned devices**) beside **Send every press** and **Send
+every press except Power**. HAIR sends nothing and only moves the Device's
+state to match each press, for a device that hears the handset itself.
 
 **Ignore echoes.** A box after a pin's choice in the Device's settings,
-checked by default. HAIR then ignores a button for about two seconds after
+or in the Remote's under **Pinned devices**, checked by default. HAIR then ignores a button for about two seconds after
 sending it, so the Remote cannot hear the send and repeat it. Unchecked, for a
 receiver that cannot hear the Device's emitter, a repeated press is sent at
 once. If the receiver hears the emitter after all, a press repeats by itself a

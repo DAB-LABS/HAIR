@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Desligar",
     "devsettings.after_off_gone": "O comando escolhido aqui não existe mais, então o HAIR envia Desligar de novo.",
     "devsettings.relay_section_label": "Controles fixados",
+    "devsettings.pinned_devices_label": "Dispositivos fixados",
     "devsettings.pin_remote_label": "Comando associado:",
     "devsettings.pin_mode_send": "Enviar cada toque",
     "devsettings.pin_mode_except_power": "Enviar cada toque exceto Ligar",
