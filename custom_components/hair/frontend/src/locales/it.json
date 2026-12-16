@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR invia al dispositivo le pressioni di questo telecomando. Usalo quando il dispositivo non sente il telecomando.",
     "devsettings.pin_mode_except_power_desc": "Il dispositivo sente da sé il tasto di accensione di questo telecomando. HAIR invia ogni altra pressione.",
     "devsettings.pin_mode_track_desc": "Il dispositivo sente da sé questo telecomando. HAIR aggiorna lo stato del dispositivo e non invia nulla.",
+    "devsettings.pin_ignore_echoes": "Ignora gli echi",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignora un tasto per circa due secondi dopo averlo inviato, così non sente il proprio invio e non lo ripete. Togli la spunta se il ricevitore del telecomando non sente l'emettitore di questo dispositivo.",
     "devsettings.room_sensors_label": "Sensori della stanza",
     "devsettings.power_toggles_row": "Un solo tasto di accensione",
     "devsettings.power_toggles_text": "lo accende e lo spegne",

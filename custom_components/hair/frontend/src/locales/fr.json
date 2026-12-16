@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR envoie à l'appareil les appuis de cette télécommande. Pour un appareil qui ne capte pas la télécommande.",
     "devsettings.pin_mode_except_power_desc": "L'appareil capte lui-même le bouton Marche de cette télécommande. HAIR envoie tous les autres appuis.",
     "devsettings.pin_mode_track_desc": "L'appareil capte lui-même cette télécommande. HAIR met à jour l'état de l'appareil et n'envoie rien.",
+    "devsettings.pin_ignore_echoes": "Ignorer les échos",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignore un bouton pendant environ deux secondes après l'avoir envoyé, pour ne pas entendre son propre envoi et le répéter. Décochez si le récepteur de la télécommande ne capte pas l'émetteur de cet appareil.",
     "devsettings.room_sensors_label": "Capteurs de la pièce",
     "devsettings.power_toggles_row": "Un seul bouton marche/arrêt",
     "devsettings.power_toggles_text": "l'allume et l'éteint",

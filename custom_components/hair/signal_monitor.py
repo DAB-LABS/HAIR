@@ -113,6 +113,7 @@ from .models import (
     is_rf,
     upgrade_rf_fields,
 )
+from .pin_echo import current_no_claim_on, may_claim
 from .press_cues import PressCue, PressCueTracker
 from .pronto_validator import normalized_pronto, validate_pronto
 from .protocol_decode import (
@@ -1474,6 +1475,9 @@ class SignalMonitor:
             "heard_future": heard_future,
             "claim_budget": max(1, math.ceil(plan.air_s / RF_BURST_HOLD_S)),
             "claims_left": {},
+            # A pin's relay with Ignore echoes unchecked (GH #378): the
+            # receivers this ticket may not claim on. None: any.
+            "no_claim_on": current_no_claim_on(),
             "garble_left": {},
             "emitters": emitter_ids,
             "armed_at": None,
@@ -1766,6 +1770,14 @@ class SignalMonitor:
             # the Mirror's heard_by stays complete.
             "claim_budget": claim_budget,
             "claims_left": {},
+            # IGNORE ECHOES UNCHECKED (GH #378). A pin's relay sent with
+            # its box unchecked carries its remote's receivers (or every
+            # receiver, for a remote with no scope), and this ticket is
+            # never claimed on them, by budget, guard or garble: the
+            # user says they cannot hear the emitter, so what they hear
+            # of this identity is the handset pressed again. None, for
+            # every other send: any receiver may claim, as before.
+            "no_claim_on": current_no_claim_on(),
             # The garbled-echo swallow's own per-receiver allowance,
             # the same size as the clean budget and spent separately.
             "garble_left": {},
@@ -1989,6 +2001,11 @@ class SignalMonitor:
             # from spending the echo's ticket.
             if exp.get("armed_at") is None:
                 continue
+            # Not on a receiver its pin said cannot hear the emitter
+            # (GH #378). Before the identity test, so neither the budget
+            # nor the guard below ever sees this ticket for it.
+            if not may_claim(exp.get("no_claim_on"), receiver_entity_id):
+                continue
             # A ticket claims only captures of its own medium. For radio
             # the identity below reduces to the exact fingerprint: radio
             # has no decoded or receiver-tolerant tier and its tickets
@@ -2150,6 +2167,12 @@ class SignalMonitor:
                     # either (Track 3a): the same reasoning as the
                     # clean-claim loop above.
                     if exp.get("armed_at") is None:
+                        continue
+                    # Nor on a receiver its pin said cannot hear the
+                    # emitter (GH #378).
+                    if not may_claim(
+                        exp.get("no_claim_on"), receiver_entity_id
+                    ):
                         continue
                     # ITS OWN ALLOWANCE, not the clean budget (QA on
                     # VM999, 2026-09-12). A garbled echo and a clean one
@@ -3048,7 +3071,7 @@ class SignalMonitor:
             if parsed is None:
                 return
             n = normalize(parsed)
-            if self._echo_recognized(n, ear):
+            if self._echo_recognized(n, ear, main=main):
                 manager.hold_ear_echo(ear)
                 return
             raw = n.raw_timings or parsed.raw_timings
@@ -3136,7 +3159,11 @@ class SignalMonitor:
         return False
 
     def _echo_recognized(
-        self, n: NormalizedSignal, receiver_entity_id: str | None
+        self,
+        n: NormalizedSignal,
+        receiver_entity_id: str | None,
+        *,
+        main: str | None = None,
     ) -> bool:
         """Would ``_match_echo`` claim this capture as HAIR's own send?
 
@@ -3148,10 +3175,18 @@ class SignalMonitor:
         heard-by, no Mirror row. Another integration's send window is not
         HAIR's code and does not count, and neither does the garbled-echo
         swallow: a mangled capture answers by the other look-ups.
+
+        ``main``, for a hold ear's frame: the receiver the ear hears for.
+        A pin's no-claim list (GH #378) names receivers, never their
+        ears, so an ear answers as its receiver would.
         """
         now = monotonic()
         for exp in self._echo_expectations:
             if now > exp["expires"] or exp.get("armed_at") is None:
+                continue
+            if not may_claim(
+                exp.get("no_claim_on"), main or receiver_entity_id
+            ):
                 continue
             if (exp.get("medium") or "ir") != n.medium:
                 continue

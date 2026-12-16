@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR sends this remote's presses to the device. Use this when the device can't hear the remote.",
     "devsettings.pin_mode_except_power_desc": "The device hears its Power button from this remote itself. HAIR sends every other press.",
     "devsettings.pin_mode_track_desc": "The device hears this remote itself. HAIR updates the device's state and sends nothing.",
+    "devsettings.pin_ignore_echoes": "Ignore echoes",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignores a button for about two seconds after sending it, so it can't hear its own send and repeat it. Uncheck this if the remote's receiver can't hear this device's emitter.",
     "devsettings.room_sensors_label": "Room sensors",
     "devsettings.power_toggles_row": "One Power button",
     "devsettings.power_toggles_text": "turns it on and off",

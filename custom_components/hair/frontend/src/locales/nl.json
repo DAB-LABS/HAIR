@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR stuurt de drukken van deze afstandsbediening naar het apparaat. Voor een apparaat dat de afstandsbediening niet hoort.",
     "devsettings.pin_mode_except_power_desc": "Het apparaat hoort de aan/uit-knop van deze afstandsbediening zelf. HAIR stuurt elke andere druk.",
     "devsettings.pin_mode_track_desc": "Het apparaat hoort deze afstandsbediening zelf. HAIR werkt de stand van het apparaat bij en stuurt niets.",
+    "devsettings.pin_ignore_echoes": "Echo's negeren",
+    "devsettings.pin_ignore_echoes_desc": "HAIR negeert een knop ongeveer twee seconden nadat het die heeft verzonden, zodat het zijn eigen verzending niet hoort en herhaalt. Vink dit uit als de ontvanger van de afstandsbediening de zender van dit apparaat niet kan horen.",
     "devsettings.room_sensors_label": "Kamersensoren",
     "devsettings.power_toggles_row": "Eén aan/uit-knop",
     "devsettings.power_toggles_text": "zet hem aan en uit",

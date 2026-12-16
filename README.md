@@ -313,6 +313,8 @@ A trigger created from a Sniffer or Clipper row reacts to a raw signal without n
 
 Each pin has a choice in the Device's settings, under **Pinned remotes**. **Send every press** is for a device that can't hear the handset. **Send every press except Power** is for a device whose Power is one button and which hears that button itself, so a second press doesn't turn it back. **Track only, send nothing** is for a device in the same room as its handset: it hears every press itself, so HAIR sends nothing and only moves the device's state to match. Tracking counts the presses HAIR hears, so if the receiver misses one that the device caught, the state is one step behind until the next press, or until a power sensor puts the power right.
 
+After the choice, a pin that sends has an **Ignore echoes** box, checked by default. HAIR ignores a button for about two seconds after sending it, so a receiver that hears the Device's emitter cannot pick up the send and start it again. The price is that pressing the same button again inside those two seconds does nothing. Uncheck it when the Remote's receiver cannot hear the Device's emitter, for example a receiver in the room and a blaster closed in a cabinet: every press is then sent, however fast you tap, which is what a volume button needs. If the receiver does hear the emitter after all, a press repeats by itself a few times before HAIR stops it, and HAIR logs a warning that names the box. With the box unchecked, a button held for more than a minute is also stopped, and the pin rests for a minute.
+
 <!-- screenshot: Remote PIN row, Device PINNED row -->
 
 <p align="center"><img src="images/screenshots/trigger-dialog.png" alt="Create Trigger dialog with S/L diamond pattern and min hits setting" width="420"></p>

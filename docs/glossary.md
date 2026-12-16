@@ -397,6 +397,15 @@ every press** and **Send every press except Power**. HAIR sends nothing and
 only moves the Device's state to match each press, for a device that hears the
 handset itself.
 
+**Ignore echoes.** A box after a pin's choice in the Device's settings,
+checked by default. HAIR then ignores a button for about two seconds after
+sending it, so the Remote cannot hear the send and repeat it. Unchecked, for a
+receiver that cannot hear the Device's emitter, a repeated press is sent at
+once. If the receiver hears the emitter after all, a press repeats by itself a
+few times before HAIR stops it, and a warning says to check the box again.
+Unchecked, a button held for more than a minute is stopped too, and the pin
+rests for a minute.
+
 **Echo.** Home Assistant hearing its own transmissions. If your house has both
 a blaster and a transceiver, your receivers hear what your emitters send. HAIR
 identifies these, routes them to the Mirror, and never lets them fire

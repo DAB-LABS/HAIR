@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "O HAIR envia ao dispositivo os toques deste comando. Use quando o dispositivo não ouve o comando.",
     "devsettings.pin_mode_except_power_desc": "O dispositivo ouve sozinho o botão Ligar deste comando. O HAIR envia todos os outros toques.",
     "devsettings.pin_mode_track_desc": "O dispositivo ouve este comando sozinho. O HAIR atualiza o estado do dispositivo e não envia nada.",
+    "devsettings.pin_ignore_echoes": "Ignorar ecos",
+    "devsettings.pin_ignore_echoes_desc": "O HAIR ignora um botão durante cerca de dois segundos depois de o enviar, para não ouvir o seu próprio envio e repeti-lo. Desmarque se o receptor do comando não ouvir o emissor deste dispositivo.",
     "devsettings.room_sensors_label": "Sensores do ambiente",
     "devsettings.power_toggles_row": "Um só botão de energia",
     "devsettings.power_toggles_text": "liga e desliga",

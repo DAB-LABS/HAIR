@@ -562,6 +562,28 @@ PINNED_ECHO_GUARD_S = 1.0
 PINNED_LOOP_WINDOW_S = 20.0
 PINNED_LOOP_MAX_SENDS = 20
 PINNED_LOOP_COOLDOWN_S = 60.0
+# A PIN WITH IGNORE ECHOES UNCHECKED (GH #378). Its remote's receivers
+# no longer swallow its relays' echoes, so a tapped or held button
+# relays two or three times a second, and only a loop's reliance on its
+# own relays tells it apart (pin_retransmit's docstring): after
+# PINNED_PROBE_AFTER relays in a chain, fires are held back until the
+# last send has been off the air for PINNED_PROBE_MARGIN_S, and a fire
+# within PINNED_PROBE_S after that proves a hand (PINNED_PROBE_S after a
+# send leaves the air also ends a chain). PINNED_SILENT_PROBES_WARN
+# probes that hear none, each within PINNED_SILENT_PROBES_DECAY_S of the
+# last, warn. Under the probe, a chain is cut after PINNED_CHAIN_MAX_S,
+# and the rate backstop for such a pin is its own, above the ~180 sends
+# a held button makes in a minute (a fire every 0.33 s), so a hold runs
+# the full minute and the backstop only meets a loop faster than a hand.
+# Bench-tuned.
+PINNED_PROBE_AFTER = 8
+PINNED_PROBE_MARGIN_S = 0.5
+PINNED_PROBE_S = 1.5
+PINNED_SILENT_PROBES_WARN = 3
+PINNED_SILENT_PROBES_DECAY_S = 600.0
+PINNED_CHAIN_MAX_S = 60.0
+PINNED_LOOP_WINDOW_ECHOES_HEARD_S = 60.0
+PINNED_LOOP_MAX_SENDS_ECHOES_HEARD = 200
 
 # What a pinned remote does with a press it hears, per pinned device
 # (GH #294; GH #183 for except Power). Stored as two lists on the remote

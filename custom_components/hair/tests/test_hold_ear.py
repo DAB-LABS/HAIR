@@ -746,6 +746,19 @@ class TestTheCapturePath:
             manager.on_hold_ear_frame.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_the_echo_question_names_its_main_receiver(self):
+        """A pin's Ignore echoes box (GH #378) lists receivers, never
+        their hold receivers, so the read-only claim is asked as MAIN."""
+        with _bench() as (hass, _registry):
+            store = await _loaded_store(hass)
+            he.set_hold_for(hass, HOLD, MAIN, store)
+            monitor = _monitor(hass)
+            with patch.object(monitor, "_echo_recognized", return_value=False) as echo:
+                monitor._on_received_signal(_signal(NEC), HOLD)
+            assert echo.call_args.args[1] == HOLD
+            assert echo.call_args.kwargs["main"] == MAIN
+
+    @pytest.mark.asyncio
     async def test_a_hold_timing_error_never_reaches_home_assistant(self):
         with _bench() as (hass, _registry):
             store = await _loaded_store(hass)

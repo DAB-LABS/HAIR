@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR はこのリモコンの押下をデバイスに送信します。デバイスがリモコンを受信できないときに使います。",
     "devsettings.pin_mode_except_power_desc": "デバイスはこのリモコンの電源ボタンを自分で受信します。HAIR はそれ以外の押下を送信します。",
     "devsettings.pin_mode_track_desc": "デバイスはこのリモコンを自分で受信します。HAIR はデバイスの状態を更新し、何も送信しません。",
+    "devsettings.pin_ignore_echoes": "エコーを無視",
+    "devsettings.pin_ignore_echoes_desc": "HAIR は送信したボタンを約 2 秒間無視し、自分の送信を受信して繰り返さないようにします。リモコンのレシーバーがこのデバイスのエミッターを受信できない場合はチェックを外してください。",
     "devsettings.room_sensors_label": "室内センサー",
     "devsettings.power_toggles_row": "電源ボタンは一つ",
     "devsettings.power_toggles_text": "これでオンとオフを切り替え",
