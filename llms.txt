@@ -579,7 +579,9 @@ Key components:
   the Remote, Device and command if a pairing ever does run away,
   leaving the Remote's triggers firing throughout.
   Each pin has a mode (since 1.4.0): send every press, send every press
-  except Power, or track only. Track only sends nothing and moves the
+  except Power, or track only, set from the Device's settings (Pinned
+  remotes) or the Remote's (Pinned devices), one row rendered the same
+  at both ends (ir-pin-row.ts). Track only sends nothing and moves the
   Device's state through the same mapping, for a device that hears the
   handset itself.
   A pin that sends has an Ignore echoes box, checked by default: a

@@ -1876,11 +1876,12 @@ export class HairApi {
      *  "send" every press, "except_power" (a toggle-power device only),
      *  or "track", sending nothing. ``ignoreEchoes`` (GH #378), when
      *  given, checks or unchecks the pin's Ignore echoes box; a Track
-     *  only pin always reads checked. */
+     *  only pin always reads checked. Either may be left out, and is
+     *  then left as stored. */
     setPinMode(
         remoteId: string,
         deviceId: string,
-        mode: PinMode,
+        mode?: PinMode,
         ignoreEchoes?: boolean,
     ): Promise<{
         follow_only_device_ids: string[];
@@ -1891,7 +1892,7 @@ export class HairApi {
             type: "hair/trigger-remote/pin-mode",
             remote_id: remoteId,
             device_id: deviceId,
-            mode,
+            ...(mode === undefined ? {} : { mode }),
             ...(ignoreEchoes === undefined ? {} : { ignore_echoes: ignoreEchoes }),
         });
     }

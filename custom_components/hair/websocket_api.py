@@ -6234,8 +6234,10 @@ async def ws_unpin_trigger_remote_device(
     vol.Required("type"): f"{WS_PREFIX}/trigger-remote/pin-mode",
     vol.Required("remote_id"): str,
     vol.Required("device_id"): str,
-    vol.Required("mode"): vol.In(PIN_MODES),
-    # The pin's Ignore echoes box (GH #378). Omitted leaves it as it is.
+    # Each is optional, and left as stored when omitted, so a settings
+    # dialog writes only what was changed in it (GH #378 follow-up).
+    vol.Optional("mode"): vol.In(PIN_MODES),
+    # The pin's Ignore echoes box (GH #378).
     vol.Optional("ignore_echoes"): bool,
 })
 @websocket_api.async_response
@@ -6256,6 +6258,10 @@ async def ws_set_pin_mode(
     ``ignore_echoes`` (GH #378), when given, checks or unchecks the pin's
     Ignore echoes box. A Track only pin sends nothing and has no box: it
     always reads checked, whatever is asked.
+
+    Either may be omitted and is then left as stored, so a dialog opened
+    before the other end of the pin saved writes back only what changed
+    in it.
     """
     data = _get_first_entry_data(hass)
     if data is None:
@@ -6272,7 +6278,7 @@ async def ws_set_pin_mode(
             msg["id"], "not_found", "That device is not pinned to this remote"
         )
         return
-    mode = msg["mode"]
+    mode = msg.get("mode")
     if mode == PIN_MODE_EXCEPT_POWER:
         from .send_follow import device_toggles_power
 
@@ -6283,8 +6289,8 @@ async def ws_set_pin_mode(
                 "That device has no one-button power to leave out",
             )
             return
-    changed = remote.set_pin_mode(device_id, mode)
-    if "ignore_echoes" in msg and mode != PIN_MODE_TRACK:
+    changed = mode is not None and remote.set_pin_mode(device_id, mode)
+    if "ignore_echoes" in msg and remote.pin_mode(device_id) != PIN_MODE_TRACK:
         changed = remote.set_ignore_echoes(
             device_id, msg["ignore_echoes"]
         ) or changed

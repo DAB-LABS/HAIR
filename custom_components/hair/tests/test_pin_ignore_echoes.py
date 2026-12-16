@@ -185,6 +185,46 @@ class TestTheDoor:
         store.async_save.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_the_box_alone_leaves_the_mode(self, fake_hass):
+        """A dialog writes only what changed in it (GH #378 follow-up):
+        no mode, and the stored mode stays."""
+        from custom_components.hair.websocket_api import ws_set_pin_mode
+
+        remote = TriggerRemote(id="tr1", name="Handset", pinned_device_ids=["dev1"])
+        remote.set_pin_mode("dev1", "except_power")
+        store, conn = _ws(fake_hass, remote, _flat_device({"power_toggle": "Power"}))
+        msg = _msg(ignore_echoes=False)
+        del msg["mode"]
+        await ws_set_pin_mode(fake_hass, conn, msg)
+        assert remote.pin_mode("dev1") == "except_power"
+        assert remote.echoes_heard_device_ids == ["dev1"]
+        assert store.async_save.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_the_mode_alone_leaves_the_box(self, fake_hass):
+        from custom_components.hair.websocket_api import ws_set_pin_mode
+
+        remote = TriggerRemote(id="tr1", name="Handset", pinned_device_ids=["dev1"],
+                               echoes_heard_device_ids=["dev1"])
+        _store, conn = _ws(fake_hass, remote, _flat_device({"power_toggle": "Power"}))
+        await ws_set_pin_mode(fake_hass, conn, _msg(mode="except_power"))
+        assert remote.pin_mode("dev1") == "except_power"
+        assert remote.echoes_heard_device_ids == ["dev1"]
+
+    @pytest.mark.asyncio
+    async def test_the_box_alone_on_a_track_only_pin_stays_checked(self, fake_hass):
+        from custom_components.hair.websocket_api import ws_set_pin_mode
+
+        remote = TriggerRemote(id="tr1", name="Handset", pinned_device_ids=["dev1"])
+        remote.set_pin_mode("dev1", "track")
+        store, conn = _ws(fake_hass, remote, _flat_device({"turn_on": "Power"}))
+        msg = _msg(ignore_echoes=False)
+        del msg["mode"]
+        await ws_set_pin_mode(fake_hass, conn, msg)
+        assert remote.echoes_heard_device_ids == []
+        store.async_save.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_a_track_only_pin_always_reads_checked(self, fake_hass):
         from custom_components.hair.websocket_api import ws_set_pin_mode
 

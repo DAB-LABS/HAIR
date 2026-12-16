@@ -88,14 +88,17 @@ class TestTheRemotesDialog:
         assert '<section class="group-power" ?hidden=${!this._hasPower}>' in text
         assert "?hidden=${!this._hasPower}" in text
 
-    def test_save_comes_with_the_power_or_the_cover_group(self):
+    def test_save_comes_with_the_power_the_cover_or_the_pins_group(self):
         text = _read(REMOTE)
         footer = text[text.index('<div class="dialog-actions">'):]
         footer = footer[: footer.index("</ha-dialog>")]
         assert footer.index("${this._saves") < footer.index('class="action-btn save-btn"')
         assert "?disabled=${this._busy || !!problem}" in footer
         saves = text[text.index("private get _saves()"):]
-        assert "return this._hasPower || this._hasCover;" in saves[: saves.index("}")]
+        # The Pinned devices group (GH #378 follow-up) saves too.
+        assert "return this._hasPower || this._hasCover || this._hasPins;" in saves[
+            : saves.index("}")
+        ]
 
     def test_its_words_are_the_remotes(self):
         assert "                                  forRemote\n" in _read(REMOTE)

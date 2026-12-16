@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "關機",
     "devsettings.after_off_gone": "這裡選擇的指令已不存在，因此 HAIR 會再次發送關機。",
     "devsettings.relay_section_label": "綁定的遙控器",
+    "devsettings.pinned_devices_label": "綁定的裝置",
     "devsettings.pin_remote_label": "綁定的遙控器：",
     "devsettings.pin_mode_send": "發送每一個按鍵指令",
     "devsettings.pin_mode_except_power": "發送電源以外的每一個按鍵指令",

@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Aus",
     "devsettings.after_off_gone": "Der hier gewählte Befehl existiert nicht mehr, daher sendet HAIR erneut Aus.",
     "devsettings.relay_section_label": "Angeheftete Fernbedienungen",
+    "devsettings.pinned_devices_label": "Angeheftete Geräte",
     "devsettings.pin_remote_label": "Gekoppelte Fernbedienung:",
     "devsettings.pin_mode_send": "Jeden Tastendruck senden",
     "devsettings.pin_mode_except_power": "Jeden Tastendruck außer Power senden",

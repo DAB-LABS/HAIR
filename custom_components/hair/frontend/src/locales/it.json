@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Spegni",
     "devsettings.after_off_gone": "Il comando scelto qui non esiste più, quindi HAIR invia di nuovo Spegni.",
     "devsettings.relay_section_label": "Telecomandi bloccati",
+    "devsettings.pinned_devices_label": "Dispositivi bloccati",
     "devsettings.pin_remote_label": "Telecomando abbinato:",
     "devsettings.pin_mode_send": "Invia ogni pressione",
     "devsettings.pin_mode_except_power": "Invia ogni pressione tranne Accensione",

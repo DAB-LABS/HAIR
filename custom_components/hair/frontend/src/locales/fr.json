@@ -1258,6 +1258,7 @@
     "devsettings.after_off_default": "Arrêt",
     "devsettings.after_off_gone": "La commande choisie ici n'existe plus, HAIR renvoie donc Arrêt.",
     "devsettings.relay_section_label": "Télécommandes épinglées",
+    "devsettings.pinned_devices_label": "Appareils épinglés",
     "devsettings.pin_remote_label": "Télécommande associée :",
     "devsettings.pin_mode_send": "Envoyer chaque appui",
     "devsettings.pin_mode_except_power": "Envoyer chaque appui sauf Marche",

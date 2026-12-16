@@ -1354,6 +1354,7 @@
     "devsettings.after_off_default": "Wyłącz",
     "devsettings.after_off_gone": "Wybrane tu polecenie już nie istnieje, więc HAIR wysyła ponownie Wyłącz.",
     "devsettings.relay_section_label": "Przypięte piloty",
+    "devsettings.pinned_devices_label": "Przypięte urządzenia",
     "devsettings.pin_remote_label": "Przypięty pilot:",
     "devsettings.pin_mode_send": "Wysyłaj każde naciśnięcie",
     "devsettings.pin_mode_except_power": "Wysyłaj każde naciśnięcie oprócz zasilania",
