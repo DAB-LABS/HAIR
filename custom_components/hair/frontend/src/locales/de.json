@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR sendet die Tastendrücke dieser Fernbedienung an das Gerät. Für ein Gerät, das die Fernbedienung nicht hören kann.",
     "devsettings.pin_mode_except_power_desc": "Das Gerät hört die Power-Taste dieser Fernbedienung selbst. HAIR sendet jeden anderen Tastendruck.",
     "devsettings.pin_mode_track_desc": "Das Gerät hört diese Fernbedienung selbst. HAIR aktualisiert den Zustand des Geräts und sendet nichts.",
+    "devsettings.pin_ignore_echoes": "Echos ignorieren",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignoriert eine Taste etwa zwei Sekunden lang, nachdem es sie gesendet hat, damit es den eigenen Sendevorgang nicht hört und wiederholt. Deaktivieren, wenn der Empfänger der Fernbedienung den Sender dieses Geräts nicht hören kann.",
     "devsettings.room_sensors_label": "Raumsensoren",
     "devsettings.power_toggles_row": "Eine Ein/Aus-Taste",
     "devsettings.power_toggles_text": "schaltet ein und aus",

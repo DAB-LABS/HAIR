@@ -34,6 +34,7 @@ from .const import (
     MEDIUM_RF,
     MIRROR_DEVICE_FP,
     PIN_MODE_EXCEPT_POWER,
+    PIN_MODE_TRACK,
     PIN_MODES,
     RF_PROTOCOL,
     RF_ROLLING_SEED,
@@ -5456,6 +5457,8 @@ async def ws_list_trigger_remotes(
             "follow_only_device_ids": list(remote.follow_only_device_ids),
             # The same for Track only (GH #294).
             "track_only_device_ids": list(remote.track_only_device_ids),
+            # And for Ignore echoes unchecked (GH #378).
+            "echoes_heard_device_ids": list(remote.echoes_heard_device_ids),
             "matrix": matrix_summary_block,
             # The ids in its scope Home Assistant no longer has, so the
             # card can show them as gone (receiver_scope.py).
@@ -6232,6 +6235,8 @@ async def ws_unpin_trigger_remote_device(
     vol.Required("remote_id"): str,
     vol.Required("device_id"): str,
     vol.Required("mode"): vol.In(PIN_MODES),
+    # The pin's Ignore echoes box (GH #378). Omitted leaves it as it is.
+    vol.Optional("ignore_echoes"): bool,
 })
 @websocket_api.async_response
 async def ws_set_pin_mode(
@@ -6247,6 +6252,10 @@ async def ws_set_pin_mode(
     refused on a device without one. ``track``: nothing is sent and the
     device's entity follows every press (GH #294), for a device that
     hears the remote itself. Both stored lists are written together.
+
+    ``ignore_echoes`` (GH #378), when given, checks or unchecks the pin's
+    Ignore echoes box. A Track only pin sends nothing and has no box: it
+    always reads checked, whatever is asked.
     """
     data = _get_first_entry_data(hass)
     if data is None:
@@ -6274,7 +6283,12 @@ async def ws_set_pin_mode(
                 "That device has no one-button power to leave out",
             )
             return
-    if remote.set_pin_mode(device_id, mode):
+    changed = remote.set_pin_mode(device_id, mode)
+    if "ignore_echoes" in msg and mode != PIN_MODE_TRACK:
+        changed = remote.set_ignore_echoes(
+            device_id, msg["ignore_echoes"]
+        ) or changed
+    if changed:
         from datetime import UTC, datetime
 
         remote.updated_at = datetime.now(UTC).isoformat()
@@ -6283,6 +6297,7 @@ async def ws_set_pin_mode(
     connection.send_result(msg["id"], {
         "follow_only_device_ids": list(remote.follow_only_device_ids),
         "track_only_device_ids": list(remote.track_only_device_ids),
+        "echoes_heard_device_ids": list(remote.echoes_heard_device_ids),
     })
 
 

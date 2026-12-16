@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR 會把這個遙控器的按鍵指令發送給裝置。適用於裝置聽不到這個遙控器的情況。",
     "devsettings.pin_mode_except_power_desc": "裝置自己會聽到這個遙控器的電源按鈕，HAIR 會發送其他所有按鍵指令。",
     "devsettings.pin_mode_track_desc": "裝置自己會聽到這個遙控器。HAIR 只更新裝置的狀態，不發送任何東西。",
+    "devsettings.pin_ignore_echoes": "忽略回音",
+    "devsettings.pin_ignore_echoes_desc": "HAIR 發送按鍵後約兩秒內會忽略同一個按鍵，以免聽到自己的發送而重複發送。如果遙控器的接收器聽不到這個裝置的發射器，請取消勾選。",
     "devsettings.room_sensors_label": "Room sensors",
     "devsettings.power_toggles_row": "One Power button",
     "devsettings.power_toggles_text": "turns it on and off",

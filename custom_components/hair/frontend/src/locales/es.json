@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR envía al dispositivo las pulsaciones de este mando. Úsalo cuando el dispositivo no oye el mando.",
     "devsettings.pin_mode_except_power_desc": "El dispositivo oye por sí mismo el botón de encendido de este mando. HAIR envía todas las demás pulsaciones.",
     "devsettings.pin_mode_track_desc": "El dispositivo oye este mando por sí mismo. HAIR actualiza el estado del dispositivo y no envía nada.",
+    "devsettings.pin_ignore_echoes": "Ignorar ecos",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignora un botón durante unos dos segundos después de enviarlo, para no oír su propio envío y repetirlo. Desmárcalo si el receptor del mando no oye el emisor de este dispositivo.",
     "devsettings.room_sensors_label": "Sensores de la habitación",
     "devsettings.power_toggles_row": "Un solo botón de encendido",
     "devsettings.power_toggles_text": "lo enciende y lo apaga",

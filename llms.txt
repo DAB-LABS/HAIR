@@ -582,6 +582,24 @@ Key components:
   except Power, or track only. Track only sends nothing and moves the
   Device's state through the same mapping, for a device that hears the
   handset itself.
+  A pin that sends has an Ignore echoes box, checked by default: a
+  relay's echo ticket and post-send guard then swallow every capture of
+  the relayed button for about two seconds, so a repeated press inside
+  that time is dropped. Unchecked (stored per pin as
+  echoes_heard_device_ids on the Remote), the relay is never claimed as
+  an echo on the Remote's own receivers (every receiver when the Remote
+  has no scope), so repeated presses relay at once. Such a pin is
+  probed instead: after 8 relays in a chain (each fire within 1.5 s of
+  the previous send leaving the air, the device's planned air counted
+  past an early ack) the next fires are held back until the last send
+  has been off the air for 0.5 s, and a fire within 1.5 s after that
+  proves a hand (it and the held press are sent, and the chain is not
+  probed again). A loop lives on its own relays, so it stops there;
+  three silent probes in a row within 10 minutes log a warning. Under
+  the probe, a chain is cut after 60 s whoever drives it, and the rate
+  backstop is 200 sends per 60 s instead of 20 per 20 s, above the
+  ~180 a held button sends in a minute, so a hold is cut by the chain
+  limit and reported as a held button.
 - Device Manager: lets users create profiles for IR-controlled devices (TVs, ACs,
   fans, lights, switches, screens, generic) with assigned IR emitters and learned
   commands. Assigning a sniffed or pasted signal copies it into the device as a

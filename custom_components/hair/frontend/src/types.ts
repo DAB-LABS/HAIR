@@ -927,6 +927,10 @@ export interface TriggerRemoteInfo {
     // Track only (GH #294): pinned devices sent nothing; their state
     // follows every press. Wins over the list above.
     track_only_device_ids?: string[];
+    // Ignore echoes unchecked (GH #378): pinned devices whose relays
+    // are not claimed as echoes on this remote's receivers. Absent from
+    // the list = the box is checked, as on every pin before it.
+    echoes_heard_device_ids?: string[];
     pin_map: Record<string, PinMapEntry[]>;
     // Where this remote came from. Both are backend fields the payload
     // has always carried; they are declared here as of signpost 4,

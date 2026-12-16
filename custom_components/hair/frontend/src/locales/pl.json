@@ -1361,6 +1361,8 @@
     "devsettings.pin_mode_send_desc": "HAIR wysyła naciśnięcia tego pilota do urządzenia. Gdy urządzenie nie słyszy pilota.",
     "devsettings.pin_mode_except_power_desc": "Urządzenie samo słyszy przycisk zasilania tego pilota. HAIR wysyła każde inne naciśnięcie.",
     "devsettings.pin_mode_track_desc": "Urządzenie samo słyszy ten pilot. HAIR aktualizuje stan urządzenia i nic nie wysyła.",
+    "devsettings.pin_ignore_echoes": "Ignoruj echa",
+    "devsettings.pin_ignore_echoes_desc": "HAIR ignoruje przycisk przez około dwie sekundy po jego wysłaniu, aby nie usłyszeć własnej wysyłki i jej nie powtórzyć. Odznacz, jeśli odbiornik pilota nie słyszy nadajnika tego urządzenia.",
     "devsettings.room_sensors_label": "Czujniki pomieszczenia",
     "devsettings.power_toggles_row": "Jeden przycisk zasilania",
     "devsettings.power_toggles_text": "włącza i wyłącza",

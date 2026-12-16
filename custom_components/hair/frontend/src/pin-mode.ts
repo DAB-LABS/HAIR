@@ -31,6 +31,22 @@ export function pinModeChoices(toggles: boolean): PinMode[] {
     return toggles ? ["send", "except_power", "track"] : ["send", "track"];
 }
 
+/** A pin's Ignore echoes box (GH #378): checked unless the remote lists
+ *  the device as one whose echoes it hears. A Track only pin sends
+ *  nothing and has no box. */
+export function pinIgnoresEchoes(
+    remote: { echoes_heard_device_ids?: string[] },
+    deviceId: string,
+): boolean {
+    return !(remote.echoes_heard_device_ids ?? []).includes(deviceId);
+}
+
+/** Whether a pin in this mode shows the Ignore echoes box: every mode
+ *  that sends something. */
+export function pinShowsIgnoreEchoes(mode: PinMode): boolean {
+    return mode !== "track";
+}
+
 /** The mode the menu shows: "except_power" reads as "send" on a device
  *  that doesn't toggle (unticked in this dialog, say), since leaving out
  *  a Power button it doesn't have changes nothing. */

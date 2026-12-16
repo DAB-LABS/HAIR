@@ -1265,6 +1265,8 @@
     "devsettings.pin_mode_send_desc": "HAIR 会把此遥控器的按键发送给设备。适用于设备收不到遥控器信号时。",
     "devsettings.pin_mode_except_power_desc": "设备自己能收到此遥控器的电源键。HAIR 发送其他每次按键。",
     "devsettings.pin_mode_track_desc": "设备自己能收到此遥控器。HAIR 更新设备状态，不发送任何内容。",
+    "devsettings.pin_ignore_echoes": "忽略回声",
+    "devsettings.pin_ignore_echoes_desc": "HAIR 发送按键后约两秒内会忽略同一个按键，以免收到自己的发送而重复发送。如果遥控器的接收器收不到此设备的发射器信号，请取消勾选。",
     "devsettings.room_sensors_label": "房间传感器",
     "devsettings.power_toggles_row": "单一电源键",
     "devsettings.power_toggles_text": "一键开关",

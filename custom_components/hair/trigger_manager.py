@@ -135,7 +135,11 @@ class TriggerManager:
         # TriggerManager on its command-edit path).
         self._device_manager = device_manager
         self._retransmit: RetransmitDispatcher | None = (
-            RetransmitDispatcher(hass, self._send_bound_command)
+            RetransmitDispatcher(
+                hass, self._send_bound_command,
+                echoes_heard=self._pin_hears_echoes,
+                air_left=self._pin_air_left,
+            )
             if device_manager is not None
             else None
         )
@@ -999,8 +1003,25 @@ class TriggerManager:
         )
         return self._retransmit.dispatch(target, label)
 
+    def _pin_hears_echoes(self, target: Target) -> bool:
+        """Is this target's pin one with Ignore echoes unchecked (GH #378)?
+        A follow sends nothing, so it never is."""
+        remote_id, device_id, command_id = target
+        if command_id.startswith(FOLLOW_TARGET_PREFIX):
+            return False
+        remote = self._store.get_trigger_remote(remote_id)
+        return remote is not None and not remote.ignores_echoes(device_id)
+
+    def _pin_air_left(self, target: Target) -> float:
+        """How long the target's device still has on the air, read as a
+        relay's send returns (GH #378): an emitter can ack before a
+        bundled burst has played."""
+        air_left = getattr(self._device_manager, "air_left_s", None)
+        left = air_left(target[1]) if callable(air_left) else 0.0
+        return float(left) if isinstance(left, int | float) else 0.0
+
     async def _send_bound_command(
-        self, device_id: str, command_id: str
+        self, device_id: str, command_id: str, remote_id: str | None = None
     ) -> None:
         """Send one bound target the device's own way.
 
@@ -1017,7 +1038,28 @@ class TriggerManager:
         listener, which owns both lattices, and comes back through the
         same broadcast path -- one dispatcher, one coalescer, one loop
         breaker for both kinds of retransmit.
+
+        A pin with Ignore echoes unchecked (GH #378) sends with its
+        remote's receivers marked (``pin_echo``), so the echo ticket the
+        send mints is not claimed on them and the next press of the same
+        button reaches the remote at once.
         """
+        remote = (
+            self._store.get_trigger_remote(remote_id)
+            if remote_id is not None else None
+        )
+        if remote is not None and not remote.ignores_echoes(device_id):
+            from .pin_echo import no_claim_on_for, relaying_with_echoes_heard
+
+            with relaying_with_echoes_heard(
+                no_claim_on_for(remote.receiver_scope)
+            ):
+                await self._send_bound(device_id, command_id)
+            return
+        await self._send_bound(device_id, command_id)
+
+    async def _send_bound(self, device_id: str, command_id: str) -> None:
+        """``_send_bound_command``'s send, by the target's kind."""
         follow = command_id.startswith(FOLLOW_TARGET_PREFIX)
         if follow:
             # Followed, not sent (GH #183): the press is announced to

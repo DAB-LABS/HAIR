@@ -61,7 +61,14 @@ import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
-import { pinModeChoices, pinModeOf, pinModeShown, type PinMode } from "./pin-mode.js";
+import {
+    pinIgnoresEchoes,
+    pinModeChoices,
+    pinModeOf,
+    pinModeShown,
+    pinShowsIgnoreEchoes,
+    type PinMode,
+} from "./pin-mode.js";
 import type { HairApi } from "./api.js";
 import type {
     CoverDeviceClass,
@@ -182,6 +189,8 @@ export class IrDeviceSettingsDialog extends LitElement {
     @state() private _afterOffCommand = "";
     @state() private _afterOffGapMs = AFTER_OFF_GAP_DEFAULT_MS;
     @state() private _modes: Record<string, PinMode> = {};
+    // Each pin's Ignore echoes box (GH #378), by remote id.
+    @state() private _ignoreEchoes: Record<string, boolean> = {};
     @state() private _busy = false;
     @state() private _error: string | null = null;
 
@@ -201,6 +210,9 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._afterOffGapMs = afterOff?.after_off_gap_ms ?? AFTER_OFF_GAP_DEFAULT_MS;
         this._modes = Object.fromEntries(
             this._pinningRemotes().map((r) => [r.id, pinModeOf(r, this.device.id)]),
+        );
+        this._ignoreEchoes = Object.fromEntries(
+            this._pinningRemotes().map((r) => [r.id, pinIgnoresEchoes(r, this.device.id)]),
         );
         this._temperatureChoice = this.device.temperature_sensor_entity_id ?? "";
         this._humidityChoice = this.device.humidity_sensor_entity_id ?? "";
@@ -392,9 +404,9 @@ export class IrDeviceSettingsDialog extends LitElement {
         }
     }
 
-    /** Write each pin whose mode changed; true when any did. Runs after
-     * the device's own save, so a power toggle ticked here is stored
-     * before a pin asks to leave out Power. */
+    /** Write each pin whose mode or Ignore echoes box changed; true
+     * when any did. Runs after the device's own save, so a power toggle
+     * ticked here is stored before a pin asks to leave out Power. */
     private async _savePinModes(): Promise<boolean> {
         let changed = false;
         const toggles = this._toggles();
@@ -403,8 +415,13 @@ export class IrDeviceSettingsDialog extends LitElement {
             if (chosen === undefined) continue;
             const mode = pinModeShown(chosen, toggles);
             const before = pinModeOf(remote, this.device.id);
-            if (mode === before) continue;
-            await this.api.setPinMode(remote.id, this.device.id, mode);
+            // A Track only pin has no box: the server reads it checked.
+            const ignore = pinShowsIgnoreEchoes(mode)
+                ? (this._ignoreEchoes[remote.id] ?? true)
+                : true;
+            const ignoredBefore = pinIgnoresEchoes(remote, this.device.id);
+            if (mode === before && ignore === ignoredBefore) continue;
+            await this.api.setPinMode(remote.id, this.device.id, mode, ignore);
             changed = true;
         }
         return changed;
@@ -699,7 +716,9 @@ export class IrDeviceSettingsDialog extends LitElement {
     /** Pinned remotes (GH #294, GH #183): one row per Remote pinning
      * this device, its name and one menu: send every press, send every
      * press but Power (a toggle-power device only), or track only and
-     * send nothing. What the choice does is the menu's tooltip. */
+     * send nothing. What the choice does is the menu's tooltip. After
+     * the menu, on a pin that sends, the Ignore echoes box (GH #378),
+     * checked by default, its hover line saying when to uncheck it. */
     private _renderRelayRows() {
         const toggles = this._toggles();
         const choices = pinModeChoices(toggles);
@@ -735,6 +754,25 @@ export class IrDeviceSettingsDialog extends LitElement {
                             </select>
                             <span class="select-chevron" aria-hidden="true"></span>
                         </span>
+                        ${pinShowsIgnoreEchoes(mode)
+                            ? html`<label
+                                  class="tick pin-ignore-echoes"
+                                  title=${t("devsettings.pin_ignore_echoes_desc")}
+                              >
+                                  <input
+                                      type="checkbox"
+                                      .checked=${this._ignoreEchoes[remote.id] ?? true}
+                                      @change=${(e: Event) =>
+                                          (this._ignoreEchoes = {
+                                              ...this._ignoreEchoes,
+                                              [remote.id]: (e.target as HTMLInputElement)
+                                                  .checked,
+                                          })}
+                                      ?disabled=${this._busy}
+                                  />
+                                  <span class="now">${t("devsettings.pin_ignore_echoes")}</span>
+                              </label>`
+                            : ""}
                     </span>
                 </div>
             `;

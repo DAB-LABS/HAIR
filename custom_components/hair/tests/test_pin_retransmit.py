@@ -66,7 +66,9 @@ class _Sender:
         self.entered = asyncio.Event()
         self.fail = False
 
-    async def __call__(self, device_id: str, command_id: str) -> None:
+    async def __call__(
+        self, device_id: str, command_id: str, remote_id: str | None = None
+    ) -> None:
         self.sent.append((device_id, command_id))
         self.entered.set()
         await self.gate.wait()
