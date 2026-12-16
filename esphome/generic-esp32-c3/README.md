@@ -17,6 +17,12 @@ You will also need an IR LED (with a transistor driver for better range) and a 3
 | GPIO9 | IR TX | Connect to IR LED (via transistor recommended) |
 | GPIO8 | IR RX | Connect to IR receiver module data pin (inverted, pull-up) |
 
+## The IR hold receiver
+
+The config has a second receiver on the IR pin, "HAIR C3 Hold RX". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main receiver still hears long air-conditioner presses whole. HAIR knows it by the word "hold" in its name and uses it only to time held buttons, so a press is never counted twice; the stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice, so remove it instead if you don't want it. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history.
+
+The C3 has two receive channels of 48 symbols, so the main receiver now sets `rmt_symbols: 48` and the hold receiver takes the other. Nothing is lost: the C3 refills its receive memory while a capture arrives, so `receive_symbols: 384` still sets the length. It does mean no further receiver (an RF one, say) fits on this chip. To remove it, delete its receiver block and its entry under `infrared:`; the main receiver's `rmt_symbols` line can then go too. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## Flashing
 
 1. Copy `generic-esp32-c3-minimal.yaml` to your ESPHome config directory

@@ -18,6 +18,12 @@ the [AtomS3 Lite](https://shop.m5stack.com/products/atoms3-lite-esp32s3-dev-kit)
 | GPIO35 | AtomS3 Lite RGB LED |
 | GPIO41 | AtomS3 Lite Button |
 
+## The IR hold receiver
+
+The config has a second receiver on the IR pin, "M5Stack Infrared Proxy Hold Receiver". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main receiver still hears long air-conditioner presses whole. HAIR knows it by the word "hold" in its name and uses it only to time held buttons, so a press is never counted twice; the stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice, so remove it instead if you don't want it. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history.
+
+The S3 has four receive blocks of 48 symbols, and ESPHome's default gives all four to the first receiver, so the main receiver now sets `rmt_symbols: 144` and the hold receiver takes the fourth. Nothing is lost: the S3 refills its receive memory while a capture arrives, so `receive_symbols: 384` still sets the length. The RGB LED (full config) uses a transmit channel, so it is unaffected. To remove it, delete its receiver block and its entry under `infrared:`; the main receiver's `rmt_symbols` line can then go too. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## Flashing
 
 1. Copy `m5stack-ir-unit-minimal.yaml` to your ESPHome config directory

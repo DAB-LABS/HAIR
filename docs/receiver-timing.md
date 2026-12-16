@@ -15,7 +15,7 @@ remote_receiver:
   clock_resolution: 400000
   idle: 80ms
   receive_symbols: 384      # every ESP32
-  rmt_symbols: 384          # original ESP32 only; leave this line out on any other chip
+  rmt_symbols: 384          # original ESP32 only; on other chips leave it out, unless you add a second receiver (see the hold receiver below)
 ```
 
 A few cases are different. If your board is an original ESP32 that also has an RF receiver and transmitter, like the Athom RF IR Remote, use 320 instead of 384 for both buffer lines, so the RF side keeps enough room to work (the [Athom full config](../esphome/athom-rf-ir-remote/) shows how). The [ESP32 + CC1101 radio proxy](../esphome/esp32-cc1101-rf-proxy/) uses the same timing for its radio receiver, so a remote that repeats its code with short gaps arrives as one whole press, with `receive_symbols: 384` and `rmt_symbols: 384` for the receiver and `rmt_symbols: 128` for its transmitter. An ESP32-S2 cannot hold the longest presses at all; the receive buffer section below explains why. And if you want to change any of these numbers, read the rest of this page first: most other values look fine when you check the config, then misbehave on the device.
@@ -32,6 +32,41 @@ On the configs on this page (`idle: 80ms`):
 - **RF remotes on a receiver that hands over each frame on its own** (the Athom's 433 MHz receiver): HAIR collects a held key's frames for a second and a half at a time, so Held is told about a second and a half in, and Released soon after you let go. A rolling-code remote (KeeLoq, Somfy RTS, Security+ 1.0) held that long shows Released about three seconds after the press began, whenever you let go, because HAIR sets the repeats of a rolling code aside.
 
 In a room with no air conditioner, a receiver on ESPHome's default clock (`clock_resolution: 1000000` with `idle` up to 32 ms, the first row under Alternatives below) also hears Samsung remotes while you hold. Sony and JVC remotes pause for less than 25 ms, so they need ESPHome's 10 ms default to be heard while held, and RCA remotes pause for less than that. Neither setting suits a room with an air conditioner, whose remote then arrives in pieces.
+
+### A hold receiver: both at once
+
+One receiver can't both keep an air conditioner press whole and hand over each repeat of a held Samsung or Sony button, but two on the same pin can. The second one, the hold receiver, ends a capture after 10 ms of silence, so it hands HAIR every repeat while the button is down; the first keeps its 80 ms and still hears long presses whole. Remotes that pause less than 80 ms between repeats gain from it: Samsung, Sony, JVC, RCA and Kaseikyo (Panasonic). NEC, RC5 and RC6 remotes are already told while you hold.
+
+HAIR uses a hold receiver only to time held buttons, never as presses. It turns hold timing on by itself when the receiver's own name in its config has the word "hold" (the name ESPHome gives it, not one you give it in Home Assistant) and its device has exactly one other infrared receiver; a stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice.
+
+Every HAIR config with an IR receiver has one, except the [Athom full config](../esphome/athom-rf-ir-remote/), where it is a commented-out block because that board has no RMT memory to spare (the table below has each board's budget). During a hold a hold receiver reports about ten captures a second, so its entity's history fills fast; exclude it from Home Assistant's recorder if you don't want those rows. To add one to a config of your own:
+
+```yaml
+remote_receiver:
+  - id: ir_receiver
+    pin:
+      number: GPIO33          # your IR receiver pin
+      inverted: true
+      allow_other_uses: true
+    # ... the lines above: clock_resolution, idle 80ms, the buffer
+  - id: ir_hold_receiver
+    pin:
+      number: GPIO33          # the same pin
+      inverted: true
+      allow_other_uses: true
+    clock_resolution: 400000
+    idle: 10ms
+    receive_symbols: 64
+    rmt_symbols: 64           # one block: 64 on the original ESP32 and S2, 48 on the S3 and C3 (and set the main receiver's too, see below)
+
+infrared:
+  - platform: ir_rf_proxy
+    name: IR Hold Receiver
+    receiver_frequency: 38kHz
+    remote_receiver_id: ir_hold_receiver
+```
+
+10 ms is longer than any space inside a frame (the 4.5 ms leader of NEC and Samsung is the longest) and shorter than the pause between repeats, which is shortest on Sony and JVC remotes, at roughly 13 to 20 ms. If a JVC remote's hold ever arrives as one capture, try 8 ms; below about 6 ms a frame can split. The hold receiver needs its own RMT channel and one block of memory, so it only fits where the chip has one to spare (see the table below).
 
 ## From my barber 💈
 
@@ -105,7 +140,7 @@ On a receiver that runs out of room, the capture simply stops: the rest of the p
 Which setting decides the limit depends on the chip:
 
 - **On the original ESP32 and the S2, the limit is the receiver's share of the RMT memory, `rmt_symbols`.** These chips cannot move received symbols out of the RMT memory while a capture is still arriving, so a capture ends when that memory is full. `receive_symbols` has to be at least as large.
-- **On the S3, C3, C6 and H2, the limit is `receive_symbols`.** These chips copy the RMT memory into the receive buffer in halves while the capture arrives, so `rmt_symbols` only sets the size of those halves and the capture can be as long as the buffer. Leave `rmt_symbols` at its default there.
+- **On the S3, C3, C6 and H2, the limit is `receive_symbols`.** These chips copy the RMT memory into the receive buffer in halves while the capture arrives, so `rmt_symbols` only sets the size of those halves and the capture can be as long as the buffer. With one receiver, leave `rmt_symbols` at its default there. With two, set it on both: the default gives the first receiver every receive block (192 on the S3, 96 on the C3), and the second fails at boot.
 
 `receive_symbols` is a slot in ordinary RAM, 4 bytes per symbol, so 384 takes about 1.5 KB. ESPHome carves it out of the receiver's existing capture buffer (`buffer_size`, 10,000 bytes on the ESP32), so the board does not need more memory unless that buffer was made smaller.
 
@@ -122,13 +157,28 @@ ESPHome's defaults give each transmitter 64 symbols on the original ESP32 and S2
 
 **The cost on a board that does IR and RF.** The Athom RF IR Remote is an original ESP32 with two transmitters and two receivers, one each for IR and 433 MHz RF. At ESPHome's defaults those four channels already use all 512 symbols: 64 + 64 + 192 + 192. Its full config gives the IR receiver 320, which holds every family above, and pays for it by cutting the RF receiver to 64: 64 + 64 + 64 + 320 = 512. A 433 MHz remote's code is about 25 pairs, so 64 holds it at least twice over. On a board like this, the IR receiver can only grow by taking blocks from something else.
 
-**When it does not fit.** If the channels ask for more RMT memory than the chip has, `esphome config` still passes: the check happens on the device when it boots. The receiver that could not get its memory does not start, and its log line reads `Configuring RMT driver failed: ESP_ERR_NOT_FOUND (out of RMT symbol memory)`. On an original ESP32, `rmt_symbols` must also be even and at least 64.
+**The cost of a hold receiver.** It takes one more receive channel and one block. On the original ESP32 that is 64 symbols: a board with one IR transmitter and a 384 receiver has exactly that left (64 + 384 + 64 = 512). The Athom minimal config gives the IR receiver 320 so the RF receiver can keep its block (64 + 320 + 64 + 64 = 512); the Athom full config has no room for one without cutting the IR receiver to 256, which cuts the longest presses. On the S3 the four receive blocks of 48 are all the main receiver's by default, so it gives one up (`rmt_symbols: 144`). The C3, C6 and H2 have only two receive channels, so a hold receiver fits only where no RF receiver needs the second, with `rmt_symbols: 48` on the main one.
+
+**Each HAIR config, with its hold receiver.**
+
+| Config | Chip | RMT memory used | Room left |
+|---|---|---|---|
+| Athom RF IR Remote, minimal | ESP32 | 64 IR send + 320 IR receive + 64 hold + 64 RF receive = 512 | none |
+| Athom RF IR Remote, full (hold receiver off) | ESP32 | 64 IR send + 64 RF send + 320 IR receive + 64 RF receive = 512 | none; the hold receiver needs the RF send's block, or IR receive at 256 |
+| Generic ESP32 DOIT | ESP32 | 64 IR send + 384 IR receive + 64 hold = 512 | none |
+| Generic ESP32-C3, XIAO IR Mate | C3 | receive: 48 IR + 48 hold, both of the 2 receive blocks | no further receiver |
+| M5Stack IR Unit, KinCony AGv3 | S3 | receive: 144 IR + 48 hold, all 4 receive blocks | none; to add the KinCony's RF receiver, use 96 IR + 48 hold + 48 RF |
+| ESP32 + CC1101 radio proxy | ESP32 | no IR receiver | n/a |
+
+Transmitters and RMT LED strips on the S3 and C3 use the separate transmit blocks, so they don't change these numbers.
+
+**When it does not fit.** If the channels ask for more RMT memory than the chip has, `esphome config` still passes: the check happens on the device when it boots. The receiver that could not get its memory does not start, and its log line reads `Configuring RMT driver failed: ESP_ERR_NOT_FOUND (out of RMT symbol memory)`; later, the config dump shows `remote_receiver is marked FAILED: out of RMT symbol memory`. The board still joins Home Assistant with every entity, so the only sign is a receiver that never hears anything. On an original ESP32, `rmt_symbols` must also be even and at least 64.
 
 **The chosen values.**
 
 - 384 on every board that can afford it. It holds every family HAIR reads with room to spare, and all but one of the 80,642 codes above.
-- 320 on the IR receiver of the Athom full config, the most it can have while the RF receiver keeps one block. It still holds every family HAIR reads, and all but 395 of those codes.
-- On the original ESP32 both settings get the number. On the S3, C3, C6 and H2 only `receive_symbols` does.
+- 320 on the IR receiver of the Athom configs: in the full one, the most it can have while the RF receiver keeps one block; in the minimal one, what is left beside the RF receiver and the hold receiver. It still holds every family HAIR reads, and all but 395 of those codes.
+- On the original ESP32 both settings get the number. On the S3, C3, C6 and H2 only `receive_symbols` does, and `rmt_symbols` is set only to share the receive blocks with the hold receiver: 144 and 48 on the S3, 48 and 48 on the C3.
 
 ### Alternatives
 
