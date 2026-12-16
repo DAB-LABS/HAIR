@@ -783,8 +783,11 @@ RF_EDIT_UNSUPPORTED = "rf_edit_unsupported"
 # fingerprint are collected into a burst; the burst ends when no piece
 # of that fingerprint has arrived for RF_BURST_SILENCE_S, or at
 # RF_BURST_HOLD_S after it began, and then votes as one capture. A held
-# key therefore becomes a burst every RF_BURST_HOLD_S. At most
-# RF_PENDING_MAX bursts are open per receiver; the oldest closes first.
+# key therefore becomes a burst every RF_BURST_HOLD_S, and each burst
+# that opens within RF_BURST_SILENCE_S of the last copy of one cut that
+# way, voting the same code, is the same press going on: a held key is
+# one press however long it is held. At most RF_PENDING_MAX bursts are
+# open per receiver; the oldest closes first.
 RF_BURST_SILENCE_S = 0.2
 RF_BURST_HOLD_S = 1.5
 RF_PENDING_MAX = 64

@@ -3298,6 +3298,9 @@ class SignalMonitor:
                 on_more=lambda fp, opened, last, rid=receiver_entity_id: (
                     self._rf_burst_more(rid, fp, opened, last)
                 ),
+                on_going_on=lambda fp, opened, last, analysis, rid=receiver_entity_id: (
+                    self._rf_burst_going_on(rid, fp, opened, last, analysis)
+                ),
                 on_near_miss=lambda fp, gap, rid=receiver_entity_id: (
                     self._rf_near_miss(rid, fp, gap)
                 ),
@@ -3373,6 +3376,45 @@ class SignalMonitor:
             )
         except Exception:
             _LOGGER.debug("No hold timing for this frame", exc_info=True)
+
+    def _rf_burst_going_on(
+        self, rid: str, fingerprint: str, opened_at: float, last_at: float,
+        analysis: Any,
+    ) -> None:
+        """A burst that is a held key's press going on (the hold cap cut
+        the burst before it with the key still down): more of that press.
+        It prints and continues the Button entities' hold as any later
+        frame does; it fires nothing, files nothing and counts no hit.
+
+        The receiver is still hearing a press, and a rolling remote's
+        held-press memory is kept fresh as each burst of the hold kept it
+        before, so a hold that loses a moment of air later on is still
+        heard as held."""
+        self._rf_last_vote[rid] = time.monotonic()
+        try:
+            self._rf_keep_held(analysis)
+        except Exception:
+            _LOGGER.debug("No held-press memory for this burst", exc_info=True)
+        self._rf_burst_more(rid, fingerprint, opened_at, last_at)
+
+    def _rf_keep_held(self, analysis: Any) -> None:
+        """Refresh a rolling remote's held press, only where the check
+        already says held: nothing here can accept or move a counter."""
+        from .rf_family import rolling_identity
+        from .rf_replay import HELD
+
+        rolling = rolling_identity(analysis.frame)
+        if rolling is None:
+            return
+        now = time.monotonic()
+        now_iso = datetime.now(UTC).isoformat()
+        verdict = self.rolling_pairs.check(rolling, now, now_iso, record=False)
+        if verdict is not None:
+            if verdict == HELD:
+                self.rolling_pairs.check(rolling, now, now_iso)
+            return
+        if self._rf_replay.check(rolling, now, record=False) == HELD:
+            self._rf_replay.check(rolling, now)
 
     def _rf_near_miss(self, rid: str, fingerprint: str, gap: float) -> None:
         """A lone frame's fingerprint came back too late to vote: counted

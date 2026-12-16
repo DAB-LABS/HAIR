@@ -182,7 +182,7 @@ class TestTheAssembler:
         loop.advance_to(1_003.0)
         assert seen.near == []
 
-    def test_a_held_key_is_one_press_per_hold_and_keeps_saying_so(self):
+    def test_a_held_key_is_one_press_and_keeps_saying_so(self):
         from custom_components.hair.const import RF_BURST_HOLD_S
 
         loop = FakeLoop()
@@ -194,7 +194,7 @@ class TestTheAssembler:
             assembler.add("fp", parts)
             t += 0.05
         loop.advance_to(t + 1.0)
-        assert len(seen.presses) == 2  # one per hold, as before
+        assert len(seen.presses) == 1  # the burst after the cut goes on it
         assert len(seen.more) > 50  # every later frame
 
 
