@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Sinds {count} dagen gesynchroniseerd",
     "pair.no_press": "Geen druk gehoord",
     "pair.unsync_confirm": "Synchronisatie van deze afstandsbediening opheffen? De knoppen blijven werken, maar HAIR vergeet de codes, dus een opgenomen druk kan ze na een herstart activeren.",
-    "pair.keep": "Behouden"
+    "pair.keep": "Behouden",
+    "rfname.channel": "Kanaal {value}",
+    "rfname.all_channels": "Alle kanalen",
+    "rfname.button": "Knop {value}",
+    "rfname.up": "Omhoog",
+    "rfname.stop": "Stop",
+    "rfname.down": "Omlaag",
+    "rfname.high": "Hoog",
+    "rfname.medium": "Midden",
+    "rfname.low": "Laag",
+    "rfname.reverse": "Omkeren",
+    "rfname.off": "Uit",
+    "rfname.light": "Lamp"
 }

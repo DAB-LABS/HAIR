@@ -638,8 +638,10 @@ class TestReplay:
         assert store.get_all_devices() == []
         counters = monitor.rf_always_on.counters(RID)
         assert counters["minted"] == 0
-        # The noise captures, plus the five voted scraps (4 to 6 edges).
-        assert counters["noise"] == 475 + 5
+        # The noise captures and the voted scraps (bodies too short to be
+        # a remote's). Three more scraps vote now that the last copy in a
+        # capture counts; none becomes a row.
+        assert counters["noise"] == 475 + 5 + 3
 
     @pytest.mark.asyncio
     async def test_noise_hour_with_filter_symbols(self, fake_hass):

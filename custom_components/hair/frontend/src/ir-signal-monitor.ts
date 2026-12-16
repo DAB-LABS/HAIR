@@ -45,7 +45,7 @@ import "./ir-tx-knobs.js";
 import "./ir-held-pill.js";
 import "./ir-listen-row.js";
 import "./ir-rolling-learn.js";
-import { namedRow } from "./rolling-channel.js";
+import { namedRow, rowNameText, type RowName } from "./rolling-channel.js";
 import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR, EMBER_VAR, headerChipStyles } from "./ir-header-chip-styles.js";
 import { protoGlyphStyles, protoLabel, renderProtoGlyph } from "./ir-proto-glyph.js";
 import { filterGlyphStyles } from "./filter-glyph-styles.js";
@@ -2139,7 +2139,8 @@ export class IrSignalMonitor extends LitElement {
         void this._refreshAfterSignalUpdate();
     }
 
-    /** A row that arrives with a name of its own (an MC64 row): two lines,
+    /** A row that arrives with a name of its own (an MC64 or a Wistar
+     *  row; the server sends the name with the row): two lines,
      *  as a Device command row. Line 1: the grip, the name (renamed in place),
      *  quiet hits, age and band, then the protocol chip (it belongs to the
      *  naming), and the actions on the right. Line 2: the
@@ -2147,7 +2148,7 @@ export class IrSignalMonitor extends LitElement {
     private _renderNamedRow(
         device: UnknownDevice,
         sig: UnknownSignal,
-        named: { channel: string; button: string },
+        named: RowName,
         flags: {
             blooming: boolean;
             isLatest: boolean;
@@ -2173,7 +2174,7 @@ export class IrSignalMonitor extends LitElement {
                     <div class="named-top">
                         <ir-signal-alias
                             named
-                            .defaultName=${t("pair.channel_button", named)}
+                            .defaultName=${rowNameText(named, t)}
                             .api=${this.api}
                             .deviceId=${device.id}
                             .signal=${sig}

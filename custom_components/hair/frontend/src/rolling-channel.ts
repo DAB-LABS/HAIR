@@ -1,25 +1,45 @@
+/** One part of a row's name: a name key the locales hold as
+ *  ``rfname.<key>``, and its value where it has one ("Channel {value}"). */
+export interface RowWord {
+    key: string;
+    value?: string;
+}
+
 /**
- * A rolling remote's row, in words: "Channel 2 · button 1"
- * for an MC64 handset, whose plus and minus pick the channel. Read from
- * the row's decoded identity, ``RF:mc64:<address>-<channel>:<button>``,
- * both in hex. The handset numbers its channels from 0x80, so 0x82 is
- * Channel 2. The button keeps the code the row's details show (13 stays
- * 13), less its leading zero. Null for any other row. Pure, for the
- * node tests.
+ * A radio row's name, as the server sends it with the row
+ * (``rf_row_name``): the channel, where the row has one to name, and
+ * the button. The server reads it from the row's identity by its
+ * family's map, so nothing here knows a family. ``text`` is the name in
+ * English.
  */
-export function channelButton(
-    decodedFingerprint: string | null | undefined,
-): { channel: string; button: string } | null {
-    const parts = (decodedFingerprint ?? "").split(":");
-    if (parts.length !== 4 || parts[0] !== "RF" || parts[1] !== "mc64") return null;
-    const dash = parts[2].indexOf("-");
-    if (dash < 0) return null;
-    const channel = parseInt(parts[2].slice(dash + 1), 16);
-    if (Number.isNaN(channel) || !/^[0-9A-Fa-f]+$/.test(parts[3])) return null;
-    return {
-        channel: String(channel >= 0x80 ? channel - 0x80 : channel),
-        button: parts[3].replace(/^0+(?=.)/, "").toUpperCase(),
-    };
+export interface RowName {
+    channel: RowWord | null;
+    button: RowWord;
+    text?: string;
+}
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/**
+ * A row's name in the viewer's language: "Channel 2 · Button 1",
+ * "Channel 1 · Up", "All channels · Stop", "Button 5A". A numbered
+ * channel with a numbered button keeps the one phrase the locales
+ * already hold for it. Pure, for the node tests.
+ */
+export function rowNameText(name: RowName, t: Translate): string {
+    const { channel, button } = name;
+    if (channel?.key === "channel" && button.key === "button") {
+        return t("pair.channel_button", {
+            channel: channel.value ?? "",
+            button: button.value ?? "",
+        });
+    }
+    const word = (w: RowWord) =>
+        t(`rfname.${w.key}`, w.value === undefined ? undefined : { value: w.value });
+    return [channel, button]
+        .filter((w): w is RowWord => !!w)
+        .map(word)
+        .join(" \u00b7 ");
 }
 
 /**
@@ -56,14 +76,16 @@ export function syncDots(
 
 /**
  * A Sniffer row that arrives with a name of its own, so it gets the
- * two-line row (name above, diamonds below): a radio row whose identity
- * carries a channel and a button (MC64 today). Its default name is
- * "Channel 6 · Button 4". Every other row keeps the one-line row, its
- * diamonds its identity. Pure, for the node tests.
+ * two-line row (name above, diamonds below): a radio row the server
+ * sent a name with, because its family's map names its rows. Its
+ * default name is that name: "Channel 6 · Button 4", "Channel 1 · Up".
+ * Every other row keeps the one-line row, its diamonds its identity.
+ * Pure, for the node tests.
  */
 export function namedRow(sig: {
     medium?: string;
-    decoded_fingerprint?: string | null;
-}): { channel: string; button: string } | null {
-    return sig.medium === "rf" ? channelButton(sig.decoded_fingerprint) : null;
+    rf_row_name?: RowName | null;
+}): RowName | null {
+    const name = sig.medium === "rf" ? sig.rf_row_name : null;
+    return name && name.button && typeof name.button.key === "string" ? name : null;
 }

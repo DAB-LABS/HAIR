@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "{count} 日前から同期済み",
     "pair.no_press": "押下が聞こえませんでした",
     "pair.unsync_confirm": "このリモコンの同期を解除しますか？ボタンは引き続き使えますが、HAIR はコードを忘れるため、再起動後に録音された押下で動作する可能性があります。",
-    "pair.keep": "維持"
+    "pair.keep": "維持",
+    "rfname.channel": "チャンネル {value}",
+    "rfname.all_channels": "全チャンネル",
+    "rfname.button": "ボタン {value}",
+    "rfname.up": "上",
+    "rfname.stop": "停止",
+    "rfname.down": "下",
+    "rfname.high": "強",
+    "rfname.medium": "中",
+    "rfname.low": "弱",
+    "rfname.reverse": "逆回転",
+    "rfname.off": "オフ",
+    "rfname.light": "照明"
 }

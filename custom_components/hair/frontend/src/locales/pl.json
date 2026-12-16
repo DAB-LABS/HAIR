@@ -1693,5 +1693,17 @@
     "pair.age_days.other": "Zsynchronizowany od {count} dnia",
     "pair.no_press": "Nie usłyszano naciśnięcia",
     "pair.unsync_confirm": "Cofnąć synchronizację tego pilota? Jego przyciski nadal działają, ale HAIR zapomina jego kody, więc nagrane naciśnięcie mogłoby je wywołać po ponownym uruchomieniu.",
-    "pair.keep": "Zostaw"
+    "pair.keep": "Zostaw",
+    "rfname.channel": "Kanał {value}",
+    "rfname.all_channels": "Wszystkie kanały",
+    "rfname.button": "Przycisk {value}",
+    "rfname.up": "Góra",
+    "rfname.stop": "Stop",
+    "rfname.down": "Dół",
+    "rfname.high": "Wysoki",
+    "rfname.medium": "Średni",
+    "rfname.low": "Niski",
+    "rfname.reverse": "Odwróć",
+    "rfname.off": "Wyłączony",
+    "rfname.light": "Światło"
 }

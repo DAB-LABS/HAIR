@@ -28,9 +28,12 @@ For each channel:
   very next counter after that press brings the remote back in step, as
   a garage receiver does. One recording far ahead never fires.
 
-Only the families with a readable counter can be paired
-(``FAMILY_STEP``). A KeeLoq remote can't: its counter is inside the
-encryption, so ``rf_replay`` alone judges it.
+Only the families whose map gives a counter rule can be paired
+(``rolling.counter``: its size, what a press moves it by, how far ahead
+still fires, and whether the remote or each channel keeps one). A
+Wistar remote keeps one 8-bit counter for all its channels. A KeeLoq
+remote can't be paired: its counter is inside the encryption, so
+``rf_replay`` alone judges it.
 
 A remote that isn't paired is left to ``rf_replay`` exactly as before.
 Nothing here sends anything, and no counter is ever logged.
@@ -43,12 +46,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import rf_registry
 from .const import (
     PAIR_LEARN_S,
     PAIR_SAVE_DELAY_S,
     PAIR_SEED_S,
     PAIR_STORAGE_KEY,
-    PAIR_WINDOW_PRESSES,
 )
 from .rf_replay import HELD, HELD_S, NEW, REPLAY
 
@@ -56,14 +59,9 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 
-# What a counter advances by on one press, per family with a readable one.
-# The MC64 counter steps by up to 6 a press (6 for a normal press, 1 or
-# 2 for a quick tap), so 6 makes the window 1,024 normal presses.
-FAMILY_STEP = {"secplus_v1": 3, "somfy_rts": 1, "mc64": 6}
-# The counter's size, per family.
-FAMILY_MODULO = {"secplus_v1": 1 << 32, "somfy_rts": 1 << 16, "mc64": 1 << 16}
-# Families that can be paired: those with a counter HAIR can read.
-PAIRABLE = frozenset(FAMILY_STEP)
+# Families that can be paired: the rolling families whose map gives a
+# counter rule (``rf_registry.counter_rule``).
+PAIRABLE = rf_registry.counter_families()
 
 # A press too far ahead of a paired remote's counter.
 OUT_OF_STEP = "out_of_step"
@@ -195,6 +193,13 @@ def _key(family: str, remote: str) -> tuple[str, str]:
     return (family, rolling_address(family, remote))
 
 
+def _counter_key(family: str, remote: str) -> str:
+    """What one counter of a pairing is kept under: the channel's remote
+    where each channel counts on its own, the address where the whole
+    remote shares one counter."""
+    return rf_registry.counter_key(family, remote)
+
+
 class RollingPairs:
     """The paired remotes of one HAIR instance, and their store."""
 
@@ -267,9 +272,10 @@ class RollingPairs:
             raise ValueError(f"{family} cannot be paired")
         key = _key(family, remote)
         before = self._pairs.get(key)
+        rule = rf_registry.counter_rule(family)
         counters: dict[str, int] = dict(before.counters) if before is not None else {}
         if counter is not None:
-            counters[remote] = int(counter) % FAMILY_MODULO[family]
+            counters[_counter_key(family, remote)] = int(counter) % rule.modulo
         pairing = Pairing(
             family=family, remote=key[1], name=name, learned_at=now_iso,
             counters=counters,
@@ -308,14 +314,15 @@ class RollingPairs:
         after, is the one that moves the counter."""
         family = getattr(identity, "family", None)
         rolling = getattr(identity, "rolling", None)
-        if family not in FAMILY_STEP or rolling is None or getattr(identity, "seed", False):
+        rule = rf_registry.counter_rule(family)
+        if rule is None or rolling is None or getattr(identity, "seed", False):
             return None
         pairing = self.get(family, identity.remote)
         if pairing is None:
             return None
-        channel = identity.remote
-        step = FAMILY_STEP[family]
-        modulo = FAMILY_MODULO[family]
+        channel = _counter_key(family, identity.remote)
+        step = rule.step
+        modulo = rule.modulo
         counter = int(rolling) % modulo
         current = pairing.counters.get(channel)
         if current is None:
@@ -331,7 +338,7 @@ class RollingPairs:
                 pairing.held[channel] = now
             return HELD
         ahead = (counter - current) % modulo
-        if 1 <= ahead <= PAIR_WINDOW_PRESSES * step:
+        if 1 <= ahead <= rule.window:
             return self._accept(pairing, channel, counter, now) if record else NEW
         if 1 <= ahead < modulo // 2:
             # Further ahead than the window: only the very next press
@@ -440,7 +447,7 @@ class RollingPairs:
             session.other_remote_heard = True
             return
         first = session.first
-        seed = session.seeds.get(identity.remote) if first is None else None
+        seed = _seed(session.seeds, family, identity.remote) if first is None else None
         if (
             seed is not None
             and now - seed[1] <= PAIR_SEED_S
@@ -459,7 +466,9 @@ class RollingPairs:
                 _family_name(family),
             )
             return
-        if (family, identity.remote) != (first.family, first.remote):
+        if (family, _counter_key(family, identity.remote)) != (
+            first.family, _counter_key(first.family, first.remote)
+        ):
             session.other_remote_heard = True
             return
         if not _forward(family, first.rolling, rolling):
@@ -482,7 +491,7 @@ class RollingPairs:
         session.pairing = self.pair(
             family, identity.remote, name, counter=identity.rolling, now_iso=now_iso,
         )
-        session.pairing.held[identity.remote] = now
+        session.pairing.held[_counter_key(family, identity.remote)] = now
         session.state = LEARN_PAIRED
         _LOGGER.info("Learn paired %s remote %s", _family_name(family), name)
 
@@ -501,11 +510,22 @@ def _family_name(family: str) -> str:
     return spec.name if spec is not None else family
 
 
+def _seed(
+    seeds: dict[str, tuple[int, float]], family: str, remote: str
+) -> tuple[int, float] | None:
+    """The press HAIR already heard that this one may follow: the same
+    channel's, or the newest of any channel where the whole remote
+    shares one counter."""
+    if _counter_key(family, remote) == remote:
+        return seeds.get(remote)
+    return max(seeds.values(), key=lambda seen: seen[1], default=None)
+
+
 def _forward(family: str, first: int, second: int) -> bool:
     """Is ``second`` a later press than ``first``, within the window?"""
-    modulo = FAMILY_MODULO[family]
-    ahead = (int(second) - int(first)) % modulo
-    return 1 <= ahead <= PAIR_WINDOW_PRESSES * FAMILY_STEP[family]
+    rule = rf_registry.counter_rule(family)
+    ahead = (int(second) - int(first)) % rule.modulo
+    return 1 <= ahead <= rule.window
 
 
 def _from_record(record: Any) -> Pairing | None:

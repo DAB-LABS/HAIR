@@ -18,12 +18,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.hair import rf_family
+from custom_components.hair import rf_family, rf_registry
 from custom_components.hair.const import PAIR_WINDOW_PRESSES
 from custom_components.hair.rf_family import RollingIdentity, rolling_identity
 from custom_components.hair.rf_pairing import (
-    FAMILY_MODULO,
-    FAMILY_STEP,
     OUT_OF_STEP,
     PAIRABLE,
     RollingPairs,
@@ -94,7 +92,14 @@ async def _pairs(disk=None) -> RollingPairs:
 class TestTheCounter:
     async def test_the_window_is_1024_presses(self):
         assert PAIR_WINDOW_PRESSES == 1024
-        assert FAMILY_STEP == {SEC: 3, SOMFY: 1, "mc64": 6}
+        # The step is each family's map's now (the registry), not a table
+        # here; these three are judged by the standing window.
+        steps = {
+            key: found.counter.step
+            for key, found in rf_registry.families().items()
+            if found.counter is not None and found.counter.ahead is None
+        }
+        assert steps == {SEC: 3, SOMFY: 1, "mc64": 6}
 
     async def test_an_unpaired_remote_is_left_to_todays_check(self):
         pairs = await _pairs()
@@ -171,7 +176,8 @@ class TestTheCounter:
         assert pairs.check(_press(family, "W", press), 1.0, NOW) == NEW
 
     async def test_keeloq_cannot_be_paired(self):
-        assert frozenset(FAMILY_STEP) == PAIRABLE
+        assert rf_registry.counter_families() == PAIRABLE
+        assert rf_registry.counter_rule("keeloq") is None
         assert "keeloq" not in PAIRABLE
         pairs = await _pairs()
         with pytest.raises(ValueError):
@@ -180,34 +186,41 @@ class TestTheCounter:
         assert pairs.check(_press("keeloq", "0ABCDEF", 0x1234_5678), 1.0, NOW) is None
 
 
+WISTAR = "wistar"
+# The families whose map gives a counter rule.
+BOUNDED = [SOMFY, "mc64", SEC, WISTAR]
+
+
 @pytest.mark.asyncio
 class TestTheBoundaries:
     """Where a press stops firing and where "far ahead" turns into
-    "behind": the window's edge, and half the counter's range."""
+    "behind": the window's edge, and half the counter's range. Each
+    family's size, step and window are its map's counter rule."""
 
     START = 1000
 
     @staticmethod
     def _remote(family):
-        return "3C7E19-42" if family == "mc64" else "B2"
+        return {"mc64": "3C7E19-42", WISTAR: "2D91-01"}.get(family, "B2")
 
     async def _judge(self, family, ahead):
+        rule = rf_registry.counter_rule(family)
         pairs = await _pairs()
         remote = self._remote(family)
         pairs.pair(family, remote, "Edge", counter=self.START, now_iso=NOW)
-        counter = (self.START + ahead) % FAMILY_MODULO[family]
+        counter = (self.START + ahead) % rule.modulo
         verdict = pairs.check(_press(family, remote, counter), 10.0, NOW)
         return verdict, pairs.get(family, remote)
 
-    @pytest.mark.parametrize("family", [SOMFY, "mc64", SEC])
+    @pytest.mark.parametrize("family", BOUNDED)
     async def test_the_window_edge(self, family):
-        window = PAIR_WINDOW_PRESSES * FAMILY_STEP[family]
+        window = rf_registry.counter_rule(family).window
         assert (await self._judge(family, window))[0] == NEW
         assert (await self._judge(family, window + 1))[0] == OUT_OF_STEP
 
-    @pytest.mark.parametrize("family", [SOMFY, "mc64", SEC])
+    @pytest.mark.parametrize("family", BOUNDED)
     async def test_half_the_range_is_behind(self, family):
-        half = FAMILY_MODULO[family] // 2
+        half = rf_registry.counter_rule(family).modulo // 2
         verdict, pairing = await self._judge(family, half - 1)
         assert verdict == OUT_OF_STEP
         assert pairing.refused == 0
@@ -218,13 +231,24 @@ class TestTheBoundaries:
         assert verdict == REPLAY
         assert pairing.refused == 1
 
-    @pytest.mark.parametrize("family", [SOMFY, "mc64", SEC])
+    @pytest.mark.parametrize("family", BOUNDED)
     async def test_equal_and_one_behind_are_old_codes(self, family):
         assert (await self._judge(family, 0))[0] == REPLAY
         assert (await self._judge(family, -1))[0] == REPLAY
 
-    async def test_the_sizes_are_the_ones_pinned(self):
-        assert FAMILY_MODULO == {SEC: 1 << 32, SOMFY: 1 << 16, "mc64": 1 << 16}
+    async def test_the_rules_are_the_ones_pinned(self):
+        found = {
+            family: (rule.modulo, rule.step, rule.window)
+            for family in BOUNDED
+            for rule in [rf_registry.counter_rule(family)]
+        }
+        assert found == {
+            SEC: (1 << 32, 3, 3 * PAIR_WINDOW_PRESSES),
+            SOMFY: (1 << 16, 1, PAIR_WINDOW_PRESSES),
+            "mc64": (1 << 16, 6, 6 * PAIR_WINDOW_PRESSES),
+            WISTAR: (1 << 8, 1, 64),
+        }
+        assert set(BOUNDED) == PAIRABLE
 
 
 @pytest.mark.asyncio
@@ -311,12 +335,14 @@ class TestTheStore:
 # ---------------------------------------------------------------------------
 
 
-async def _hear(fake_hass, monitor, captures, *, gap: float = 10.0):
+async def _hear(
+    fake_hass, monitor, captures, *, gap: float = 10.0, frequency_hz: int = 433_420_000
+):
     tasks = []
     fake_hass.async_create_task = MagicMock(side_effect=tasks.append)
     fake_hass.states.get = MagicMock(return_value=_state(
         RECEIVER, capturing=True, capture_phase="listening",
-        frequency_hz=433_420_000,
+        frequency_hz=frequency_hz,
     ))
     for index, capture in enumerate(captures):
         signal = types.SimpleNamespace(

@@ -1,0 +1,9 @@
+# CAME 12 and 24: the HT12E waveform at about 320 us.
+schema_version: "0.1"
+family: came
+name: CAME
+aliases: [CAME TOP-432, CAME TAM-432]
+shown: false
+evidence: "Flipper forum measurements, rtl_433 CAME-TOP432.conf, Flipper-lineage came.c (facts only); held off until a real capture"
+reader: space_first_1_2
+gap_units: 36

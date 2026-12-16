@@ -1694,5 +1694,17 @@
     "pair.age_days.other": "Синхронизирован уже {count} дня",
     "pair.no_press": "Нажатий не слышно",
     "pair.unsync_confirm": "Отменить синхронизацию этого пульта? Его кнопки продолжат работать, но HAIR забудет его коды, и после перезапуска записанное нажатие может их сработать.",
-    "pair.keep": "Оставить"
+    "pair.keep": "Оставить",
+    "rfname.channel": "Канал {value}",
+    "rfname.all_channels": "Все каналы",
+    "rfname.button": "Кнопка {value}",
+    "rfname.up": "Вверх",
+    "rfname.stop": "Стоп",
+    "rfname.down": "Вниз",
+    "rfname.high": "Высокая",
+    "rfname.medium": "Средняя",
+    "rfname.low": "Низкая",
+    "rfname.reverse": "Реверс",
+    "rfname.off": "Выключено",
+    "rfname.light": "Светильник"
 }

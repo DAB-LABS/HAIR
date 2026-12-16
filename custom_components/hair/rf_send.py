@@ -114,7 +114,10 @@ def rolling_row(row: Any) -> str | None:
 
     if getattr(row, "medium", MEDIUM_RF) != MEDIUM_RF:
         return None
-    return rolling_family(getattr(row, "raw_timings", None))
+    return rolling_family(
+        getattr(row, "raw_timings", None),
+        frequency_hz=getattr(row, "rf_frequency_hz", None),
+    )
 
 
 def is_radio_entity(entity_id: str | None) -> bool:

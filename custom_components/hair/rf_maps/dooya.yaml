@@ -1,0 +1,7 @@
+# Dooya: a header and 40 bits, fixed.
+schema_version: "0.1"
+family: dooya
+name: Dooya
+shown: false
+evidence: "ESPHome dooya_protocol.cpp (facts only), Flipper forum and MySensors forum measurements; held off until a real capture"
+reader: header_mark_first_1_2

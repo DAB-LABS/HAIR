@@ -284,17 +284,31 @@ def _modal(
 ) -> list[tuple[FramePiece, FrameParts]]:
     if not candidates:
         return []
-    counts = Counter(len(piece.edges) for piece, _ in candidates)
+    counts = Counter(_frame_edges(piece) for piece, _ in candidates)
     modal = max(counts.items(), key=lambda item: (item[1], item[0]))[0]
-    return [(piece, parts) for piece, parts in candidates if len(piece.edges) == modal]
+    return [
+        (piece, parts) for piece, parts in candidates
+        if _frame_edges(piece) == modal
+    ]
+
+
+def _frame_edges(piece: FramePiece) -> int:
+    """A piece's length without the gap that closed it.
+
+    The last copy in a capture is closed by the capture's end, not by a
+    gap, so it holds one edge fewer than the copies before it and is
+    just as whole. Counted with the gap, it never matched them: a press
+    of two copies had one of each length, and did not vote.
+    """
+    return len(piece.edges) - (1 if piece.gap is not None else 0)
 
 
 def whole_frames(pieces: list[FramePiece]) -> list[tuple[FramePiece, FrameParts]]:
     """The pieces that are whole frames: a body, and the common length.
 
-    Of the pieces with a body, those of the most common edge count; a
-    tie goes to the longer count, since a cut frame is shorter than a
-    whole one, never longer.
+    Of the pieces with a body, those of the most common edge count, the
+    closing gap not counted; a tie goes to the longer count, since a cut
+    frame is shorter than a whole one, never longer.
     """
     return _modal(bodied_pieces(pieces))
 

@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -42,6 +43,9 @@ from .models import UnknownDevice, UnknownSignal, is_group
 from .store_health import StoreHealth
 
 _LOGGER = logging.getLogger(__name__)
+
+# How many of a card's rows ``card_of_kind`` reads to tell its kind.
+CARD_OF_KIND_ROWS = 8
 
 
 def _kinds(rows: Any) -> set[str]:
@@ -334,6 +338,64 @@ class SignalStore:
             if device.fingerprint == fingerprint:
                 return device
         return None
+
+    def card_keys(self) -> list[str]:
+        """The key of every card, and of every dismissed one."""
+        return [
+            *(device.fingerprint for device in self._devices.values()),
+            *sorted(self._dismissed),
+        ]
+
+    def card_of_kind(
+        self, key: str, kind_of: Callable[[list[int], int | None], str | None]
+    ) -> str | None:
+        """The one sniffed radio card whose codes are of this kind, for a
+        new unread code that has no card of its kind (``rf_format``).
+
+        A remote filed before cards were keyed by kind sits on a card
+        keyed by its pulse count; a button of it first heard now joins
+        that card instead of starting a second one. ``kind_of`` gives the
+        card key a stored frame would get now, given the frame and the
+        frequency it was heard on. A card matches when every
+        one of its first ``CARD_OF_KIND_ROWS`` rows that is of any kind
+        is of this one, and at least one is. A row a reader reads, or of
+        another kind, rules the card out. Cards keyed by kind, hidden
+        cards included, are ``nearest_card``'s, not this one's. Two or
+        more matches, or none: None.
+        """
+        from .models import is_rf
+        from .rf_format import parse_key, read_format, same_kind
+
+        kind = parse_key(key)
+        if kind is None:
+            return None
+        found: str | None = None
+        for device in self._devices.values():
+            if (
+                device.source != "sniffed"
+                or device.fingerprint == MIRROR_DEVICE_FP
+                or getattr(device, "medium", MEDIUM_IR) != MEDIUM_RF
+                or parse_key(device.fingerprint) is not None
+            ):
+                continue
+            matched = False
+            for signal in [s for s in device.signals if is_rf(s)][:CARD_OF_KIND_ROWS]:
+                frame = list(signal.raw_timings or [])
+                row = parse_key(kind_of(frame, getattr(signal, "rf_frequency_hz", None)))
+                if row is None:
+                    if read_format(frame) is None:
+                        continue  # no kind at all: says nothing
+                    matched = False  # a reader reads it: a read remote's card
+                    break
+                if not same_kind(kind, row):
+                    matched = False
+                    break
+                matched = True
+            if matched:
+                if found is not None:
+                    return None
+                found = device.fingerprint
+        return found
 
     def get_all_devices(self) -> list[UnknownDevice]:
         return list(self._devices.values())

@@ -370,9 +370,9 @@ def resync_remote_name(
 
 
 def _row_attributes(trigger: IRTrigger) -> dict[str, Any] | None:
-    """An MC64 button's long form, "Channel 6 \u00b7 button 1", as an
-    attribute of its entities, whatever the button is named. None for
-    any other button."""
+    """A named radio button's long form ("Channel 6 \u00b7 Button 1",
+    "Channel 1 \u00b7 Up"), as an attribute of its entities, whatever the
+    button is named. None for any other button."""
     from .rf_family import channel_button
 
     label = channel_button(getattr(trigger, "decoded_fingerprint", None))

@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "已同步 {count} 天",
     "pair.no_press": "沒有聽到按壓",
     "pair.unsync_confirm": "要取消同步這個遙控器嗎？它的按鈕仍可使用，但 HAIR 會忘記它的代碼，所以重新啟動後，錄下的按壓可能觸發它們。",
-    "pair.keep": "保留"
+    "pair.keep": "保留",
+    "rfname.channel": "頻道 {value}",
+    "rfname.all_channels": "所有頻道",
+    "rfname.button": "按鈕 {value}",
+    "rfname.up": "上",
+    "rfname.stop": "停止",
+    "rfname.down": "下",
+    "rfname.high": "高速",
+    "rfname.medium": "中速",
+    "rfname.low": "低速",
+    "rfname.reverse": "反轉",
+    "rfname.off": "關",
+    "rfname.light": "燈光"
 }

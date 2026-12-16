@@ -1490,6 +1490,9 @@ export interface UnknownSignal {
      *  null. HAIR never sends a rolling code it heard, so such a row cannot be a
      *  device command. Infrared rows carry no key. */
     rf_rolling?: "keeloq" | "somfy_rts" | null;
+    /** Radio rows only: the row's name where its family names its rows
+     *  ("Channel 1 · Up"), as name keys (rolling-channel.ts), or null. */
+    rf_row_name?: import("./rolling-channel.js").RowName | null;
     rf_frame_gap_us?: number | null;
     rf_frame_gap_source?: string | null;
     /** How many agreeing frames one press carried (RF hear round 1);

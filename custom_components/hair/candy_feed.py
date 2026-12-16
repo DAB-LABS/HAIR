@@ -388,16 +388,18 @@ def rf_press_event(
         "frame": _ints(rf.frame),
         "raw": _ints(raw if raw is not None else rf.frame),
         "paired": paired,
-        "rolling": _rolling(rf.frame),
+        "rolling": _rolling(rf.frame, frequency_hz),
         # The family label: a label only, never part of the identity.
-        **family_slots(rf.frame),
+        **family_slots(rf.frame, frequency_hz=frequency_hz),
     })
     return event
 
 
-def _rolling(frame: Any) -> bool:
+def _rolling(frame: Any, frequency_hz: int | None = None) -> bool:
     try:
-        return rolling_family(list(frame) if frame else None) is not None
+        return rolling_family(
+            list(frame) if frame else None, frequency_hz=frequency_hz
+        ) is not None
     except Exception:
         return False
 
@@ -439,8 +441,8 @@ def rf_frame_event(
         "frame": _ints(frame),
         "raw": _ints(raw),
         "paired": None,
-        "rolling": _rolling(frame),
-        **family_slots(frame),
+        "rolling": _rolling(frame, frequency_hz),
+        **family_slots(frame, frequency_hz=frequency_hz),
     })
     return event
 
@@ -534,7 +536,7 @@ def rf_tx_event(
         "command_name": command_name,
         "sends": max(1, int(sends or 1)),
         "origin": origin,
-        **family_slots(frame),
+        **family_slots(frame, frequency_hz=frequency_hz),
         "frequency_hz": frequency_hz,
         "on_air_hz": on_air_hz,
         "substituted": bool(substituted),

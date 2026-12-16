@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Sincronizado hace {count} días",
     "pair.no_press": "No se oyó ninguna pulsación",
     "pair.unsync_confirm": "¿Desincronizar este mando? Sus botones siguen funcionando, pero HAIR olvida sus códigos, así que una pulsación grabada podría activarlos tras un reinicio.",
-    "pair.keep": "Mantener"
+    "pair.keep": "Mantener",
+    "rfname.channel": "Canal {value}",
+    "rfname.all_channels": "Todos los canales",
+    "rfname.button": "Botón {value}",
+    "rfname.up": "Arriba",
+    "rfname.stop": "Detener",
+    "rfname.down": "Abajo",
+    "rfname.high": "Alta",
+    "rfname.medium": "Media",
+    "rfname.low": "Baja",
+    "rfname.reverse": "Invertir",
+    "rfname.off": "Apagado",
+    "rfname.light": "Luz"
 }

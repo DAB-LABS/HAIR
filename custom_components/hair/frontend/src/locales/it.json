@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Sincronizzato da {count} giorni",
     "pair.no_press": "Nessuna pressione sentita",
     "pair.unsync_confirm": "Desincronizzare questo telecomando? I suoi tasti continuano a funzionare, ma HAIR dimentica i suoi codici, quindi una pressione registrata potrebbe attivarli dopo un riavvio.",
-    "pair.keep": "Mantieni"
+    "pair.keep": "Mantieni",
+    "rfname.channel": "Canale {value}",
+    "rfname.all_channels": "Tutti i canali",
+    "rfname.button": "Tasto {value}",
+    "rfname.up": "Su",
+    "rfname.stop": "Stop",
+    "rfname.down": "Giù",
+    "rfname.high": "Alta",
+    "rfname.medium": "Media",
+    "rfname.low": "Bassa",
+    "rfname.reverse": "Inverti",
+    "rfname.off": "Spento",
+    "rfname.light": "Luce"
 }

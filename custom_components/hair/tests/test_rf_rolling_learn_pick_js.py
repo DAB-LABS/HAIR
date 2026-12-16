@@ -157,19 +157,39 @@ class TestEscapeInADialog:
         assert "e.preventDefault();" in block[:400]
 
 
-CHANNEL_DRIVER = r"""
-import { channelButton } from "./rolling-channel.js";
-
-console.log(JSON.stringify([
+# The panel no longer reads a row's identity: the server sends the name
+# with the row (``rf_row_name``, from the family's map), and the panel
+# puts it in words. So the cases are the server's names for these
+# identities, and the words are checked against the server's own.
+CHANNEL_ROWS = [
     "RF:mc64:81C003-82:01",
     "RF:mc64:81C003-85:13",
     "RF:mc64:81C003-80:02",
     "RF:mc64:81C003-05:04",
+    "RF:wistar:5A3C-00:81",
+    "RF:wistar:5A3C-05:41",
+    "RF:wistar:5A3C-FF:20",
+    "RF:wistar:5A3C-02:5A",
     "RF:somfy_rts:0C0FFE:2",
     "RF:mc64:81C003:01",
     "NEC:0x04:0x08",
-    null,
-].map((fp) => channelButton(fp))));
+    None,
+]
+
+CHANNEL_DRIVER = r"""
+import { readFileSync } from "node:fs";
+import { namedRow, rowNameText } from "./rolling-channel.js";
+
+const en = JSON.parse(readFileSync(__EN__, "utf-8"));
+const t = (key, subs) => {
+    let s = en[key] ?? key;
+    for (const [k, v] of Object.entries(subs ?? {})) s = s.split(`{${k}}`).join(String(v));
+    return s;
+};
+console.log(JSON.stringify(__ROWS__.map((name) => {
+    const named = namedRow({ medium: "rf", rf_row_name: name });
+    return named ? rowNameText(named, t) : null;
+})));
 """
 
 
@@ -187,7 +207,15 @@ def channels(tmp_path_factory):
         ],
         cwd=FRONTEND, check=True, capture_output=True, timeout=180,
     )
-    (out / "driver.mjs").write_text(CHANNEL_DRIVER, encoding="utf-8")
+    from custom_components.hair import rf_registry
+
+    names = [rf_registry.row_name(fp) for fp in CHANNEL_ROWS]
+    driver = CHANNEL_DRIVER.replace(
+        "__EN__", json.dumps(str(SRC / "locales" / "en.json"))
+    ).replace(
+        "__ROWS__", json.dumps([n.to_dict() if n else None for n in names])
+    )
+    (out / "driver.mjs").write_text(driver, encoding="utf-8")
     result = subprocess.run(
         ["node", str(out / "driver.mjs")],
         check=True, capture_output=True, text=True, timeout=60,
@@ -196,14 +224,29 @@ def channels(tmp_path_factory):
 
 
 class TestChannelAndButton:
-    def test_an_mc64_row_in_words(self, channels):
+    def test_a_named_row_in_words(self, channels):
         assert channels == [
-            {"channel": "2", "button": "1"},
-            {"channel": "5", "button": "13"},
-            {"channel": "0", "button": "2"},
-            {"channel": "5", "button": "4"},
+            "Channel 2 \u00b7 Button 1",
+            "Channel 5 \u00b7 Button 13",
+            "Channel 0 \u00b7 Button 2",
+            "Channel 5 \u00b7 Button 4",
+            "Channel 1 \u00b7 Up",
+            "All channels \u00b7 Stop",
+            "Down",
+            "Channel 3 \u00b7 Button 5A",
             None,
             None,
             None,
             None,
         ]
+
+    def test_the_panels_words_are_the_servers(self, channels):
+        from custom_components.hair import rf_registry
+
+        names = [rf_registry.row_name(fp) for fp in CHANNEL_ROWS]
+        assert channels == [n.text if n else None for n in names]
+
+    def test_the_panel_knows_no_family(self):
+        source = _read("rolling-channel.ts")
+        for family in ("mc64", "wistar", "keeloq", "somfy", "secplus"):
+            assert family not in source.lower(), family

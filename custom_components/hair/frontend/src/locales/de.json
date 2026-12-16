@@ -1547,5 +1547,17 @@
     "pair.age_days.other": "Seit {count} Tagen synchronisiert",
     "pair.no_press": "Kein Tastendruck gehört",
     "pair.unsync_confirm": "Synchronisierung dieser Fernbedienung aufheben? Ihre Tasten funktionieren weiter, aber HAIR vergisst ihre Codes, sodass ein aufgezeichneter Tastendruck sie nach einem Neustart auslösen könnte.",
-    "pair.keep": "Behalten"
+    "pair.keep": "Behalten",
+    "rfname.channel": "Kanal {value}",
+    "rfname.all_channels": "Alle Kanäle",
+    "rfname.button": "Taste {value}",
+    "rfname.up": "Hoch",
+    "rfname.stop": "Stopp",
+    "rfname.down": "Runter",
+    "rfname.high": "Stark",
+    "rfname.medium": "Mittel",
+    "rfname.low": "Niedrig",
+    "rfname.reverse": "Umkehren",
+    "rfname.off": "Aus",
+    "rfname.light": "Licht"
 }

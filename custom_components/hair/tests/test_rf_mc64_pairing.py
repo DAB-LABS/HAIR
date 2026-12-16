@@ -12,12 +12,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from custom_components.hair import rf_registry
 from custom_components.hair.const import PAIR_WINDOW_PRESSES
 from custom_components.hair.rf_family import rolling_device_key, rolling_identity
 from custom_components.hair.rf_pairing import (
     BASELINE,
-    FAMILY_MODULO,
-    FAMILY_STEP,
     HELD,
     LEARN_PAIRED,
     NEW,
@@ -46,9 +45,11 @@ def _read(counter: int, **kwargs):
 @pytest.mark.asyncio
 class TestTheCounter:
     async def test_six_counts_a_press_and_a_16_bit_wrap(self):
-        assert FAMILY_STEP[MC64] == 6
-        assert FAMILY_MODULO[MC64] == 1 << 16
-        assert PAIR_WINDOW_PRESSES * FAMILY_STEP[MC64] == 6144
+        # The rule is the family's map's now (the registry).
+        rule = rf_registry.counter_rule(MC64)
+        assert rule.step == 6
+        assert rule.modulo == 1 << 16
+        assert PAIR_WINDOW_PRESSES * rule.step == 6144 == rule.window
 
     async def test_ahead_fires_behind_is_refused(self):
         pairs = await _pairs()
