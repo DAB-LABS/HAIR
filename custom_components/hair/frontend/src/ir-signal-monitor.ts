@@ -46,6 +46,16 @@ import "./ir-held-pill.js";
 import "./ir-listen-row.js";
 import "./ir-rolling-learn.js";
 import { namedRow, rowNameText, type RowName } from "./rolling-channel.js";
+import {
+    heldRow,
+    learnedRow,
+    opensNameBox,
+    recognizeLine,
+    recognizedButton,
+    shownRows,
+    type RecognizeState,
+} from "./recognize-line.js";
+import { syncDotsStyles } from "./sync-dots-styles.js";
 import { DIAMOND_LONG_VAR, DIAMOND_SHORT_VAR, EMBER_VAR, headerChipStyles } from "./ir-header-chip-styles.js";
 import { protoGlyphStyles, protoLabel, renderProtoGlyph } from "./ir-proto-glyph.js";
 import { filterGlyphStyles } from "./filter-glyph-styles.js";
@@ -123,6 +133,14 @@ const ICON_HIDE =
 // second, unrelated control.
 const ICON_CLOSE =
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
+
+// MDI path: mdi:autorenew. A card whose code keeps changing.
+const ICON_KEEPS_CHANGING =
+    "M12,6V9L16,5L12,1V4A8,8 0 0,0 4,12C4,13.57 4.46,15.03 5.24,16.26L6.7,14.8C6.25,13.97 6,13 6,12A6,6 0 0,1 12,6M18.76,7.74L17.3,9.2C17.74,10.04 18,11 18,12A6,6 0 0,1 12,18V15L8,19L12,23V20A8,8 0 0,0 20,12C20,10.43 19.54,8.97 18.76,7.74Z";
+
+// MDI path: mdi:check-circle. A remote recognized.
+const ICON_RECOGNIZED =
+    "M12 2C6.5 2 2 6.5 2 12S6.5 22 12 22 22 17.5 22 12 17.5 2 12 2M10 17L5 12L6.41 10.59L10 14.17L17.59 6.58L19 8L10 17Z";
 
 // MDI path: mdi:delete-outline
 const ICON_CLEAR =
@@ -341,6 +359,9 @@ export class IrSignalMonitor extends LitElement {
     private _unsubLive: (() => Promise<void>) | null = null;
     private _unsubRemoved: (() => Promise<void>) | null = null;
     private _unsubHidden: (() => Promise<void>) | null = null;
+    private _unsubRecognize: (() => Promise<void>) | null = null;
+    /** Each card's Recognize Remote session, as the server last said. */
+    @state() private _recognize: Record<string, RecognizeState> = {};
 
     // Drag-to-reorder (remotes + signals-within-a-remote).
     @state() private _remotesVersion = 0;
@@ -358,11 +379,21 @@ export class IrSignalMonitor extends LitElement {
         void this._subscribeRemoved();
         void this._subscribeHiddenActivity();
         void this._subscribeUpdated();
+        void this._subscribeRecognize();
     }
 
     protected willUpdate(changed: PropertyValues): void {
         super.willUpdate(changed);
         this._heard = lastHeardTarget(this._devices, this._expandedId, this._expandedDevice);
+        // A card read from the server brings its Recognize Remote session
+        // (an open one shows again after a reload); events keep it current.
+        const card = this._expandedDevice;
+        if (changed.has("_expandedDevice") && card?.recognize) {
+            const before = changed.get("_expandedDevice") as UnknownDevice | null | undefined;
+            if (before?.recognize !== card.recognize) {
+                this._recognize = { ...this._recognize, [card.id]: card.recognize };
+            }
+        }
         // The last-heard wash is toned per theme (see --heard-alpha).
         this.toggleAttribute("dark", Boolean(this.hass?.themes?.darkMode));
         // A capture device added or removed changes the entity
@@ -402,6 +433,7 @@ export class IrSignalMonitor extends LitElement {
         void this._unsubscribeRemoved();
         void this._unsubscribeHiddenActivity();
         void this._unsubscribeUpdated();
+        void this._unsubscribeRecognize();
         this._removePopoverDismiss();
         this._remotesSortable?.destroy();
         this._remotesSortable = null;
@@ -1214,6 +1246,31 @@ export class IrSignalMonitor extends LitElement {
         }
     }
 
+    private async _subscribeRecognize(): Promise<void> {
+        try {
+            this._unsubRecognize = await this.api.subscribeRecognizeUpdated((ev) => {
+                const { device_id, ...state } = ev;
+                const before = this._recognize[device_id];
+                this._recognize = { ...this._recognize, [device_id]: state };
+                // A session that ended with a result changed the card's
+                // rows: read them again.
+                if (!state.active && state.result && (!before || before.active)) {
+                    void this._load();
+                    if (this._expandedId === device_id) void this._refreshAfterSignalUpdate();
+                }
+            });
+        } catch {
+            // Non-fatal: the line follows the card's next load.
+        }
+    }
+
+    private async _unsubscribeRecognize(): Promise<void> {
+        if (this._unsubRecognize) {
+            await this._unsubRecognize();
+            this._unsubRecognize = null;
+        }
+    }
+
     /** A signal's assignment set changed: refresh triggers + the expanded
      * device so the green Assign and yellow trigger dots reflect it live. */
     private async _refreshAfterSignalUpdate(): Promise<void> {
@@ -1292,7 +1349,7 @@ export class IrSignalMonitor extends LitElement {
                 updated.rf_frequency_hz = ev.rf_frequency_hz;
             }
             // hit_count === 1 means a brand-new signal was created.
-            if (ev.hit_count === 1) {
+            if (ev.hit_count === 1 && !ev.rf_unnamed) {
                 updated.signal_count = (updated.signal_count ?? 0) + 1;
             }
             const copy = [...this._devices];
@@ -1333,7 +1390,7 @@ export class IrSignalMonitor extends LitElement {
                         // Sync collapsed row signal_count from fetched detail.
                         const dIdx = this._devices.findIndex((d) => d.id === ev.device_id);
                         if (dIdx >= 0) {
-                            const synced = { ...this._devices[dIdx], signal_count: detail.signals.length };
+                            const synced = { ...this._devices[dIdx], signal_count: shownRows(detail.signals).length };
                             const dCopy = [...this._devices];
                             dCopy[dIdx] = synced;
                             this._devices = dCopy;
@@ -1740,6 +1797,7 @@ export class IrSignalMonitor extends LitElement {
                           .initialSendCount=${assignSendCount(this._editSignal.signal)}
                           .repeatsObserved=${this._editSignal.signal.rf_repeats_observed ?? null}
                           .initialFamily=${this._editSignal.signal.rf_family ?? null}
+                          .codeLocked=${learnedRow(this._editSignal.signal)}
                           @signal-edited=${this._onSignalEdited}
                           @delete-requested=${() => {
                               const { deviceId, signal } = this._editSignal!;
@@ -2209,9 +2267,19 @@ export class IrSignalMonitor extends LitElement {
         isPrevious: boolean,
         isGlowing: boolean,
     ) {
+        // A code heard once on a card whose code keeps changing: only
+        // its trash.
+        if (heldRow(sig)) {
+            return html`<div class="signal-actions">
+                <span class="edit-trash-group">${this._renderTrash(device, sig)}</span>
+            </div>`;
+        }
+        // A recognized button's row is heard, never sent: no Assign, no
+        // Test.
+        const learned = learnedRow(sig);
         return html`
         <div class="signal-actions">
-            <button
+            ${learned ? nothing : html`<button
                 class="action-btn assign-btn ${isLatest ? "recent-latest" : ""} ${isPrevious ? "recent-previous" : ""} ${isGlowing ? "glow" : ""}"
                 @click=${(e: Event) => {
                     e.stopPropagation();
@@ -2231,8 +2299,8 @@ export class IrSignalMonitor extends LitElement {
             >${t("assign.assign")}<ir-count-dot
                     color="green"
                     .count=${sig.assignment_count ?? 0}
-                ></ir-count-dot></button>
-            <button
+                ></ir-count-dot></button>`}
+            ${learned ? nothing : html`<button
                 class="action-btn test-btn"
                 @click=${(e: Event) => {
                     e.stopPropagation();
@@ -2244,7 +2312,7 @@ export class IrSignalMonitor extends LitElement {
                     : t("mirror.test_title")}
             >${this._testingSignalId === sig.id
                 ? (this._testResult ?? t("mirror.sending"))
-                : t("mirror.test")}</button>
+                : t("mirror.test")}</button>`}
             <button
                 class="action-btn trigger-btn"
                 @click=${(e: Event) => {
@@ -2274,38 +2342,173 @@ export class IrSignalMonitor extends LitElement {
                           device.dismissed,
                       )
                     : ""}
-                <button
-                    class="trash-btn"
-                    title=${t("sniffer.delete_signal_title")}
-                    aria-label=${t("sniffer.delete_signal_title")}
-                    @click=${(e: Event) => {
-                        e.stopPropagation();
-                        this._openDelete(device.id, sig);
-                    }}
-                >
-                    <ha-svg-icon
-                        .path=${ICON_TRASH}
-                        .viewBox=${TRASH_VIEWBOX}
-                    ></ha-svg-icon>
-                </button>
+                ${this._renderTrash(device, sig)}
             </span>
         </div>
         `;
     }
 
+    /** "Button {n}" in a recognized row's name box; "" for any other. */
+    private _recognizedPlaceholder(device: UnknownDevice, sig: UnknownSignal): string {
+        const result = (this._recognize[device.id] ?? device.recognize)?.result ?? null;
+        const n = recognizedButton(device.signals, sig, result);
+        return n === null ? "" : t("recognize.button", { n: String(n) });
+    }
+
+    private _renderTrash(device: UnknownDevice, sig: UnknownSignal) {
+        return html`<button
+            class="trash-btn"
+            title=${t("sniffer.delete_signal_title")}
+            aria-label=${t("sniffer.delete_signal_title")}
+            @click=${(e: Event) => {
+                e.stopPropagation();
+                this._openDelete(device.id, sig);
+            }}
+        >
+            <ha-svg-icon
+                .path=${ICON_TRASH}
+                .viewBox=${TRASH_VIEWBOX}
+            ></ha-svg-icon>
+        </button>`;
+    }
+
+    /** The one line of a card whose code keeps changing
+     *  (recognize-line.ts says what it shows). */
+    private _renderRecognizeLine(device: UnknownDevice) {
+        const state = this._recognize[device.id] ?? device.recognize ?? null;
+        const view = recognizeLine(device, state);
+        if (view.kind === "none" || !view.text) return nothing;
+        // The idle line's x closes the line for good; a result's x
+        // clears the result only.
+        const x = html`<button
+            class="every-press-x"
+            title=${t("recognize.dismiss")}
+            aria-label=${t("recognize.dismiss")}
+            @click=${() =>
+                void (view.kind === "idle"
+                    ? this._dismissRecognizeLine(device.id)
+                    : this._clearRecognizeResult(device.id))}
+        ><ha-svg-icon .path=${ICON_CLOSE}></ha-svg-icon></button>`;
+        let end;
+        if (view.canStart) {
+            end = html`<button
+                    class="every-press-start"
+                    @click=${() => void this._startRecognize(device.id)}
+                >${t("recognize.start")}</button>${x}`;
+        } else if (view.kind === "asking") {
+            end = html`${view.canFinish
+                    ? html`<button
+                          class="every-press-text finish"
+                          @click=${() => void this._recognizeNext(device.id)}
+                      >${t("recognize.no_more")}</button>`
+                    : nothing}<button
+                    class="every-press-text"
+                    @click=${() => void this._recognizeCancel(device.id)}
+                >${t("common.cancel")}</button>`;
+        } else {
+            end = x;
+        }
+        return html`<div
+            class="pair-strip pair-hint every-press ${view.kind}"
+            @click=${(e: Event) => e.stopPropagation()}
+        >
+            <ha-svg-icon
+                class="every-press-glyph"
+                .path=${view.kind === "recognized" ? ICON_RECOGNIZED : ICON_KEEPS_CHANGING}
+            ></ha-svg-icon>
+            <span class="every-press-words" role="status" aria-live="polite"
+                >${t(view.text.key, view.text.params)}</span
+            >
+            ${view.dots
+                ? html`<span class="dots" aria-hidden="true">${Array.from(
+                      { length: view.dots },
+                      (_, i) => html`<i class=${i < view.filled ? "on" : ""}></i>`,
+                  )}</span>`
+                : nothing}
+            ${view.label
+                ? html`<span class="every-press-label">${t(view.label.key, view.label.params)}</span>`
+                : nothing}
+            <span class="every-press-end">${end}</span>
+        </div>`;
+    }
+
+    /** Recognize Remote: start, end round 1's list, cancel. A refusal
+     *  changes nothing on the line. */
+    private async _startRecognize(deviceId: string): Promise<void> {
+        try {
+            const state = await this.api.rfRecognizeStart(deviceId);
+            this._recognize = { ...this._recognize, [deviceId]: state };
+        } catch (err) {
+            console.warn("HAIR: Recognize Remote did not start", err);
+        }
+    }
+
+    private async _recognizeNext(deviceId: string): Promise<void> {
+        try {
+            const state = await this.api.rfRecognizeNext(deviceId);
+            this._recognize = { ...this._recognize, [deviceId]: state };
+        } catch (err) {
+            console.warn("HAIR: Recognize Remote did not move on", err);
+        }
+    }
+
+    private async _recognizeCancel(deviceId: string): Promise<void> {
+        try {
+            await this.api.rfRecognizeCancel(deviceId);
+            this._recognize = {
+                ...this._recognize,
+                [deviceId]: await this.api.rfRecognizeState(deviceId),
+            };
+        } catch (err) {
+            console.warn("HAIR: Recognize Remote did not cancel", err);
+        }
+    }
+
+    /** A result's x: the result goes, here and on the server, so a
+     *  reload or another tab does not show it again. The card then shows
+     *  what it showed before the session. */
+    private async _clearRecognizeResult(deviceId: string): Promise<void> {
+        const state = this._recognize[deviceId];
+        if (state?.result) {
+            this._recognize = { ...this._recognize, [deviceId]: { ...state, result: null } };
+        }
+        try {
+            await this.api.rfRecognizeCancel(deviceId);
+        } catch (err) {
+            console.warn("HAIR: clearing the result failed", err);
+        }
+    }
+
+    /** The idle line's x: the line closes now, and stays closed. */
+    private async _dismissRecognizeLine(deviceId: string): Promise<void> {
+        if (this._expandedDevice?.id === deviceId) {
+            this._expandedDevice = { ...this._expandedDevice, rolling_notice_dismissed: true };
+        }
+        this._devices = this._devices.map((d) =>
+            d.id === deviceId ? { ...d, rolling_notice_dismissed: true } : d,
+        );
+        try {
+            await this.api.dismissRfNotice(deviceId);
+        } catch (err) {
+            console.warn("HAIR: closing the line failed", err);
+        }
+    }
+
     private _renderExpanded(device: UnknownDevice) {
+        const shown = shownRows(device.signals);
         return html`
             <div class="expanded">
                 <div class="signal-header">
-                    <span>${t("sniffer.signals_head", { count: device.signals.length })}</span>
+                    <span>${t("sniffer.signals_head", { count: shown.length })}</span>
                     <span class="first-seen">${t("sniffer.first_seen", { time: fmtTime(device.first_seen) })}</span>
                 </div>
                 ${device.rolling && !device.dismissed ? this._renderPairing(device) : nothing}
+                ${this._renderRecognizeLine(device)}
                 <div class="signal-list">
                     ${keyed(
                         this._signalsVersion,
                         repeat(
-                            device.signals,
+                            shown,
                             (sig) => sig.id,
                             (sig) => {
                             const recentIdx = this._recentSignalIds.indexOf(sig.id);
@@ -2336,7 +2539,9 @@ export class IrSignalMonitor extends LitElement {
                                         .api=${this.api}
                                         .deviceId=${device.id}
                                         .signal=${sig}
-                                        ?disabled=${device.dismissed}
+                                        ?open=${opensNameBox(sig)}
+                                        .placeholder=${this._recognizedPlaceholder(device, sig)}
+                                        ?disabled=${device.dismissed || heldRow(sig)}
                                         @alias-changed=${this._onAliasChanged}
                                     >
                                         <ir-tx-knobs
@@ -2401,7 +2606,7 @@ export class IrSignalMonitor extends LitElement {
         `;
     }
 
-    static styles = [actionChipStyles, popoverStyles, trashButtonStyles, editButtonStyles, bloomStyles, headerChipStyles, protoGlyphStyles, bottomToastStyles, filterGlyphStyles, hiddenActivityStyles, css`
+    static styles = [actionChipStyles, syncDotsStyles, popoverStyles, trashButtonStyles, editButtonStyles, bloomStyles, headerChipStyles, protoGlyphStyles, bottomToastStyles, filterGlyphStyles, hiddenActivityStyles, css`
         /* Edit + trash sit as one unit, hover boxes butted with zero
            gap -- same pairing ir-command-row.ts's device-detail rows
            use (edit-and-actions bench passes, 2026-08-11), rolled out
@@ -3007,6 +3212,91 @@ export class IrSignalMonitor extends LitElement {
             font-size: 0.85rem;
         }
         .pair-hint {
+            color: var(--primary-text-color);
+        }
+        /* The line of a card whose code keeps changing: glyph, words,
+           and the controls at the right, on one line. */
+        .every-press {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px 12px;
+            min-height: 30px;
+            font-size: 0.9rem;
+        }
+        .every-press-glyph {
+            --mdc-icon-size: 20px;
+            width: 20px;
+            height: 20px;
+            color: var(--primary-color);
+            flex: 0 0 auto;
+        }
+        .every-press-words {
+            min-width: 0;
+        }
+        .every-press-end {
+            margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .every-press.recognized .every-press-glyph {
+            color: var(--success-color, #43a047);
+        }
+        .every-press-label {
+            color: var(--secondary-text-color);
+        }
+        /* Recognize Remote: filled, as the panel's primary action. */
+        .every-press-start {
+            background: var(--primary-color);
+            color: var(--text-primary-color, #fff);
+            border: none;
+            border-radius: 4px;
+            padding: 6px 14px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            font-family: inherit;
+            cursor: pointer;
+            transition: filter 150ms ease;
+        }
+        .every-press-start:hover {
+            filter: brightness(1.1);
+        }
+        /* No more buttons and Cancel: text buttons. */
+        .every-press-text {
+            background: none;
+            border: none;
+            padding: 4px 6px;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            font-family: inherit;
+            cursor: pointer;
+            color: var(--secondary-text-color);
+        }
+        .every-press-text.finish {
+            color: var(--primary-color);
+        }
+        .every-press-text:hover {
+            background: var(--divider-color);
+        }
+        .every-press-x {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: none;
+            border: none;
+            padding: 3px;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--disabled-text-color, #999);
+            transition: background 150ms ease, color 150ms ease;
+        }
+        .every-press-x ha-svg-icon {
+            --mdc-icon-size: 18px;
+        }
+        .every-press-x:hover {
+            background: var(--divider-color);
             color: var(--primary-text-color);
         }
         .pair-warn {

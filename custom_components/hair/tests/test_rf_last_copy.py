@@ -141,6 +141,7 @@ class TestNoPressIsLost:
         for cached in (rf_family._family_of, rf_family._rolling_family,
                        rf_family._rolling_identity):
             cached.cache_clear()
+        self.store = store
         rows = [s for d in store.get_all_devices() for s in d.signals]
         return rows, mon.rf_always_on.counters(ao.RID)
 
@@ -151,6 +152,10 @@ class TestNoPressIsLost:
 
     async def test_an_unread_remote_files_every_press(self, fake_hass):
         rows, counters = await self._replay(fake_hass, reader=False)
-        assert sum(row.hit_count for row in rows) == 24
+        # Every press is a new code, so the card is marked and keeps only
+        # its newest rows; the card itself counts every press.
+        (card,) = self.store.get_all_devices()
+        assert card.hit_count == 24
+        assert sum(row.hit_count for row in rows) == len(rows) == 8
         assert counters["minted"] == 24
         assert counters["lone_frames"] == 0

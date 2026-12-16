@@ -13,6 +13,10 @@
  * line of their own (``renderDiamonds``), display only. Saving the
  * default name stores nothing, so the row keeps following it.
  *
+ * With ``open``, the name box is open from the start while the row has
+ * no name, and stays open until it has one (a recognized button's row,
+ * ``placeholder`` "Button 3"). It takes no focus by itself.
+ *
  * Owns its own edit state and persists via api.setSignalAlias. Emits
  * ``alias-changed`` ({ id, alias }) on save so the host can sync
  * its local model, and ``alias-error`` (message) on failure.
@@ -50,11 +54,38 @@ export class IrSignalAlias extends LitElement {
     /** The name it arrives with ("Channel 6 · Button 4"). */
     @property({ attribute: false }) public defaultName = "";
 
+    /** Open the name box at once while the row has no name. */
+    @property({ type: Boolean }) public open = false;
+    /** The name box's placeholder, in place of the usual one. */
+    @property() public placeholder = "";
+
     @state() private _editing = false;
     @state() private _draft = "";
+    /** The box opened by itself: it takes no focus. */
+    private _openedQuietly = false;
+
+    /** The name just saved, until the host's row carries it. */
+    private _saved = "";
+
+    /** The box stays open: ``open`` and the row has no name. */
+    private get _stayOpen(): boolean {
+        return this.open && !this.signal?.alias && !this._saved;
+    }
+
+    protected willUpdate(changed: PropertyValues): void {
+        if (changed.has("signal") && this.signal?.alias) this._saved = "";
+        if (this._stayOpen && !this._editing && !this.disabled) {
+            this._draft = "";
+            this._editing = true;
+            this._openedQuietly = true;
+        } else if (this._editing && this._openedQuietly && !this._stayOpen) {
+            this._editing = false;
+        }
+        super.willUpdate(changed);
+    }
 
     protected updated(changed: PropertyValues): void {
-        if (changed.has("_editing") && this._editing) {
+        if (changed.has("_editing") && this._editing && !this._openedQuietly) {
             const input = this.shadowRoot?.querySelector<HTMLInputElement>(".alias-input");
             input?.focus();
             input?.select();
@@ -65,13 +96,14 @@ export class IrSignalAlias extends LitElement {
         if (this.disabled) return;
         e?.stopPropagation();
         this._draft = this.signal.alias || (this.named ? this.defaultName : "");
+        this._openedQuietly = false;
         this._editing = true;
     }
 
     private _onKeydown(e: KeyboardEvent): void {
         if (e.key === "Enter") {
             void this._commit();
-        } else if (e.key === "Escape") {
+        } else if (e.key === "Escape" && !this._stayOpen) {
             this._editing = false;
         }
     }
@@ -79,6 +111,7 @@ export class IrSignalAlias extends LitElement {
     private async _commit(): Promise<void> {
         if (!this._editing) return;
         let alias = this._draft.trim();
+        if (!alias && this._stayOpen) return;
         this._editing = false;
         // The name it arrives with is no alias: keep following it.
         if (this.named && alias === this.defaultName) alias = "";
@@ -92,6 +125,7 @@ export class IrSignalAlias extends LitElement {
     }
 
     private async _save(alias: string): Promise<void> {
+        this._saved = alias;
         try {
             await this.api.setSignalAlias(this.deviceId, this.signal.id, alias);
             this.dispatchEvent(
@@ -102,6 +136,8 @@ export class IrSignalAlias extends LitElement {
                 }),
             );
         } catch (err) {
+            this._saved = "";
+            this.requestUpdate();
             this.dispatchEvent(
                 new CustomEvent("alias-error", {
                     detail: (err as Error).message,
@@ -121,19 +157,21 @@ export class IrSignalAlias extends LitElement {
                         class="alias-input"
                         type="text"
                         .value=${this._draft}
-                        placeholder=${t("alias.placeholder")}
+                        placeholder=${this.placeholder || t("alias.placeholder")}
                         @input=${(e: Event) => {
                             this._draft = (e.target as HTMLInputElement).value;
                         }}
                         @keydown=${this._onKeydown}
                         @blur=${() => void this._commit()}
                     />
-                    <button
-                        class="alias-clear"
-                        title=${t("alias.clear")}
-                        @mousedown=${(e: Event) => e.preventDefault()}
-                        @click=${() => void this._clear()}
-                    >✕</button>
+                    ${this._stayOpen
+                        ? ""
+                        : html`<button
+                              class="alias-clear"
+                              title=${t("alias.clear")}
+                              @mousedown=${(e: Event) => e.preventDefault()}
+                              @click=${() => void this._clear()}
+                          >✕</button>`}
                 </span>
             `;
         }

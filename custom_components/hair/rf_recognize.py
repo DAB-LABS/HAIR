@@ -1,0 +1,559 @@
+"""Recognize Remote: learn a marked card's buttons from the order they
+are pressed.
+
+A radio card whose every press is a different code ("suspected") can
+have its buttons recognized. The user presses each button four times in
+turn (round 1: button 1, then button 2, ...), ends the list with "No more
+buttons", then presses the same buttons in the same order four times
+more (round 2). Each button's rule is then made by the engine
+(``SignalStore.learn_button``, ``rf_learn``): its round-1 presses are the
+first sitting, its round-2 presses the second, and every other button's
+presses are the others. With one button there are no others, and the
+rule names the remote (``rf_learn.learn_alone``).
+
+A button whose rule fails is asked for once more: four new presses take
+the place of its round-2 presses, and it is tried again. A second
+failure leaves it unrecognized.
+
+What counts as one press is a new code minted on the card while the
+session is open, counted once however many receivers heard it (the
+monitor's own judgement, ``SignalMonitor._every_press_run``). A code
+already on the card is no press. The session keeps a copy of each
+press's row, since the card trims its rows. Nothing here is stored
+until the session finishes: a cancel, 120 seconds with no press, or a
+Home Assistant restart leaves the card as it was.
+
+At the finish, each recognized button's rule is kept on the card with a
+row of its own (its ``RFL:`` identity, a hit for each of its presses),
+and the card is ``UnknownDevice.rf_recognized``: a code heard once that
+no rule names is kept under the card's cap and not shown
+(``signal_store.unnamed_row``). A session ends with no change when the
+card's mark clears, since its remote repeats a code.
+
+A recognized card runs a session again only once its buttons have
+stopped being recognized (``SignalMonitor.recognize_again``: five new
+codes in a row that no rule names). A ``recognized`` result then retires
+the old buttons first (``SignalStore.retire_buttons``): their rules and
+rows go, and each leaves a record of its name and identity. A new row
+given an old button's name takes over its triggers
+(``SignalMonitor._carry_over``). A ``not_recognized`` result changes
+nothing.
+
+A press of another remote during a session would loosen a rule so that
+it named that remote's button too. Before the engine is asked, the
+presses are checked for one (``foreign_presses``), and a button whose
+presses hold one is not recognized. A recognized button is still a code
+heard on the air: nothing sends it (``rf_send.rolling_row``).
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from .const import (
+    MEDIUM_RF,
+    RECOGNIZE_IDLE_S,
+    RECOGNIZE_PRESSES,
+    ROLLING_SUSPECTED,
+)
+from .models import UnknownDevice, UnknownSignal, copy_rf_fields
+
+ROUND_FIRST = 1
+ROUND_SECOND = 2
+ROUND_RETRY = "retry"
+
+STATUS_RECOGNIZED = "recognized"
+STATUS_NOT_RECOGNIZED = "not_recognized"
+# The session ended by itself: no press for ``RECOGNIZE_IDLE_S``.
+STATUS_TIMED_OUT = "timed_out"
+
+# Why a call was refused.
+NOT_FOUND = "not_found"
+NOT_MARKED = "not_marked"
+# The card already has recognized buttons that are still recognized: it
+# can run again once they stop being (``Recognizer`` ``again``).
+ALREADY_RECOGNIZED = "already_recognized"
+BUSY = "busy"
+NOT_ACTIVE = "not_active"
+NOT_NOW = "not_now"
+
+# Why a button was not recognized, beside rf_learn's reasons.
+FOREIGN_PRESS = "foreign_press"
+
+# A few presses that alone hold the rarer value on at least this many
+# positions, positions every other press agrees on, are another remote's
+# presses (``foreign_presses``). In a short session (under
+# ``FOREIGN_LONG_SESSION`` presses) the changing part of the frame gives
+# such a pattern by chance more often, so it needs more positions. A set
+# at the very start or the very end of the session needs more still: a
+# counter carrying in the session moves a few positions for every press
+# after it.
+FOREIGN_MIN_POSITIONS = 2
+FOREIGN_SHORT_POSITIONS = 3
+FOREIGN_EDGE_POSITIONS = 4
+FOREIGN_LONG_SESSION = 16
+
+
+def foreign_presses(presses: Sequence[str | None], slots: Sequence[int]) -> set[int]:
+    """The indexes of presses that are another remote's, in time order.
+
+    ``presses`` are bit strings (None for a press that could not be read),
+    ``slots`` the button each was counted for. For each position, the
+    presses holding the rarer value are its minority. A minority of at
+    most a quarter of the presses that is the same set on
+    ``FOREIGN_MIN_POSITIONS`` positions or more (``FOREIGN_SHORT_POSITIONS``
+    in a short session) is a group of presses that differ from all the
+    rest on bits the rest share: a remote's serial number, which a press
+    of another remote does not share. Not a group of whole buttons (a
+    button's own bits), and a group at the very start or end of the
+    session only on ``FOREIGN_EDGE_POSITIONS`` positions or more (a
+    counter carrying once in the session moves a few positions that way).
+    """
+    readable = [i for i, bits in enumerate(presses) if bits is not None]
+    lengths = {len(presses[i]) for i in readable}
+    if len(lengths) != 1:
+        return set()
+    width = lengths.pop()
+    everyone = frozenset(readable)
+    counts: dict[frozenset[int], int] = {}
+    for pos in range(width):
+        ones = frozenset(i for i in readable if presses[i][pos] == "1")
+        zeros = everyone - ones
+        if not ones or not zeros or len(ones) == len(zeros):
+            continue
+        minority = ones if len(ones) < len(zeros) else zeros
+        counts[minority] = counts.get(minority, 0) + 1
+    buttons: dict[int, set[int]] = {}
+    for i in readable:
+        buttons.setdefault(slots[i], set()).add(i)
+    flagged: set[int] = set()
+    least = (
+        FOREIGN_MIN_POSITIONS if len(readable) >= FOREIGN_LONG_SESSION
+        else FOREIGN_SHORT_POSITIONS
+    )
+    for minority, count in counts.items():
+        if count < least or len(minority) > max(1, len(readable) // 4):
+            continue
+        if all(own <= minority or not own & minority for own in buttons.values()):
+            continue
+        k = len(minority)
+        edge = minority in (frozenset(readable[:k]), frozenset(readable[-k:]))
+        if edge and count < FOREIGN_EDGE_POSITIONS:
+            continue
+        flagged |= minority
+    return flagged
+
+
+@dataclass
+class _Press:
+    """One session press: the button it was counted for and a copy of
+    its row as it was heard."""
+
+    button: int
+    row: UnknownSignal
+
+
+@dataclass
+class _Session:
+    card_id: str
+    last_press: float
+    round: int | str = ROUND_FIRST
+    # 0-based button being asked for.
+    button: int = 0
+    buttons: int | None = None
+    first: list[list[_Press]] = field(default_factory=lambda: [[]])
+    second: list[list[_Press]] = field(default_factory=list)
+    retry: list[_Press] = field(default_factory=list)
+    # Every press in the order heard.
+    heard: list[_Press] = field(default_factory=list)
+    # The engine's answer for each button (``SignalStore.learn_button``).
+    outcomes: dict[int, dict[str, Any]] = field(default_factory=dict)
+    retried: set[int] = field(default_factory=set)
+    timer: Any = None
+
+    @property
+    def presses(self) -> int:
+        if self.round == ROUND_FIRST:
+            return len(self.first[self.button])
+        if self.round == ROUND_SECOND:
+            return len(self.second[self.button])
+        return len(self.retry)
+
+
+def marked_card(card: Any) -> bool:
+    """Can a session run on this card? A sniffed radio card filed by its
+    format (no reader reads its codes) whose every press is different."""
+    from .rf_format import PREFIX
+
+    return (
+        getattr(card, "medium", None) == MEDIUM_RF
+        and getattr(card, "source", None) == "sniffed"
+        and str(getattr(card, "fingerprint", "") or "").startswith(PREFIX)
+        and getattr(card, "rolling_state", None) == ROLLING_SUSPECTED
+    )
+
+
+class Recognizer:
+    """The Recognize Remote sessions, one per card at most, in memory.
+
+    ``store`` is the ``SignalStore``. ``on_change(card_id, state)`` runs on
+    every change of a session. ``call_later(delay, fn)`` is the event
+    loop's in production; the 120 second end is also checked on every
+    call and press, so a timer that never runs only delays it.
+    """
+
+    def __init__(
+        self,
+        store: Any,
+        on_change: Callable[[str, dict[str, Any]], None],
+        call_later: Callable[[float, Callable[[], None]], Any] | None = None,
+        again: Callable[[str], bool] | None = None,
+        bound: Callable[[str], bool] | None = None,
+    ) -> None:
+        self._store = store
+        self._on_change = on_change
+        self._call_later = call_later
+        # May a card whose buttons were recognized run a session again?
+        self._again = again
+        # Has anything (a trigger, a Remote's button) been made from this
+        # identity?
+        self._bound = bound
+        self._sessions: dict[str, _Session] = {}
+        # Each card's last result, until its next session starts.
+        self._results: dict[str, dict[str, Any]] = {}
+
+    # -----------------------------------------------------------------
+    # The panel's calls
+    # -----------------------------------------------------------------
+
+    def start(self, card_id: str, now: float | None = None) -> str | None:
+        """Start a session on a card. None when it started, else why not:
+        ``not_found``, ``busy``, ``not_marked`` or ``already_recognized``
+        (a card with a recognized button, unless its buttons have stopped
+        being recognized)."""
+        now = time.monotonic() if now is None else now
+        card = self._store.get_device(card_id)
+        if card is None:
+            return NOT_FOUND
+        self._check_idle(card_id, now)
+        if card_id in self._sessions:
+            return BUSY
+        if not marked_card(card):
+            return NOT_MARKED
+        if (getattr(card, "rf_recognized", False) or getattr(card, "rf_learned", None)) and not (
+            self._again is not None and self._again(card_id)
+        ):
+            return ALREADY_RECOGNIZED
+        self._results.pop(card_id, None)
+        session = _Session(card_id=card_id, last_press=now)
+        self._sessions[card_id] = session
+        self._arm(session)
+        self._changed(card_id)
+        return None
+
+    def no_more_buttons(self, card_id: str, now: float | None = None) -> str | None:
+        """End round 1's list ("No more buttons"). Only when the button
+        asked for has no press yet and one button at least is complete.
+        None when accepted, else ``not_active`` or ``not_now``."""
+        now = time.monotonic() if now is None else now
+        self._check_idle(card_id, now)
+        session = self._sessions.get(card_id)
+        if session is None:
+            return NOT_ACTIVE
+        if not self._can_finish_list(session):
+            return NOT_NOW
+        session.first.pop()
+        session.buttons = len(session.first)
+        session.second = [[] for _ in range(session.buttons)]
+        session.round = ROUND_SECOND
+        session.button = 0
+        session.last_press = now
+        self._arm(session)
+        self._changed(card_id)
+        return None
+
+    def cancel(self, card_id: str) -> bool:
+        """End a session with no change to the card. With no session
+        open, forget the card's last result instead (nothing else on the
+        card changes). False when there was neither."""
+        session = self._sessions.pop(card_id, None)
+        if session is None:
+            if self._results.pop(card_id, None) is None:
+                return False
+            self._changed(card_id)
+            return True
+        self._disarm(session)
+        self._changed(card_id)
+        return True
+
+    def active(self, card_id: str) -> bool:
+        return card_id in self._sessions
+
+    def state(self, card_id: str, now: float | None = None) -> dict[str, Any]:
+        """Where a card's session stands, in the panel's shape."""
+        now = time.monotonic() if now is None else now
+        self._check_idle(card_id, now)
+        return self._state(card_id)
+
+    # -----------------------------------------------------------------
+    # The monitor's hook
+    # -----------------------------------------------------------------
+
+    def on_press(
+        self, card: UnknownDevice, signal: UnknownSignal, now: float | None = None,
+    ) -> None:
+        """A new code minted on ``card``, counted as one press of it."""
+        session = self._sessions.get(card.id)
+        if session is None:
+            return
+        now = time.monotonic() if now is None else now
+        if self._check_idle(card.id, now):
+            return
+        row = UnknownSignal(
+            fingerprint=signal.fingerprint,
+            byte_hash=signal.byte_hash,
+            protocol=signal.protocol,
+            raw_timings=[int(v) for v in signal.raw_timings or []],
+            frequency=signal.frequency,
+            first_seen=signal.first_seen,
+            last_seen=signal.last_seen,
+        )
+        copy_rf_fields(signal, row)
+        press = _Press(session.button, row)
+        session.heard.append(press)
+        session.last_press = now
+        if session.round == ROUND_FIRST:
+            presses = session.first[session.button]
+            presses.append(press)
+            if len(presses) == RECOGNIZE_PRESSES:
+                session.button += 1
+                session.first.append([])
+        elif session.round == ROUND_SECOND:
+            presses = session.second[session.button]
+            presses.append(press)
+            if len(presses) == RECOGNIZE_PRESSES:
+                session.button += 1
+                if session.button == session.buttons:
+                    for i in range(session.buttons):
+                        session.outcomes[i] = self._judge(session, i)
+                    self._next_retry(session)
+        else:
+            session.retry.append(press)
+            if len(session.retry) == RECOGNIZE_PRESSES:
+                i = session.button
+                session.second[i] = session.retry
+                session.retry = []
+                session.retried.add(i)
+                session.outcomes[i] = self._judge(session, i)
+                self._next_retry(session)
+        if card.id in self._sessions:
+            self._arm(session)
+        self._changed(card.id)
+
+    # -----------------------------------------------------------------
+    # Inside
+    # -----------------------------------------------------------------
+
+    @staticmethod
+    def _can_finish_list(session: _Session) -> bool:
+        return (
+            session.round == ROUND_FIRST
+            and session.button >= 1
+            and not session.first[session.button]
+        )
+
+    def _state(self, card_id: str) -> dict[str, Any]:
+        session = self._sessions.get(card_id)
+        if session is None:
+            return {
+                "active": False,
+                "round": None,
+                "button": None,
+                "buttons": None,
+                "presses": 0,
+                "can_finish_list": False,
+                "result": self._results.get(card_id),
+            }
+        return {
+            "active": True,
+            "round": session.round,
+            "button": session.button + 1,
+            "buttons": session.buttons,
+            "presses": session.presses,
+            "can_finish_list": self._can_finish_list(session),
+            "result": None,
+        }
+
+    def _changed(self, card_id: str) -> None:
+        self._on_change(card_id, self._state(card_id))
+
+    def _arm(self, session: _Session) -> None:
+        self._disarm(session)
+        if self._call_later is None:
+            return
+        card_id = session.card_id
+
+        def _expire() -> None:
+            self._check_idle(card_id, time.monotonic())
+
+        try:
+            session.timer = self._call_later(RECOGNIZE_IDLE_S, _expire)
+        except Exception:  # a timer is a convenience; the lazy check stands
+            session.timer = None
+
+    @staticmethod
+    def _disarm(session: _Session) -> None:
+        timer, session.timer = session.timer, None
+        cancel = getattr(timer, "cancel", None)
+        if callable(cancel):
+            cancel()
+
+    def _check_idle(self, card_id: str, now: float) -> bool:
+        """End a session whose last press is ``RECOGNIZE_IDLE_S`` old, with
+        no change to the card and a ``timed_out`` result, so the card
+        says so. True when it ended."""
+        session = self._sessions.get(card_id)
+        if session is None or now - session.last_press < RECOGNIZE_IDLE_S:
+            return False
+        self._sessions.pop(card_id, None)
+        self._disarm(session)
+        self._results[card_id] = {
+            "status": STATUS_TIMED_OUT, "recognized": [], "failed": [],
+            "fingerprints": {}, "keep_names": False,
+        }
+        self._changed(card_id)
+        return True
+
+    def clear_result(self, card_id: str) -> None:
+        """Forget a card's last result, telling the panel, unless a
+        session is open on it."""
+        if card_id in self._sessions or self._results.pop(card_id, None) is None:
+            return
+        self._changed(card_id)
+
+    def _judge(self, session: _Session, i: int) -> dict[str, Any]:
+        """The engine's answer for button ``i`` from the presses the
+        session holds now, or ``foreign_press``."""
+        from .rf_format import read_bits
+
+        own = session.first[i] + session.second[i]
+        used = {id(p) for group in session.first + session.second for p in group}
+        heard = [p for p in session.heard if id(p) in used]
+        bits = []
+        for press in heard:
+            read = read_bits(press.row.raw_timings)
+            bits.append(read[1] if read is not None else None)
+        flagged = {
+            id(heard[k]) for k in foreign_presses(bits, [p.button for p in heard])
+        }
+        if any(id(p) in flagged for p in own):
+            return {"success": False, "reason": FOREIGN_PRESS}
+        groups = [
+            [
+                p.row.raw_timings
+                for p in session.first[j] + session.second[j]
+                if id(p) not in flagged
+            ]
+            for j in range(session.buttons or 0)
+            if j != i
+        ]
+        others = [frame for group in groups for frame in group]
+        if (session.buttons or 0) > 1 and not others:
+            from .rf_learn import TOO_FEW_PRESSES
+
+            return {"success": False, "reason": TOO_FEW_PRESSES}
+        return self._store.learn_button(
+            session.card_id,
+            [p.row.raw_timings for p in session.first[i]],
+            others,
+            [p.row.raw_timings for p in session.second[i]],
+            name=f"Button {i + 1}",
+            keep=False,
+            other_buttons=groups or None,
+        )
+
+    def _next_retry(self, session: _Session) -> None:
+        """Ask for the next failed button not yet asked again, or finish."""
+        for i in sorted(session.outcomes):
+            if not session.outcomes[i].get("success") and i not in session.retried:
+                session.round = ROUND_RETRY
+                session.button = i
+                session.retry = []
+                return
+        self._finish(session)
+
+    def _finish(self, session: _Session) -> None:
+        """Keep the recognized buttons' rules and rows on the card."""
+        self._sessions.pop(session.card_id, None)
+        self._disarm(session)
+        card = self._store.get_device(session.card_id)
+        recognized: list[int] = []
+        fingerprints: dict[int, str] = {}
+        keep_names = False
+        if card is not None and any(
+            o.get("success") for o in session.outcomes.values()
+        ):
+            # A card recognized before: its old buttons are retired first.
+            for record in self._store.retire_buttons(card):
+                if record["name"] and self._is_bound(record["decoded_fingerprint"]):
+                    keep_names = True
+        for i in sorted(session.outcomes):
+            outcome = session.outcomes[i]
+            if not outcome.get("success") or card is None:
+                continue
+            if self._store.add_learned(card.id, outcome["rule"]) is not None:
+                continue
+            recognized.append(i)
+            fingerprints[i] = outcome["fingerprint"]
+        failed = [i for i in range(session.buttons or 0) if i not in recognized]
+        if recognized and card is not None:
+            rows = []
+            for i in recognized:
+                presses = session.first[i] + session.second[i]
+                rows.append(_recognized_row(presses, fingerprints[i]))
+            self._store.recognize_card(card, rows)
+            status = STATUS_RECOGNIZED
+        else:
+            status = STATUS_NOT_RECOGNIZED
+        self._results[session.card_id] = {
+            "status": status,
+            "recognized": [i + 1 for i in recognized],
+            "failed": [i + 1 for i in failed],
+            "fingerprints": {str(i + 1): fingerprints[i] for i in recognized},
+            # Old buttons with names that triggers or a Remote's buttons
+            # were made from: the same names keep them.
+            "keep_names": keep_names,
+        }
+
+    def _is_bound(self, fingerprint: str) -> bool:
+        if self._bound is None:
+            return False
+        try:
+            return self._bound(fingerprint) is True
+        except Exception:  # a question must never cost the result
+            return False
+
+
+def _recognized_row(presses: list[_Press], fingerprint: str) -> UnknownSignal:
+    """A recognized button's row, made from its first press: its rule's
+    identity and a hit for each of its presses, with no name."""
+    source = presses[0].row
+    stamp = datetime.now(UTC).isoformat()
+    row = UnknownSignal(
+        fingerprint=source.fingerprint,
+        byte_hash=source.byte_hash,
+        decoded_fingerprint=fingerprint,
+        protocol=source.protocol,
+        raw_timings=list(source.raw_timings),
+        frequency=source.frequency,
+        hit_count=len(presses),
+        first_seen=source.first_seen,
+        last_seen=stamp,
+        decode_covers=True,
+    )
+    copy_rf_fields(source, row)
+    return row
+

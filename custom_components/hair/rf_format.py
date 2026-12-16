@@ -36,6 +36,10 @@ key is the first frame's; a later frame of the same coding and length
 joins the card when its unit is within 15 percent (``nearest_card``),
 so a remote whose unit sits between two round numbers is not split.
 
+``read_bits`` gives the same kind with the bits the frame carries, and
+nothing of what they mean: Recognize Remote (``rf_learn``) compares
+them press against press.
+
 Only a frame HAIR has not filed before is keyed here: a row is found by
 its own identity first and stays on the card it has. A frame a reader
 reads, the 24-symbol address-first kind, and a frame of none of these
@@ -97,6 +101,31 @@ def read_format(frame: list[int] | tuple[int, ...] | None) -> Format | None:
         return None
 
 
+def read_bits(
+    frame: list[int] | tuple[int, ...] | None,
+) -> tuple[Format, str] | None:
+    """The kind of code one frame is, as ``read_format`` gives it, with
+    the bits it carries as a string of 0 and 1, first sent first; or None
+    when it is none of the three codings. Never raises.
+
+    - pulse-width: a long mark is 1, a short one 0;
+    - pulse-distance: a long space is 1, a short one 0;
+    - Manchester: the first half of each bit, high 1 and low 0. A
+      receiver that hears every level the other way up reads every bit
+      the other way up too, so bits read on one receiver are compared
+      with bits read on the same kind of receiver.
+
+    Nothing here says what the bits mean: no field, no check, no counter.
+    """
+    try:
+        edges = [abs(int(v)) for v in canonical_edges(list(frame or []))]
+        if len(edges) < 2 * MIN_BITS or min(edges) <= 0:
+            return None
+        return _pulse_pairs_read(edges) or _manchester_read(edges)
+    except (ArithmeticError, IndexError, TypeError, ValueError):
+        return None
+
+
 def format_key(frame: list[int] | tuple[int, ...] | None) -> str | None:
     """The card key of an unread frame's kind, or None."""
     read = read_format(frame)
@@ -109,6 +138,13 @@ def _level_count(values: list[int]) -> int:
 
 def _pulse_pairs(edges: list[int]) -> Format | None:
     """Pulse-width or pulse-distance: the frame's body as pairs."""
+    read = _pulse_pairs_read(edges)
+    return read[0] if read is not None else None
+
+
+def _pulse_pairs_read(edges: list[int]) -> tuple[Format, str] | None:
+    """``_pulse_pairs`` with the bits: a long mark (pulse-width) or a
+    long space (pulse-distance) is 1."""
     parts = split_body(FramePiece(tuple(edges), None))
     body = list(parts.body)
     pairs = len(body) // 2
@@ -121,14 +157,17 @@ def _pulse_pairs(edges: list[int]) -> Format | None:
     period = median(sums)
     if mark_levels == 2 and space_levels == 2:
         if all(abs(s - period) <= _PERIOD_TOLERANCE * period for s in sums):
-            return Format(CODING_PWM, round(period), pairs)
+            middle = (min(marks) + max(marks)) / 2
+            bits = "".join("1" if mark > middle else "0" for mark in marks)
+            return Format(CODING_PWM, round(period), pairs), bits
         return None
     if mark_levels == 1 and space_levels == 2:
         short = min(spaces)
         shorts = [s for s in spaces if s < _PPM_SPACE_RATIO * short]
         if len(shorts) == len(spaces):
             return None
-        return Format(CODING_PPM, round(median(marks) + median(shorts)), pairs)
+        bits = "".join("0" if space < _PPM_SPACE_RATIO * short else "1" for space in spaces)
+        return Format(CODING_PPM, round(median(marks) + median(shorts)), pairs), bits
     return None
 
 
@@ -144,6 +183,14 @@ def _halves(width: int, half: float) -> int | None:
 def _manchester(edges: list[int]) -> Format | None:
     """Manchester: every width one or two half-symbols, and the levels
     pairing off into bits."""
+    read = _manchester_read(edges)
+    return read[0] if read is not None else None
+
+
+def _manchester_read(edges: list[int]) -> tuple[Format, str] | None:
+    """``_manchester`` with the bits: the first half of each pair, and a
+    last single half (a bit whose second half ran into the silence) as
+    the bit it begins."""
     # The lead-in: everything up to the last run at least four times as
     # long as every width after it. ``start`` keeps the level: an even
     # index is a mark.
@@ -194,7 +241,8 @@ def _manchester(edges: list[int]) -> Format | None:
             body[2 * i] != body[2 * i + 1] for i in range(whole)
         ):
             unit = (half_of[0] + half_of[1]) / 2
-            return Format(CODING_MC, round(unit), whole + len(body) % 2)
+            bits = "".join(str(body[2 * i]) for i in range(whole + len(body) % 2))
+            return Format(CODING_MC, round(unit), whole + len(body) % 2), bits
     return None
 
 

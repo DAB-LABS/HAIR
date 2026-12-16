@@ -1185,6 +1185,29 @@ class TriggerManager:
             await self._store.async_save()
         return {"rewired": rewired, "skipped": skipped}
 
+    async def rewire_identity(self, old_decoded: str, row: Any) -> list[str]:
+        """Repoint every trigger made from a decoded identity (a Remote's
+        buttons among them) to the row that now has another one: a
+        recognized button carried over to its new rule (Recognize Remote).
+        Each takes the row's whole identity and radio signal. Returns the
+        names of the triggers moved."""
+        moved: list[str] = []
+        for trigger in self._store.get_all_triggers():
+            if trigger.decoded_fingerprint != old_decoded:
+                continue
+            trigger.signal_fingerprint = row.fingerprint
+            trigger.protocol = row.protocol
+            trigger.code = getattr(row, "code", None)
+            trigger.byte_hash = row.byte_hash
+            trigger.decoded_fingerprint = row.decoded_fingerprint
+            if is_rf(trigger):
+                copy_rf_signal(row, trigger)
+            self._store.update_trigger(trigger)
+            moved.append(trigger.name)
+        if moved:
+            await self._store.async_save()
+        return moved
+
     # -----------------------------------------------------------------
     # Subscriber management (WebSocket push for card glow)
     # -----------------------------------------------------------------

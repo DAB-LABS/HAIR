@@ -1494,6 +1494,14 @@ export interface UnknownSignal {
      *  null. HAIR never sends a rolling code it heard, so such a row cannot be a
      *  device command. Infrared rows carry no key. */
     rf_rolling?: "keeloq" | "somfy_rts" | null;
+    /** True on every row of a card whose every press is different.
+     *  Absent otherwise. */
+    rf_suspected?: boolean;
+    /** True on a row of a card whose buttons were recognized that no rule
+     *  names and that was heard once: kept, and not shown. */
+    rf_unnamed?: boolean;
+    /** The row's code was heard on two presses: its remote repeats it. */
+    pressed_again?: boolean;
     /** Radio rows only: the row's name where its family names its rows
      *  ("Channel 1 · Up"), as name keys (rolling-channel.ts), or null. */
     rf_row_name?: import("./rolling-channel.js").RowName | null;
@@ -1614,6 +1622,19 @@ export interface UnknownDeviceSummary {
     /** A rolling remote's card: its family, address and
      *  pairing. Null or absent for any other card. */
     rolling?: RollingCardInfo | null;
+    /** Radio cards only: "suspected" when every press of the remote is a
+     *  different code; "none", null or absent otherwise. */
+    rolling_state?: string | null;
+    /** Radio cards only: Recognize Remote recognized its buttons. */
+    rf_recognized?: boolean;
+    /** Radio cards only: a recognized card whose buttons stopped being
+     *  recognized; its line shows again. */
+    recognize_again?: boolean;
+    /** Radio cards only: the x closed the card's "keeps changing" line. */
+    rolling_notice_dismissed?: boolean;
+    /** Radio cards only: where a Recognize Remote session on the card
+     *  stands, and its last result. */
+    recognize?: import("./recognize-line.js").RecognizeState | null;
 }
 
 /** What a Sniffer card says about its rolling remote. Never a counter. */
@@ -1648,6 +1669,19 @@ export interface UnknownDevice {
     vendor_entity_id?: string | null;
     appliance?: string | null;
     rolling?: RollingCardInfo | null;
+    /** Radio cards only: "suspected" when every press of the remote is a
+     *  different code; "none", null or absent otherwise. */
+    rolling_state?: string | null;
+    /** Radio cards only: Recognize Remote recognized its buttons. */
+    rf_recognized?: boolean;
+    /** Radio cards only: a recognized card whose buttons stopped being
+     *  recognized; its line shows again. */
+    recognize_again?: boolean;
+    /** Radio cards only: the x closed the card's "keeps changing" line. */
+    rolling_notice_dismissed?: boolean;
+    /** Radio cards only: where a Recognize Remote session on the card
+     *  stands, and its last result. */
+    recognize?: import("./recognize-line.js").RecognizeState | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1911,6 +1945,9 @@ export interface UnknownSignalEvent {
      *  the frame, or null when no shown family fits (rf-family-label.ts).
      *  Infrared rows carry no key. */
     rf_family?: RfFamily | null;
+    /** A code no rule names on a card whose buttons were recognized: kept,
+     *  and not shown. */
+    rf_unnamed?: boolean;
 }
 
 // ---------------------------------------------------------------------------

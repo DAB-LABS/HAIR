@@ -52,9 +52,12 @@ from .const import (
     ECHO_GARBLE_SIMILARITY,
     EVENT_DISMISS_ACTIVITY,
     EVENT_RECEIVER_HEARD,
+    EVENT_RECOGNIZE_UPDATED,
     EVENT_SIGNAL_DETECTED,
     EVENT_SIGNAL_REMOVED,
     EVENT_SIGNAL_UPDATED,
+    EVERY_PRESS_DIFFERENT_PRESSES,
+    EVERY_PRESS_DIFFERENT_WINDOW_S,
     HEARD_BY_PRESS_S,
     HOLD_RADIO_HOLD_MIN_S,
     HOLD_RADIO_RELEASE_MIN_S,
@@ -71,19 +74,26 @@ from .const import (
     MIRROR_UNKNOWN_SEND_FP_PREFIX,
     PINNED_ECHO_GUARD_S,
     PINNED_TICKET_ARM_FALLBACK_S,
+    PRESSED_AGAIN_MIN_S,
     RECEIVER_ECHO_RECOGNIZED,
     RECEIVER_HEARD_MIN_GAP_S,
+    RECOGNIZE_AGAIN_RUN,
     REPEAT_ATTRIBUTION_WINDOW,
     RF_BURST_HOLD_S,
     RF_BURST_SILENCE_S,
+    RF_EVERY_PRESS_MESSAGE,
     RF_GAP_MEASURED,
     RF_MIN_BODY_EDGES,
     RF_MIN_FRAMES,
     RF_PROTOCOL,
     RF_RECEIVER_REPEATS_RECOGNIZED,
+    RF_RECOGNIZED_ROW,
+    RF_RECOGNIZED_ROW_MESSAGE,
     RF_ROLLING_CODE,
     RF_ROLLING_CODE_MESSAGE,
     RF_UNREAD_MIN_EDGES,
+    ROLLING_NONE,
+    ROLLING_SUSPECTED,
     SEND_REPEAT_GAP,
     SIGNAL_CLUSTER_THRESHOLD,
     SIGNAL_RATE_LIMIT_PER_SEC,
@@ -121,7 +131,8 @@ from .protocol_decode import (
     rebuild_reproduces,
     try_decode_identity,
 )
-from .signal_store import KIND_SUFFIX, SignalStore, label_kind_pair
+from .rf_learn import is_learned
+from .signal_store import KIND_SUFFIX, SignalStore, label_kind_pair, unnamed_row
 from .storage import HAIRStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -228,7 +239,9 @@ class NormalizedSignal:
         return MEDIUM_RF if self.rf is not None else "ir"
 
 
-def _normalize_rf(parsed: Any) -> NormalizedSignal:
+def _normalize_rf(
+    parsed: Any, learned: Iterable[dict[str, Any]] | None = None,
+) -> NormalizedSignal:
     """Normalize a radio capture: identity from its frames, no decoders.
 
     ``parsed`` is the CaptureResult ``_on_rf_signal`` built, whose
@@ -245,9 +258,16 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
     (remote and button), and its card is that remote. The decoded tier
     wins every match, so each press of one button is the same code
     although part of the frame changes on every press.
+
+    A frame filed by its format may be a press of a recognized button
+    (Recognize Remote, rf_learn): ``learned`` holds the catalog's
+    learned rules, and a frame one rule names gets that rule's
+    ``RFL:`` identity as its decoded fingerprint. Its card is still the
+    format card, and no family is read from it. The rules are passed in
+    so this stays pure.
     """
     from .rf_family import fixed_identity, read_by_a_family, rolling_identity
-    from .rf_format import format_key
+    from .rf_format import PREFIX, format_key
 
     analysis = parsed.rf
     # The frequency it was heard on, where known: a family may be read
@@ -274,6 +294,11 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
         card = analysis.device_key
     else:
         card = format_key(parsed.raw_timings) or analysis.device_key
+    recognized = (
+        _learned_identity(parsed.raw_timings, learned)
+        if learned and not rolling and not fixed and card.startswith(PREFIX)
+        else None
+    )
     return NormalizedSignal(
         protocol=parsed.protocol,
         code=None,
@@ -286,10 +311,14 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
         decoded_protocol=None,
         decoded_address=None,
         decoded_command=None,
-        decoded_fingerprint=(rolling or fixed).fingerprint if (rolling or fixed) else None,
+        decoded_fingerprint=(
+            (rolling or fixed).fingerprint if (rolling or fixed) else recognized
+        ),
         decoded_extras=None,
         norm_fp=None,
-        decode_covers=True if rolling else None,
+        # A learned button's identity covers its press as a rolling
+        # family's does: the fixed part, read from the whole frame.
+        decode_covers=True if rolling or recognized else None,
         rf=analysis,
         rf_frequency_hz=heard_hz,
     )
@@ -311,7 +340,29 @@ def unread_kind(frame: list[int] | None, frequency_hz: int | None = None) -> str
     )).dev_fp
 
 
-def normalize(parsed: Any) -> NormalizedSignal:
+def _learned_identity(
+    frame: Any, learned: Iterable[dict[str, Any]],
+) -> str | None:
+    """The ``RFL:`` identity of the one learned rule this unread frame
+    matches, or None. Never raises: a rule that cannot be read is no
+    match, and the frame files as it would without it."""
+    from .rf_format import UNIT_TOLERANCE, read_bits
+    from .rf_learn import find
+
+    try:
+        read = read_bits(frame)
+        if read is None:
+            return None
+        fmt, bits = read
+        return find(fmt.coding, fmt.unit_us, bits, learned, UNIT_TOLERANCE)
+    except Exception:  # a learned rule must never cost a capture its filing
+        _LOGGER.debug("Learned button check failed", exc_info=True)
+        return None
+
+
+def normalize(
+    parsed: Any, learned: Iterable[dict[str, Any]] | None = None,
+) -> NormalizedSignal:
     """Compute fingerprints, byte-hash, and protocol decode for a capture.
 
     Pure: no ``self`` / ``hass`` / store reference and no side effects.
@@ -319,9 +370,12 @@ def normalize(parsed: Any) -> NormalizedSignal:
     route / store / push half stays in that method. Both the Sniffer
     pipeline and the Plucker call this, and Sniffer behavior is unchanged
     (same values computed in the same order).
+
+    ``learned`` is the catalog's learned rules for a radio frame
+    (``_normalize_rf``); an infrared capture never reads them.
     """
     if is_rf(parsed) and getattr(parsed, "rf", None) is not None:
-        return _normalize_rf(parsed)
+        return _normalize_rf(parsed, learned)
     sig_fp = EventParser.signal_fingerprint(
         parsed.protocol, parsed.code, parsed.raw_timings
     )
@@ -439,18 +493,57 @@ def _sl_fuzzy_substring_ratio(needle: str, haystack: str) -> float:
     return min(prev) / n  # free end
 
 
-def _rolling_refusal(signal: Any) -> dict[str, Any] | None:
+def _rolling_refusal(signal: Any, store: Any = None) -> dict[str, Any] | None:
     """The assign doors' refusal for a rolling-code row, or None.
 
     The send path refuses it anyway (``rf_send.plan_radio_send``); this
-    says so before a command exists that could never be sent.
+    says so before a command exists that could never be sent. With the
+    catalog ``store`` given, a row of a card whose every press is
+    different is refused the same way.
     """
     from .rf_send import rolling_row
 
-    if rolling_row(signal) is None:
-        return None
-    return {"success": False, "code": RF_ROLLING_CODE,
-            "error": RF_ROLLING_CODE_MESSAGE}
+    if rolling_row(signal) is not None:
+        return {"success": False, "code": RF_ROLLING_CODE,
+                "error": RF_ROLLING_CODE_MESSAGE}
+    if _suspected(store, signal):
+        return {"success": False, "code": RF_ROLLING_CODE,
+                "error": RF_EVERY_PRESS_MESSAGE}
+    return None
+
+
+def _suspected(store: Any, row: Any) -> bool:
+    """Is the row on a card whose every press is different? Never raises."""
+    check = getattr(store, "suspected_row", None)
+    if check is None:
+        return False
+    try:
+        return check(row) is True
+    except Exception:  # a lookup must never break a door
+        _LOGGER.debug("Every-press check failed", exc_info=True)
+        return False
+
+
+def every_press_card(device: Any, signal: Any) -> bool:
+    """Can this card be marked "every press is different"?
+
+    Only a sniffed radio card filed by its format (no reader reads its
+    codes), for a row with no decoded identity. A row a learned button
+    named is one button pressed again and again: it neither counts in
+    the card's run of new codes nor clears the mark.
+    """
+    from .rf_format import PREFIX
+    from .rf_learn import is_learned
+
+    decoded = getattr(signal, "decoded_fingerprint", None)
+    if is_learned(decoded):
+        return False
+    return (
+        getattr(device, "medium", None) == MEDIUM_RF
+        and getattr(device, "source", None) == "sniffed"
+        and str(getattr(device, "fingerprint", "") or "").startswith(PREFIX)
+        and not decoded
+    )
 
 
 def _apply_signal_provenance(
@@ -799,6 +892,27 @@ class SignalMonitor:
         # receivers that heard it, so another receiver's copy of it adds
         # no hit (``_new_press``). Memory only.
         self._row_press: dict[str, tuple[float, set[str]]] = {}
+        # Each radio format card's run of new codes (``_every_press_run``):
+        # how many, when the run began, and the latest counted press with
+        # the receivers that heard it. Memory only.
+        self._card_runs: dict[str, list[Any]] = {}
+        # Each recognized card's run of new codes none of its rules names
+        # (``unnamed_run``). Memory only.
+        self._unnamed_runs: dict[str, int] = {}
+        # Recognize Remote sessions (rf_recognize), in memory only.
+        from .rf_recognize import Recognizer
+
+        self.recognize = Recognizer(
+            signal_store,
+            self._recognize_changed,
+            call_later=lambda delay, fn: self._hass.loop.call_later(delay, fn),
+            again=self.recognize_again,
+            bound=self._has_triggers,
+        )
+        # When each radio row on a format card was first heard in this
+        # run (monotonic). A row not in it was first heard before the
+        # last restart, or long ago.
+        self._row_first: dict[str, float] = {}
         # Rolling-code presses already heard, in memory only (rf_replay).
         from .rf_replay import RollingReplay
 
@@ -1527,6 +1641,11 @@ class SignalMonitor:
         if not is_radio_entity(emitter_entity_id):
             return {"success": False, "code": EMITTER_WRONG_MEDIUM,
                     "error": f"{emitter_entity_id} is not a radio transmitter"}
+        # A captured rolling code, or a row of a card whose every press
+        # is different, is never sent.
+        refused = _rolling_refusal(signal, self._signal_store)
+        if refused is not None:
+            return refused
         # A Sniffer row is minted with the default count of 1, which is not
         # a choice: Test sends what one press carried, as an assigned
         # command would (``seed_send_count``), so a good capture does not
@@ -2557,7 +2676,9 @@ class SignalMonitor:
         # Plucker can reuse it without the route/store/push half below.
         # Rebound to locals to keep the downstream pipeline verbatim.
         if n is None:
-            n = normalize(parsed)
+            n = normalize(
+                parsed, self._learned_rules() if is_rf(parsed) else None,
+            )
         sig_fp = n.sig_fp
         device_address = n.device_address
         dev_fp = n.dev_fp
@@ -2737,6 +2858,7 @@ class SignalMonitor:
             and filed is None
             and not self.rf_always_on.window_open(receiver_entity_id or "")
             and not self._rolling_card_kept(decoded_fingerprint, dev_fp)
+            and not self._suspected_card_kept(dev_fp)
         ):
             self.rf_always_on.count(receiver_entity_id, "new_window_closed")
             return
@@ -2816,6 +2938,7 @@ class SignalMonitor:
                 self._signal_store.add_device(device)
 
             signal = filed_signal
+            minted = False
             if signal is None:
                 # Second line of defence: a row on this very device that
                 # the index has not caught up with still wins over
@@ -2847,6 +2970,7 @@ class SignalMonitor:
                 # just-pressed button surfaces; existing signals keep
                 # their position (only hit_count updates below).
                 device.signals.insert(0, signal)
+                minted = True
                 if software:
                     self.rf_always_on.count(receiver_entity_id, "minted")
             elif n.rf is not None:
@@ -2858,7 +2982,30 @@ class SignalMonitor:
                 signal.hit_count += 1
             signal.last_seen = now_iso
             self._stamp_heard_by(signal, receiver_entity_id)
-            if new_press:
+            # A card whose every press is a new code: each new code is a
+            # press of the card, once however many receivers heard it.
+            card_press = new_press
+            if n.rf is not None and every_press_card(device, signal):
+                again = self._pressed_again(signal, minted, new_press)
+                recognized = device.rf_recognized
+                card_press = self._every_press_run(
+                    device, minted, again, receiver_entity_id
+                )
+                if minted and card_press:
+                    # Recognize Remote only watches: one press of the card.
+                    try:
+                        self.recognize.on_press(device, signal)
+                    except Exception:  # a session must never cost a capture
+                        _LOGGER.exception("Recognize Remote: a press failed")
+                if not minted:
+                    card_press = new_press
+                elif card_press and recognized:
+                    self._count_unnamed(device.id)
+            elif n.rf is not None and new_press and is_learned(decoded_fingerprint):
+                # A recognized button heard ends the card's run of codes
+                # none of its rules names.
+                self._unnamed_runs.pop(device.id, None)
+            if card_press:
                 device.hit_count += 1
             device.last_seen = now_iso
 
@@ -2874,6 +3021,10 @@ class SignalMonitor:
             self._signal_store.enforce_signal_caps(
                 device, receiver_entity_id, spare=signal
             )
+            # A card whose every press is different keeps only its newest
+            # rows: they are never sent, and each press brings another.
+            if device.rolling_state == ROLLING_SUSPECTED:
+                self._signal_store.trim_suspected(device, spare=signal)
 
         # Capture observation (v0.5.5): confirm the ditto anchor by writing in
         # the persisted signal_id. The timestamp and dev_fp came from the sync
@@ -2932,6 +3083,12 @@ class SignalMonitor:
             # Read with the row's own frequency (``rf_family.family_of``).
             heard_hz = signal.rf_frequency_hz
             summary["rf_rolling"] = rolling_family(signal.raw_timings, frequency_hz=heard_hz)
+            # The card's verdict: "suspected" when every press of it is
+            # different, so the panel can say so and keep Test off.
+            summary["rolling_state"] = device.rolling_state
+            # A code no rule names on a card whose buttons were
+            # recognized: kept, and not shown.
+            summary["rf_unnamed"] = unnamed_row(device, signal)
             try:
                 summary["rf_family"] = family_payload(signal.raw_timings, frequency_hz=heard_hz)
             except Exception:
@@ -3678,7 +3835,7 @@ class SignalMonitor:
                 n = _normalize_rf(types.SimpleNamespace(
                     protocol=RF_PROTOCOL, raw_timings=list(analysis.frame), rf=analysis,
                     rf_frequency_hz=heard_hz,
-                ))
+                ), self._learned_rules())
                 # The infrared callback's read-only identity look-ups,
                 # without its window rule: an echo of HAIR's own send, a
                 # trigger in scope, a Device's command.
@@ -4108,6 +4265,185 @@ class SignalMonitor:
             return False
         return bool(dev_fp) and self._signal_store.get_device_by_fingerprint(dev_fp) is not None
 
+    def _count_unnamed(self, card_id: str) -> None:
+        runs = self._unnamed_runs
+        runs[card_id] = runs.pop(card_id, 0) + 1
+        if len(runs) > 256:
+            runs.pop(next(iter(runs)))
+        if runs.get(card_id) == RECOGNIZE_AGAIN_RUN:
+            # The line comes back: an old result must not cover it.
+            self.recognize.clear_result(card_id)
+
+    def unnamed_run(self, card_id: str) -> int:
+        """How many codes no rule names a recognized card has heard in a
+        row since one of its recognized buttons was heard. Memory only."""
+        return self._unnamed_runs.get(card_id, 0)
+
+    def recognize_again(self, card_id: str) -> bool:
+        """Has a recognized card heard ``RECOGNIZE_AGAIN_RUN`` new codes in
+        a row that no rule names? Its buttons have stopped being
+        recognized: the line comes back, and Recognize Remote may run
+        again on it."""
+        card = self._signal_store.get_device(card_id)
+        return (
+            card is not None
+            and bool(card.rf_recognized)
+            and self.unnamed_run(card_id) >= RECOGNIZE_AGAIN_RUN
+        )
+
+    def _has_triggers(self, decoded_fingerprint: str) -> bool:
+        """Is a trigger (a Remote's button included) made from this
+        identity? Never raises."""
+        try:
+            return any(
+                getattr(t, "decoded_fingerprint", None) == decoded_fingerprint
+                for t in self._hair_store.get_all_triggers()
+            )
+        except Exception:  # a question must never cost a result
+            _LOGGER.debug("Trigger lookup failed", exc_info=True)
+            return False
+
+    async def _carry_over(self, device: UnknownDevice, signal: UnknownSignal) -> bool:
+        """A recognized row named as a retired button was: that button's
+        triggers, a Remote's buttons among them, follow to this row, the
+        row takes its place on the card, and the record goes. Only the
+        first row given a name takes it over, and only a row no trigger
+        is bound to yet."""
+        name = (signal.alias or "").strip().casefold()
+        if not name or not is_learned(signal.decoded_fingerprint):
+            return False
+        # Only a row nothing is bound to yet: once it has a trigger of its
+        # own, or took a retired button's, a new name is only a name.
+        if self._has_triggers(signal.decoded_fingerprint):
+            return False
+        record = next(
+            (r for r in device.rf_retired
+             if (r.get("name") or "").strip().casefold() == name),
+            None,
+        )
+        if record is None:
+            return False
+        device.rf_retired.remove(record)
+        old = record.get("decoded_fingerprint")
+        if self._trigger_manager is not None and old:
+            await self._trigger_manager.rewire_identity(old, signal)
+        place = record.get("order")
+        if isinstance(place, int) and not isinstance(place, bool):
+            device.signals.remove(signal)
+            device.signals.insert(max(0, min(place, len(device.signals))), signal)
+        return True
+
+    def _recognize_changed(self, card_id: str, state: dict[str, Any]) -> None:
+        """Tell the panel a Recognize Remote session changed."""
+        result = state.get("result") or {}
+        if not state.get("active") and result.get("status") == "recognized":
+            # New buttons: the run of codes nothing named starts again.
+            self._unnamed_runs.pop(card_id, None)
+        self._hass.bus.async_fire(
+            EVENT_RECOGNIZE_UPDATED, {"device_id": card_id, **state}
+        )
+
+    def _learned_rules(self) -> list[dict[str, Any]]:
+        """The catalog's learned buttons (``SignalStore.learned_rules``),
+        or none when the catalog cannot say. Never raises."""
+        rules = getattr(self._signal_store, "learned_rules", None)
+        if rules is None:
+            return []
+        try:
+            found = rules()
+        except Exception:  # a lookup must never cost a capture its filing
+            _LOGGER.debug("Learned buttons lookup failed", exc_info=True)
+            return []
+        return found if isinstance(found, list) else []
+
+    def _suspected_card_kept(self, dev_fp: str | None) -> bool:
+        """A card whose every press is different keeps its new codes with
+        Listen closed: each press of that remote is a code never heard."""
+        if not dev_fp:
+            return False
+        card = self._signal_store.get_device_by_fingerprint(dev_fp)
+        return card is not None and card.rolling_state == ROLLING_SUSPECTED
+
+    def _pressed_again(
+        self, signal: UnknownSignal, minted: bool, new_press: bool
+    ) -> bool:
+        """Is this a second press of a row on a format card?
+
+        A new press of a row at least ``PRESSED_AGAIN_MIN_S`` after the
+        row was first heard. Sooner, the capture can be the first press
+        arriving in two pieces, which says nothing about whether the
+        remote sends the code again. The row remembers a yes.
+        """
+        now = time.monotonic()
+        if minted:
+            self._row_first[signal.id] = now
+            if len(self._row_first) > 1024:
+                self._row_first.pop(next(iter(self._row_first)))
+            return False
+        if not new_press:
+            return False
+        first = self._row_first.get(signal.id)
+        if first is not None and now - first < PRESSED_AGAIN_MIN_S:
+            return False
+        signal.pressed_again = True
+        return True
+
+    def _every_press_run(
+        self,
+        device: UnknownDevice,
+        minted: bool,
+        new_press: bool,
+        receiver_entity_id: str | None,
+    ) -> bool:
+        """Count a format card's run of new codes; is this a press of it?
+
+        A newly minted row is one press of the card, unless it comes
+        within ``HEARD_BY_PRESS_S`` of the card's last counted press from
+        a receiver that has not heard that press: then it is that
+        receiver's copy of the same press. A run of
+        ``EVERY_PRESS_DIFFERENT_PRESSES`` inside the window marks the
+        card "suspected". A row already on the card heard again as a new
+        press ends the run and clears the mark.
+        """
+        runs = self._card_runs
+        now = time.monotonic()
+        if not minted:
+            if new_press:
+                runs.pop(device.id, None)
+                if device.rolling_state == ROLLING_SUSPECTED:
+                    device.rolling_state = ROLLING_NONE
+                    # The closed notice is about the mark: it goes with it,
+                    # except on a card whose buttons were recognized, where
+                    # it closes the line for good.
+                    if not device.rf_recognized:
+                        device.rolling_notice_dismissed = False
+                    # A remote that repeats a code needs no recognizing: a
+                    # session on the card ends with no change.
+                    if self.recognize.active(device.id):
+                        self.recognize.cancel(device.id)
+            return new_press
+        run = runs.get(device.id)
+        if (
+            run is not None
+            and receiver_entity_id
+            and now - run[2] < HEARD_BY_PRESS_S
+            and receiver_entity_id not in run[3]
+        ):
+            run[3].add(receiver_entity_id)
+            return False
+        if run is None or now - run[1] >= EVERY_PRESS_DIFFERENT_WINDOW_S:
+            run = [0, now, now, set()]
+        run[0] += 1
+        run[2] = now
+        run[3] = {receiver_entity_id} if receiver_entity_id else set()
+        runs.pop(device.id, None)
+        runs[device.id] = run
+        if len(runs) > 256:
+            runs.pop(next(iter(runs)))
+        if run[0] >= EVERY_PRESS_DIFFERENT_PRESSES:
+            device.rolling_state = ROLLING_SUSPECTED
+        return True
+
     def _rolling_remote_name(self, family: str, remote: str) -> str:
         """A learned remote's name when none was given: its Sniffer card's
         label, else the family's name and the remote's ID."""
@@ -4520,7 +4856,7 @@ class SignalMonitor:
             if signal is None:
                 return {"success": False, "code": "signal_not_found",
                         "error": "Signal not found on device"}
-            refused = _rolling_refusal(signal)
+            refused = _rolling_refusal(signal, self._signal_store)
             if refused is not None:
                 return refused
 
@@ -4612,7 +4948,7 @@ class SignalMonitor:
             if signal is None:
                 return {"success": False, "code": "signal_not_found",
                         "error": "Signal not found on device"}
-            refused = _rolling_refusal(signal)
+            refused = _rolling_refusal(signal, self._signal_store)
             if refused is not None:
                 return refused
 
@@ -5821,6 +6157,7 @@ class SignalMonitor:
                 return {"success": False, "code": result["code"],
                         "error": result.get("error", "Not a radio code")}
 
+        carried = False
         async with self._lock:
             device = self._signal_store.get_device(device_id)
             if device is None:
@@ -5833,6 +6170,11 @@ class SignalMonitor:
             if not is_rf(signal):
                 return {"success": False, "code": "wrong_medium_code",
                         "error": "An infrared code is edited as Pronto"}
+            # A recognized button's row: a pasted code would take its
+            # rule's identity away.
+            if result is not None and is_learned(signal.decoded_fingerprint):
+                return {"success": False, "code": RF_RECOGNIZED_ROW,
+                        "error": RF_RECOGNIZED_ROW_MESSAGE}
 
             rewire: dict[str, list[str]] = {"rewired": [], "skipped": []}
             if result is not None:
@@ -5871,12 +6213,18 @@ class SignalMonitor:
                 rf_paste.set_frequency(signal, rf_frequency_hz)
             if alias is not None:
                 signal.alias = alias.strip()
+                carried = await self._carry_over(device, signal)
             if send_count is not None:
                 signal.send_count = max(1, min(int(send_count), MAX_SEND_COUNT))
             # An edit is not a press: last seen, and the remote's band
             # that follows it, stay where the air left them.
             await self._signal_store.async_save()
 
+        if carried:
+            # Triggers moved to this row: every open tab refetches them.
+            self._hass.bus.async_fire(
+                EVENT_SIGNAL_UPDATED, {"signal_fingerprint": signal.fingerprint}
+            )
         return {"success": True, "signal": signal.to_dict(), "triggers": rewire}
 
     async def import_manual_remote(
@@ -6175,7 +6523,13 @@ class SignalMonitor:
                 return {"success": False, "code": "signal_not_found",
                         "error": "Signal not found"}
             signal.alias = (alias or "").strip()
+            carried = await self._carry_over(device, signal)
             await self._signal_store.async_save()
+        if carried:
+            # Triggers moved to this row: every open tab refetches them.
+            self._hass.bus.async_fire(
+                EVENT_SIGNAL_UPDATED, {"signal_fingerprint": signal.fingerprint}
+            )
         return {"success": True, "alias": signal.alias}
 
     async def copy_signals_to_device(
@@ -6206,7 +6560,7 @@ class SignalMonitor:
                 # A rolling code is never a command: the device is made
                 # without it,
                 # and the count says how many were left out.
-                if _rolling_refusal(signal) is not None:
+                if _rolling_refusal(signal, self._signal_store) is not None:
                     rolling += 1
                     continue
                 name = (
@@ -6272,6 +6626,10 @@ class SignalMonitor:
 
             triggers: list[IRTrigger] = []
             for i, signal in enumerate(unknown.signals, start=1):
+                # A code a recognized card keeps and does not show is no
+                # button of it.
+                if unnamed_row(unknown, signal):
+                    continue
                 # The row's own name first; a row whose family names its
                 # rows is named as its Sniffer row shows it, "Channel 6
                 # \u00b7 Button 1", not by its raw identity.

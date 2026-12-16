@@ -755,7 +755,41 @@ RF_ROLLING_CODE_MESSAGE = (
 # A KeeLoq word with all four buttons is a pairing word, not a button:
 # no trigger is made on it.
 RF_ROLLING_SEED = "rf_rolling_seed"
+# A radio card no reader reads, whose every press is a new code: this many
+# new codes in a row inside the window, with no row heard a second time,
+# mark the card "suspected". Its rows are then capped, it keeps new codes
+# with Listen closed, and nothing on it is ever sent. A row heard again
+# as a new press clears the mark.
+ROLLING_NONE = "none"
+ROLLING_SUSPECTED = "suspected"
+EVERY_PRESS_DIFFERENT_PRESSES = 5
+EVERY_PRESS_DIFFERENT_WINDOW_S = 600
+SUSPECTED_MAX_ROWS = 8
+# A radio row counts as pressed again when a new press of it comes at
+# least this long after its first: sooner, the second capture can be the
+# same press arriving in two pieces.
+PRESSED_AGAIN_MIN_S = 3.0
+# Recognize Remote (rf_recognize): presses of each button in each round,
+# and how long a session waits for a press before it ends.
+RECOGNIZE_PRESSES = 4
+RECOGNIZE_IDLE_S = 120.0
+# On a card whose buttons were recognized, this many new codes in a row
+# that no rule names, with no recognized button heard between, bring the
+# card's line back so Recognize Remote can run again.
+RECOGNIZE_AGAIN_RUN = 5
+# Fired on every change of a Recognize Remote session, with the card's
+# ``device_id`` and its state (``rf_recognize.Recognizer.state``).
+EVENT_RECOGNIZE_UPDATED = f"{DOMAIN}_recognize_updated"
+RF_EVERY_PRESS_MESSAGE = (
+    "This remote's code changes on every press, so this code can't be sent."
+)
 RF_ROLLING_SEED_MESSAGE = "This is a pairing word, not a button."
+# A recognized button's row (an ``RFL:`` identity): its code is the
+# button's rule's, and a pasted code would lose it.
+RF_RECOGNIZED_ROW = "rf_recognized_row"
+RF_RECOGNIZED_ROW_MESSAGE = (
+    "This is a recognized button: its code can't be edited, only its name."
+)
 RF_PLATFORM_NOT_LOADED = "rf_platform_not_loaded"
 # A transmitter that declares no frequency ((0, 0) or nothing): the
 # picker's reason, never a send.
