@@ -29,7 +29,12 @@ The guards, in the order they are checked:
    files as one row and needs no learning.
 3. The rule is built from the button's presses less two held back, the
    last press of each sitting. ``holdout_failed``: a held-back press does
-   not match it.
+   not match it. The guard band (below) is taken both from the positions
+   that changed over every press and from those that changed over the six
+   the rule is built from: with four presses a sitting, a counter whose
+   first press in the session is at 1 mod 4 carries into its third bit
+   only on the held-back presses, and that bit, still beside the moving
+   low bits in the six, is the counter's and stays out of the rule.
 4. ``nothing_constant``: fewer than ``LEARN_MIN_OWN_BITS`` positions
    stood still. A changing bit survives six presses by chance about once
    in 32 and then two held-back presses about once in four, so a rule of
@@ -422,7 +427,17 @@ def _own_rule(
     # The last press of each sitting is held back.
     held = [one[-1], two[-1]]
     built = one[:-1] + two[:-1]
-    mask = _still(built) & ~_guard_band(own, rest or [], LEARN_GUARD_BAND, groups)
+    # The band beside the runs that changed over every press, and beside
+    # the runs that changed over the presses the rule is built from. A
+    # counter can carry into a higher bit only on a held-back press (four
+    # presses a sitting, the first at 1 mod 4, carry into the third bit on
+    # every last one): that bit is still beside the moving low bits in
+    # what the rule is built from, so the second band leaves it out, and
+    # the held-back press is judged on the positions away from the counter.
+    rest = rest or []
+    band = _guard_band(own, rest, LEARN_GUARD_BAND, groups)
+    band |= _guard_band(built, rest, LEARN_GUARD_BAND, groups)
+    mask = _still(built) & ~band
     rule = Rule(width, mask, int(built[0], 2) & mask)
     if not all(matches(rule, bits) for bits in held):
         return Refused(HOLDOUT_FAILED)

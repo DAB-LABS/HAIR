@@ -310,9 +310,18 @@ _REMOTES = [
     pytest.param(True, False, id="hopping-msb"),
     pytest.param(True, True, id="hopping-lsb"),
 ]
-# Share of tries that make a rule, per remote kind and flow (measured;
-# the guard band leaves these as they were without it).
+# Share of tries that make a rule, per remote kind and flow (measured).
+# The tries that make none are sessions in which the counter carries
+# across many bits at once, which the foreign-press guard reads as
+# another remote's presses.
 _MADE = {
+    False: {"4+8+4": 1.0, "one button": 0.94, "two buttons": 0.95, "three buttons": 0.98},
+    True: {"4+8+4": 1.0, "one button": 0.92, "two buttons": 0.95, "three buttons": 0.98},
+}
+# The same without the guard band (measured): a held-back press on which
+# the counter carries then fails the holdout, and a bit of the hopping
+# field that held still by chance is in the rule.
+_MADE_WITHOUT_BAND = {
     False: {"4+8+4": 0.8, "one button": 0.8, "two buttons": 0.7, "three buttons": 0.79},
     True: {"4+8+4": 0.45, "one button": 0.48, "two buttons": 0.5, "three buttons": 0.45},
 }
@@ -346,7 +355,7 @@ class TestLifetime:
         monkeypatch.setattr(rf_learn, "LEARN_GUARD_BAND", 0)
         made, tries, lives, wrong = _lifetime(flow, hopping=hopping, lsb=lsb)
         assert wrong == 0
-        assert made / tries >= _MADE[hopping][flow] - 0.02
+        assert made / tries >= _MADE_WITHOUT_BAND[hopping][flow] - 0.02
         assert statistics.median(lives) <= 10
         assert sum(life >= _LIFE_CAP for life in lives) == 0
 
@@ -383,8 +392,8 @@ _FEW_BITS = [
 ]
 # Share of tries that make a rule in a session (measured).
 _FEW_MADE = {
-    (False, "one-hot-2"): 0.70, (False, "one-hot-3"): 0.80, (False, "binary-4"): 0.74,
-    (True, "one-hot-2"): 0.50, (True, "one-hot-3"): 0.45, (True, "binary-4"): 0.50,
+    (False, "one-hot-2"): 0.95, (False, "one-hot-3"): 0.98, (False, "binary-4"): 0.99,
+    (True, "one-hot-2"): 0.95, (True, "one-hot-3"): 0.98, (True, "binary-4"): 0.99,
 }
 
 
@@ -408,7 +417,53 @@ class TestTenButtons:
         assert sum(life >= _LIFE_CAP for life in lives) == len(lives)
 
 
-_TEN_MADE = {(False, False): 120, (False, True): 120, (True, False): 82, (True, True): 82}
+_TEN_MADE = {(False, False): 160, (False, True): 160, (True, False): 160, (True, True): 160}
+
+
+def _aligned_session(serial, n, first, *, lsb, hopping=False):
+    """A session of ``n`` buttons (one-hot up to eight, binary 1 to
+    ``n`` beyond), its first press at counter ``first``: each button's
+    judgement, Learned or the refusal's reason."""
+    codes = [1 << i for i in range(n)] if n <= 8 else list(range(1, n + 1))
+    presses, counter = [], first
+    for _round in (1, 2):
+        for i in range(n):
+            for _ in range(4):
+                presses.append((i, _word(serial, codes[i], counter, hopping=hopping, lsb=lsb)))
+                counter += 1
+    return [
+        "ok" if isinstance(result, Learned) else result.reason
+        for result in (_judge(presses, i, n) for i in range(n))
+    ]
+
+
+class TestTheCounterLinesUpWithTheSittings:
+    """Four presses a sitting and a plain counter: a session whose first
+    press is at counter 1 mod 4 holds back, as the last press of every
+    sitting, the press where the counter carries into its third bit. The
+    held-back presses then differ in bits that stood still over the six
+    the rule is built from, all of them in the counter's still high part
+    beside its moving bits. Every alignment, mod 4, 8 and 16, is
+    recognized. A bit of a hopping field that held still by chance over
+    the six and moved on a held-back press lies inside the changing run,
+    and is left out the same way."""
+
+    @pytest.mark.parametrize(("hopping", "lsb"), _REMOTES)
+    @pytest.mark.parametrize("n", [2, 3, 4, 5, 10])
+    def test_every_alignment(self, n, hopping, lsb):
+        serials = [0x6B2D47, 0x13A5F1, 0xC0FFEE, 0x2468AC, 0x5A5A5A]
+        failed = {}
+        for offset in range(16):
+            for serial in serials:
+                got = _aligned_session(serial, n, 0x0400 + offset, lsb=lsb, hopping=hopping)
+                if any(reason != "ok" for reason in got):
+                    failed[(offset, serial)] = got
+        assert failed == {}
+
+    def test_the_held_back_press_is_where_the_counter_carries(self):
+        # Counter 1, 2, 3 then 4: the fourth sets the third bit, which the
+        # first three held at 0.
+        assert [(c >> 2) & 1 for c in (0x401, 0x402, 0x403, 0x404)] == [0, 0, 0, 1]
 
 
 class TestFewButtonBits:

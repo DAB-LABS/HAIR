@@ -300,13 +300,34 @@ class TestRefusals:
         assert learn(first, rest, [*second[:3], "01x" * 21 + "0"]) == Refused(MIXED_FORMATS)
 
     def test_holdout_failed(self):
-        """A bit that held on six presses and moved on a held-back one."""
+        """A bit away from any changing field that held on six presses and
+        moved on a held-back one: here the serial number's first bit."""
+        counters = ([0x10, 0x11, 0x12, 0x13], [0x1C, 0x1D, 0x1E, 0x1F])
+        first = [_b(counter=c, hopping=False) for c in counters[0]]
+        second = [_b(counter=c, hopping=False) for c in counters[1][:3]]
+        second.append(_b(serial=SERIAL ^ 0x800000, counter=0x1F, hopping=False))
+        rest = [_b(button=OTHER_BUTTONS[i % 3], counter=0x14 + i, hopping=False)
+                for i in range(8)]
+        assert learn(first, rest, second) == Refused(HOLDOUT_FAILED)
+
+    def test_a_carry_on_a_held_back_press_is_the_counters(self):
+        """The counter carries into a higher bit only on a held-back press
+        (0x1E to 0x20): that bit and the one carried into lie beside the
+        counter's moving bits, so the rule leaves them out and the press is
+        judged on the rest."""
         counters = ([0x10, 0x11, 0x12, 0x13], [0x1C, 0x1D, 0x1E, 0x20])
         first = [_b(counter=c, hopping=False) for c in counters[0]]
         second = [_b(counter=c, hopping=False) for c in counters[1]]
         rest = [_b(button=OTHER_BUTTONS[i % 3], counter=0x14 + i, hopping=False)
                 for i in range(8)]
-        assert learn(first, rest, second) == Refused(HOLDOUT_FAILED)
+        learned = learn(first, rest, second)
+        assert isinstance(learned, Learned)
+        # No bit of the counter (positions 32 to 47) is in the rule.
+        rule = learned.rule
+        assert not any(rule.mask >> (rule.bits - 1 - i) & 1 for i in range(32, 48))
+        assert not matches(learned.rule, _b(serial=NEIGHBOUR, counter=0x21, hopping=False))
+        for other in OTHER_BUTTONS:
+            assert not matches(learned.rule, _b(button=other, counter=0x21, hopping=False))
 
     def test_remote_only_when_buttons_share_everything_that_stands_still(self):
         """The button is mixed into the changing part, so what stands still
