@@ -227,12 +227,58 @@ export function recognizeStrip(state: RecognizeState | null | undefined): StripV
         done,
         cancel: !done,
         chevrons: !many,
-        returnMark: !many,
+        // The return mark belongs to the first time round and the turn:
+        // gone once the session is over and while a button is asked again.
+        returnMark: !many && !done && round !== "retry",
         returnLit: !done && round === 2 && active === 0 && presses === 0,
         many,
         firstMark: round === 1 && !done ? "full" : "soft",
         secondMark: round === 1 && !done ? "dim" : "full",
     };
+}
+
+/** Width the row marks take at the left of the tiles, in px. */
+const MARKS_PX = 36;
+/** A tile and the chevron after it, in px. */
+const TILE_PX = 76;
+const CHEVRON_PX = 14;
+/** The smallest a tile shrinks to when there are more than
+ *  ``RECOGNIZE_ROW_TILES`` of them, and the gap between those, in px. */
+const SHRUNK_TILE_PX = 60;
+const SHRUNK_GAP_PX = 6;
+
+/** The narrowest strip, in px of its content box, that holds ``count``
+ *  tiles on one line with the row marks. */
+export function stripOneLineWidth(count: number): number {
+    if (count <= 0) return 0;
+    if (count > RECOGNIZE_ROW_TILES) {
+        return MARKS_PX + count * SHRUNK_TILE_PX + (count - 1) * SHRUNK_GAP_PX;
+    }
+    return MARKS_PX + count * TILE_PX + (count - 1) * CHEVRON_PX;
+}
+
+/** The class a tile row carries for its number of tiles. */
+export function stripRowClass(count: number): string {
+    return `t${count}`;
+}
+
+/** The container rules that lay a row out as an even grid of four
+ *  tiles per line, with no row marks, chevrons or return mark, when the
+ *  strip is too narrow to hold its tiles on one line. One rule per
+ *  number of tiles, from 1 to ``RECOGNIZE_MAX_BUTTONS``. */
+export function stripGridCss(): string {
+    const rules: string[] = [];
+    for (let n = 1; n <= RECOGNIZE_MAX_BUTTONS; n++) {
+        const row = `.rr-row.${stripRowClass(n)}`;
+        rules.push(
+            `@container rr-strip (max-width: ${stripOneLineWidth(n) - 1}px) {` +
+                ` ${row} { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }` +
+                ` ${row} .rr-marks, ${row} .rr-chev, ${row} .rr-gap, ${row} .rr-ret { display: none; }` +
+                ` ${row} .rr-tile { width: auto; min-width: 0; }` +
+                ` }`,
+        );
+    }
+    return rules.join("\n");
 }
 
 /** What of a row the rules read. */

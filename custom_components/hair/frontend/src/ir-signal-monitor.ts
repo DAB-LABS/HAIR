@@ -3,7 +3,7 @@
  * always-on SignalMonitor backend. Supports live WebSocket push so
  * new signals appear in real time without polling.
  */
-import { LitElement, html, css, nothing, type PropertyValues } from "lit";
+import { LitElement, html, css, nothing, unsafeCSS, type PropertyValues } from "lit";
 import { toolbarStyles } from "./ir-toolbar-styles.js";
 import { actionChipStyles } from "./ir-action-chip-styles";
 import { BloomTracker, bloomStyles } from "./ir-bloom-styles.js";
@@ -53,6 +53,8 @@ import {
     RECOGNIZE_MAX_BUTTONS,
     recognizeLine,
     recognizeStrip,
+    stripGridCss,
+    stripRowClass,
     recognizedButton,
     shownRows,
     type RecognizeState,
@@ -2425,7 +2427,7 @@ export class IrSignalMonitor extends LitElement {
                           >${t("common.cancel")}</button>`
                         : x}
                 </div>
-                <div class="rr-row ${strip.many ? "many" : ""}">
+                <div class="rr-row ${stripRowClass(strip.tiles.length)} ${strip.many ? "many" : ""}">
                     <div class="rr-marks" aria-hidden="true">
                         <span class="sp"></span>
                         <div class="rows">
@@ -3365,6 +3367,7 @@ export class IrSignalMonitor extends LitElement {
         /* The strip of a session: the instruction and Cancel, then one
            tile per button with its two rows of dots. */
         .rr-strip {
+            container: rr-strip / inline-size;
             margin: 0 0 10px;
             padding: 10px 12px 12px;
             border-radius: 8px;
@@ -3494,13 +3497,18 @@ export class IrSignalMonitor extends LitElement {
         .rr-tile .dots.faint i {
             opacity: 0.25;
         }
+        /* A badge on the tile's top-right corner, ringed in the strip's
+           color so it reads against the border. */
         .rr-mark {
             position: absolute;
-            top: 4px;
-            right: 4px;
-            --mdc-icon-size: 14px;
-            width: 14px;
-            height: 14px;
+            top: -6px;
+            right: -6px;
+            --mdc-icon-size: 16px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: var(--secondary-background-color);
+            box-shadow: 0 0 0 2px var(--secondary-background-color);
         }
         .rr-mark.ok {
             color: #43a047;
@@ -3559,13 +3567,6 @@ export class IrSignalMonitor extends LitElement {
             }
             .rr-strip {
                 padding: 10px;
-            }
-            .rr-row.many {
-                flex-wrap: wrap;
-            }
-            .rr-row.many .rr-tile {
-                flex: none;
-                width: 76px;
             }
             /* No chevrons on a phone: the tiles keep the small gap. */
             .rr-chev {
@@ -4061,7 +4062,7 @@ export class IrSignalMonitor extends LitElement {
             color: var(--primary-color);
             transition: color 300ms ease;
         }
-    `, toolbarStyles];
+    `, unsafeCSS(stripGridCss()), toolbarStyles];
 }
 
 declare global {

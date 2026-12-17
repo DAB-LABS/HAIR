@@ -205,11 +205,21 @@ class TestTheStrip:
             (1, 4, 4, "done", None), (2, 4, 1, "active", "bad"), (3, 4, 4, "done", None),
         ]
         assert view["returnLit"] is False and view["cancel"] is True
+        # The return mark is gone while a button is asked again.
+        assert view["returnMark"] is False and view["chevrons"] is True
+
+    def test_the_return_mark_through_the_rounds(self, call):
+        assert call("recognizeStrip", _running(3, 1, 2, presses=2))["returnMark"] is True
+        assert call("recognizeStrip", _running(3, 2, 1))["returnMark"] is True
+        assert call("recognizeStrip", _running(3, 2, 3, presses=3))["returnMark"] is True
+        done = _state(result=_result("recognized", recognized=[1, 2, 3]), count=3)
+        assert call("recognizeStrip", done)["returnMark"] is False
 
     def test_done(self, call):
         result = {**_result("recognized", recognized=[1, 3], failed=[2]), "keep_names": False}
         view = call("recognizeStrip", _state(result=result, count=3))
         assert view["done"] is True and view["cancel"] is False
+        assert view["returnMark"] is False and view["returnLit"] is False
         assert view["instruction"] == {"key": "recognize.recognized", "params": {}}
         assert _tiles(view) == [
             (1, 4, 4, "done", "ok"), (2, 4, 4, "done", "bad"), (3, 4, 4, "done", "ok"),
@@ -238,6 +248,46 @@ class TestTheStrip:
     def test_the_dots_never_overflow(self, call):
         view = call("recognizeStrip", _running(2, 1, 1, presses=9))
         assert view["tiles"][0]["top"] == 4
+
+
+class TestTheGrid:
+    """A strip too narrow for its tiles on one line lays them out four
+    to a line, with no row marks, chevrons or return mark."""
+
+    def test_the_width_one_line_needs(self, call):
+        # Row marks 36, tiles 76 with a 14 chevron between; more than
+        # eight tiles shrink to 60 with 6 between.
+        assert call("stripOneLineWidth", 0) == 0
+        assert call("stripOneLineWidth", 1) == 112
+        assert call("stripOneLineWidth", 3) == 292
+        assert call("stripOneLineWidth", 4) == 382
+        assert call("stripOneLineWidth", 8) == 742
+        assert call("stripOneLineWidth", 9) == 624
+        assert call("stripOneLineWidth", 10) == 690
+
+    def test_three_fit_a_phone_and_four_do_not(self, call):
+        # A phone strip's content box is about 300 px wide.
+        assert call("stripOneLineWidth", 3) <= 300 < call("stripOneLineWidth", 4)
+        # A desktop strip holds every count on one line.
+        assert all(call("stripOneLineWidth", n) <= 800 for n in range(1, 11))
+
+    def test_the_row_class(self, call):
+        assert call("stripRowClass", 4) == "t4"
+        assert call("stripRowClass", 10) == "t10"
+
+    def test_the_rules(self, call):
+        rules = call("stripGridCss").split("\n")
+        assert len(rules) == 10
+        four = rules[3]
+        assert four.startswith("@container rr-strip (max-width: 381px) {")
+        assert (
+            ".rr-row.t4 { display: grid;"
+            " grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }"
+        ) in four
+        for part in (".rr-marks", ".rr-chev", ".rr-gap", ".rr-ret"):
+            assert f".rr-row.t4 {part}" in four
+        assert "display: none;" in four
+        assert "(max-width: 689px)" in rules[9] and ".rr-row.t10 " in rules[9]
 
 
 ONCE = {"rf_suspected": True, "decoded_fingerprint": None}
@@ -341,6 +391,11 @@ class TestThePanel:
         assert 'view.kind === "closed"\n                    ? this._dismissRecognizeLine' in body
         assert "recognizeStrip(" in body
         assert "no_more" not in source and "rfRecognizeNext" not in source
+        # The row carries its tile count, and the strip is the container
+        # the grid rules ask about.
+        assert '<div class="rr-row ${stripRowClass(strip.tiles.length)}' in body
+        assert "unsafeCSS(stripGridCss())" in source
+        assert "container: rr-strip / inline-size;" in source
 
     def test_the_press_dots_are_the_sync_dots(self):
         assert "syncDotsStyles" in (SRC / "ir-rolling-learn.ts").read_text(encoding="utf-8")
