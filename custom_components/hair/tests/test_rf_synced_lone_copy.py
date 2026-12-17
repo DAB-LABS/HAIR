@@ -585,3 +585,147 @@ async def test_one_copy_is_a_short_press_on_the_button(fake_hass):
                      monitor_hook=hook)
     assert len(one.fires) == 1
     assert _kinds(one) == ["single_press"]
+
+
+# ---------------------------------------------------------------------------
+# A copy whose check passes but whose fields make no sense
+# ---------------------------------------------------------------------------
+
+WISTAR_ADDRESS = 0x2D91  # the Wistar builder's made-up address
+
+
+def _wistar_bytes(n, *, mask=0x02, button=0x81, channel=0x01):
+    """Eight bytes with a valid check, from fields given as they are."""
+    return rf_wistar.pack(rf_wistar.Press(
+        address=WISTAR_ADDRESS, mask=mask, button=button, channel=channel,
+        counter=0x28 + n,
+    ))
+
+
+NONSENSE = {
+    "button": {"button": 0xE3},
+    "mask": {"mask": 0x25},
+    "lowest_bit": {"button": 0x80},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(NONSENSE))
+async def test_a_checked_copy_with_nonsense_fields_waits(fake_hass, kind):
+    rig, build = await _rig(fake_hass)
+    rig.pair(build(1))
+    frame = _wistar_frame(data=_wistar_bytes(2, **NONSENSE[kind]))
+    ident = rolling_identity(frame, frequency_hz=FREQ)
+    # It reads as a press of the synced remote, in step.
+    assert ident is not None and ident.family == "wistar"
+    assert rig.pairing(frame) is rig.pairing(build(1))
+    pairing = rig.pairing(frame)
+    held = dict(pairing.counters)
+    before = rig.snapshot()
+    assert _ask(rig, frame, 1) is False
+    assert await rig.arrive(frame) is False
+    await rig.wait(3.0)
+    assert _moved(before, rig.snapshot()) == {
+        "hits": 0, "detected": 0, "fires": 0, "matched": 0, "lone": 1,
+    }
+    assert dict(pairing.counters) == held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(NONSENSE))
+async def test_the_same_copy_twice_is_a_press_as_before(fake_hass, kind):
+    """Two agreeing copies keep the two-copy rule: in step, the press is
+    filed, fires and moves the counter, whatever its fields."""
+    rig, build = await _rig(fake_hass)
+    rig.pair(build(1))
+    frame = _wistar_frame(data=_wistar_bytes(2, **NONSENSE[kind]))
+    ident = rolling_identity(frame, frequency_hz=FREQ)
+    pairing = rig.pairing(frame)
+    before = rig.snapshot()
+    await rig.arrive(frame)
+    await rig.wait(COPY_S)
+    await rig.arrive(frame)
+    await rig.wait(3.0)
+    moved = _moved(before, rig.snapshot())
+    assert (moved["detected"], moved["fires"], moved["matched"], moved["lone"]) == (
+        1, 1, 1, 0,
+    )
+    assert pairing.counters[rf_family_counter_key(ident)] == int(ident.rolling)
+
+
+SENSIBLE = {
+    # A one-channel remote: channel byte 0xFF, no mask, plain buttons.
+    "one_channel": [
+        {"mask": 0x00, "button": button, "channel": 0xFF}
+        for button in (0x80, 0x40, 0x20)
+    ],
+    # A five-channel remote: channel 0 to 4 with its bit, 5 with all
+    # five, the buttons' lowest bit set.
+    "five_channel": [
+        {"mask": 1 << channel, "button": button, "channel": channel}
+        for channel in range(5) for button in (0x81, 0x41, 0x21)
+    ] + [
+        {"mask": 0x1F, "button": button, "channel": 0x05}
+        for button in (0x81, 0x41, 0x21)
+    ],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(SENSIBLE))
+async def test_sensible_copies_are_taken(fake_hass, kind):
+    rig, _build = await _rig(fake_hass)
+    for index, fields in enumerate(SENSIBLE[kind]):
+        frame = _wistar_frame(data=_wistar_bytes(2 + 2 * index, **fields))
+        ident = rolling_identity(frame, frequency_hz=FREQ)
+        rig.mon.rolling_pairs.pair(
+            ident.family, ident.remote, "Blind", counter=int(ident.rolling) - 1,
+            now_iso=NOW,
+        )
+        before = rig.snapshot()
+        assert await rig.arrive(frame) is True, fields
+        moved = _moved(before, rig.snapshot())
+        assert (moved["detected"], moved["fires"], moved["matched"]) == (1, 1, 1), fields
+        await rig.wait(2.5)
+
+
+def _take_one(rig, frame):
+    from custom_components.hair.rf_frames import bodied_pieces, split_frames
+
+    pieces = bodied_pieces(split_frames(frame))
+    if len(pieces) != 1:
+        return None
+    with patch(
+        "custom_components.hair.signal_monitor.time.monotonic",
+        side_effect=lambda: rig.loop.now,
+    ):
+        return rig.mon._rf_take_one(
+            pieces[0], types.SimpleNamespace(timings=frame, frequency=FREQ), ao.RID,
+        )
+
+
+SWEEP = 200_000
+
+
+@pytest.mark.asyncio
+async def test_random_damage_is_never_taken_on_one_copy(fake_hass):
+    import random
+
+    rig, build = await _rig(fake_hass)
+    rig.pair(build(1))
+    good = bytearray(_wistar_bytes(2))
+    assert _take_one(rig, _wistar_frame(data=bytes(good))) is not None
+    rng = random.Random(20261217)
+    checked = 0
+    for _ in range(SWEEP):
+        data = bytearray(good)
+        for index in rng.sample(range(8), rng.randint(1, 3)):
+            data[index] = rng.randrange(256)
+        if data == good:
+            continue
+        press = rf_wistar.unpack(data)
+        if press is None or press.address != WISTAR_ADDRESS:
+            continue
+        checked += 1
+        assert _take_one(rig, _wistar_frame(data=bytes(data))) is None, data.hex()
+    assert checked > 0

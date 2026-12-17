@@ -3445,7 +3445,8 @@ class SignalMonitor:
         self, frame: Any, signal: Any, receiver_entity_id: str
     ) -> Any:
         """The press this one copy is, when one copy is enough: a frame of
-        a family in ``ONE_COPY_FAMILIES`` whose own check passes, from a
+        a family in ``ONE_COPY_FAMILIES`` that passes its family's test
+        (``rf_pairing.trusted_alone``: the check, and fields that agree), from a
         remote the user paired, in step with its stored counter. None for
         anything else (a new channel's first press, a held or old count,
         a press out of step, an unpaired remote): those wait for two
@@ -3455,7 +3456,7 @@ class SignalMonitor:
         moves the counter."""
         from .rf_family import rolling_identity
         from .rf_frames import vote
-        from .rf_pairing import ONE_COPY_FAMILIES
+        from .rf_pairing import trusted_alone
         from .rf_replay import NEW
 
         analysis = vote([frame], min_frames=1)
@@ -3463,7 +3464,7 @@ class SignalMonitor:
             return None
         heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
         rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
-        if rolling is None or rolling.family not in ONE_COPY_FAMILIES:
+        if rolling is None or not trusted_alone(rolling.family, analysis.frame):
             return None
         if self.rolling_pairs.get(rolling.family, rolling.remote) is None:
             return None
@@ -3684,7 +3685,7 @@ class SignalMonitor:
         Anything that raises answers False.
         """
         from .rf_family import rolling_identity
-        from .rf_pairing import BASELINE, ONE_COPY_FAMILIES, OUT_OF_STEP
+        from .rf_pairing import BASELINE, OUT_OF_STEP, trusted_alone
         from .rf_replay import NEW, REPLAY
 
         try:
@@ -3706,8 +3707,8 @@ class SignalMonitor:
                 paired = self.rolling_pairs.get(rolling.family, rolling.remote)
             if one_copy and not (
                 paired is not None
-                and rolling.family in ONE_COPY_FAMILIES
                 and verdict == NEW
+                and trusted_alone(rolling.family, analysis.frame)
             ):
                 # One copy is a press only for a synced remote in step
                 # (``_rf_take_one``); anything else waits for its twin.

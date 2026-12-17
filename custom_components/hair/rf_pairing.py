@@ -46,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import rf_registry
+from . import rf_registry, rf_wistar
 from .const import (
     PAIR_LEARN_S,
     PAIR_SAVE_DELAY_S,
@@ -65,12 +65,14 @@ PAIRABLE = rf_registry.counter_families()
 
 # Families whose press is taken on ONE readable copy when it comes from a
 # paired remote in step with its stored counter (any other press needs
-# two agreeing copies, ``RF_MIN_FRAMES``). A family qualifies when a
-# single copy is one whole frame carrying a strong check, the remote's
-# address and the counter, so a damaged copy cannot pass for a press
-# and move the stored counter. Wistar does: a CRC-8 over the frame,
-# repeated as its last byte (about 16 bits of check), a 16-bit address,
-# an 8-bit counter with a window of 64.
+# two agreeing copies, ``RF_MIN_FRAMES``), each with the test one copy
+# must pass. A family qualifies when a single copy is one whole frame
+# carrying a check, the remote's address and the counter, and its
+# fields can be told apart from damage. Wistar: the frame's own check is
+# a CRC-8 (the repeated last byte guards only the key), so a damaged
+# copy passes it about once in 256; one copy is trusted only when its
+# button, channel and mask also agree as a remote sends them
+# (``rf_wistar.sensible``).
 #
 # Not here:
 # - MC64: an 8-bit sum check and a window of 6144 counts, so a damaged
@@ -78,7 +80,22 @@ PAIRABLE = rf_registry.counter_families()
 #   real presses would then be refused until the remote caught up;
 # - Somfy RTS: a 4-bit check;
 # - Security+ 1.0: its press arrives as two halves.
-ONE_COPY_FAMILIES = frozenset({"wistar"}) & PAIRABLE
+_ONE_COPY_TESTS: dict[str, Callable[[Any], bool]] = {
+    "wistar": rf_wistar.trusted_alone,
+}
+ONE_COPY_FAMILIES = frozenset(_ONE_COPY_TESTS) & PAIRABLE
+
+
+def trusted_alone(family: str | None, frame: Any) -> bool:
+    """Can one copy of this frame be a press of its family? Only for a
+    family in ``ONE_COPY_FAMILIES`` whose own test the frame passes.
+    The pairing and the counter are the caller's to check."""
+    if family not in ONE_COPY_FAMILIES:
+        return False
+    try:
+        return bool(_ONE_COPY_TESTS[family](list(frame)))
+    except Exception:
+        return False
 
 # A press too far ahead of a paired remote's counter.
 OUT_OF_STEP = "out_of_step"
