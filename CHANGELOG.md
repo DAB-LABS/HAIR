@@ -29,8 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A radio remote can be added with one file and, for most, no code: see `custom_components/hair/rf_maps/README.md`.
 - A pinned Remote has an Ignore echoes box for each Device it drives, in the Device's settings after the pin's choice, checked by default. Uncheck it when the Remote's receiver can't hear the Device's emitter, and repeated presses of the same button are sent right away instead of waiting about two seconds. Thanks @Orionox (#378).
 - A Remote's settings list the Devices it is pinned to, under Pinned devices, with the same choice and Ignore echoes box as the Device's settings, so a pin can be set from either end.
-- A radio remote whose code changes on every press, and that HAIR can't read, gets one line on its Sniffer card: "This code keeps changing." The card keeps the last eight codes. HAIR never sends them.
-- Recognize Remote, on that card, lets HAIR tell such a remote's buttons apart: press each button four times when the card asks, twice round, and each button becomes a row you can name and use as a trigger. It does not work for every remote. See [What to expect](docs/rf.md#what-to-expect).
+- A radio remote whose code changes on every press, and that HAIR can't read, gets one line on its Sniffer card: "Changing codes detected." The card keeps the last eight codes. HAIR never sends them.
+- Recognize Remote, on that card, lets HAIR tell such a remote's buttons apart: choose how many buttons send signals and press Recognize, then press each button four times, one after another, and once more round in the same order. Each button becomes a row you can name and use as a trigger. It does not work for every remote. See [What to expect](docs/rf.md#what-to-expect).
 
 ### Changed
 
