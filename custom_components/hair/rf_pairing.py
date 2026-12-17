@@ -63,6 +63,20 @@ STORAGE_VERSION = 1
 # counter rule (``rf_registry.counter_rule``).
 PAIRABLE = rf_registry.counter_families()
 
+# Families whose press is taken on ONE readable copy when it comes from a
+# paired remote in step with its stored counter (any other press needs
+# two agreeing copies, ``RF_MIN_FRAMES``). Each copy of these families
+# is one whole frame carrying its own check, the remote's address and
+# the counter:
+#
+# - Wistar: a CRC-8 over the frame, repeated as the frame's last byte
+#   (about 16 bits of check), a 16-bit address, an 8-bit counter;
+# - MC64: an 8-bit sum check, a 24-bit address, a 16-bit counter.
+#
+# Not here: Security+ 1.0, whose press arrives as two halves, and Somfy
+# RTS, whose check is a 4-bit nibble.
+ONE_COPY_FAMILIES = frozenset({"wistar", "mc64"}) & PAIRABLE
+
 # A press too far ahead of a paired remote's counter.
 OUT_OF_STEP = "out_of_step"
 # A channel's first press since pairing: filed as its baseline, not fired.

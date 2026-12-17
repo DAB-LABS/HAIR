@@ -502,7 +502,8 @@ class TestARollingRemoteHeldThroughAGap:
         # press. The Button entity hears two holds, the gap being longer
         # than the silence.
         assert len(seen.fires) == 1
-        assert seen.fires[0] == pytest.approx(MC64_STEP, abs=0.005)
+        # A paired remote in step is taken on its first copy.
+        assert seen.fires[0] == pytest.approx(0.0, abs=0.005)
         assert list(seen.hits.values()) == [1]
         assert len(seen.calls) == 1
         assert len(seen.pushes) == 1

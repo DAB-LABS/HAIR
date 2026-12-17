@@ -120,6 +120,10 @@ class BurstAssembler:
     burst that voted as the press before it going on (a held key cut by
     the hold cap), with that press's vote; without it, such a burst goes
     to ``on_more`` like any later frame of a press.
+    ``take_one(frame, signal)`` is asked about a burst's first frame and
+    any later one while the burst has not voted: an analysis it returns
+    is taken as the press on that one copy (a synced remote in step), and
+    the burst goes on as a voted one. None leaves the two-copy vote.
     ``call_at(when, fn)`` schedules ``fn`` at the clock's ``when`` and
     returns a handle with ``cancel()``; ``now()`` reads that clock.
     """
@@ -137,8 +141,12 @@ class BurstAssembler:
         patience: Callable[
             [tuple[FramePiece, FrameParts]], float | tuple[float, bool]
         ] | None = None,
+        take_one: Callable[
+            [tuple[FramePiece, FrameParts], Any], RfCapture | None
+        ] | None = None,
     ) -> None:
         self._on_burst = on_burst
+        self._take_one = take_one
         self._on_lone = on_lone
         self._on_more = on_more
         self._on_going_on = on_going_on
@@ -173,6 +181,12 @@ class BurstAssembler:
         none is open). Read only."""
         burst = self._open.get(fingerprint)
         return len(burst.frames) if burst is not None else 0
+
+    def voted(self, fingerprint: str) -> bool:
+        """Has the open burst of this fingerprint voted (False if none is
+        open)? Read only."""
+        burst = self._open.get(fingerprint)
+        return burst is not None and burst.voted
 
     def add(
         self,
@@ -240,7 +254,24 @@ class BurstAssembler:
             if analysis is not None:
                 burst.voted = True
                 self._press(burst, analysis)
+        else:
+            analysis = self._one_copy(frame, signal)
+            if analysis is not None:
+                burst.voted = True
+                self._press(burst, analysis)
         self._arm()
+
+    def _one_copy(
+        self, frame: tuple[FramePiece, FrameParts], signal: Any
+    ) -> RfCapture | None:
+        """``take_one``'s answer for this copy, or None. Anything that
+        raises leaves the two-copy vote."""
+        if self._take_one is None:
+            return None
+        try:
+            return self._take_one(frame, signal)
+        except Exception:
+            return None
 
     def _patient(self, burst: _Burst) -> bool:
         """Does its longer wait still hold? A strict one's ends once
