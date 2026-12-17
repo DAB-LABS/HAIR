@@ -269,7 +269,7 @@ def _lifetime(flow, *, hopping, lsb, starts=range(0, 0xFFF0, 1031),
             results = [(learn(first, rest, second), a, (b,), start + 16)]
         else:
             n = {"one button": 1, "two buttons": 2, "three buttons": 3,
-                 "four buttons": 4}[flow]
+                 "four buttons": 4, "ten buttons": 10}[flow]
             buttons = codes[:n]
             presses, counter = [], start
             for _round in (1, 2):
@@ -386,6 +386,29 @@ _FEW_MADE = {
     (False, "one-hot-2"): 0.70, (False, "one-hot-3"): 0.80, (False, "binary-4"): 0.74,
     (True, "one-hot-2"): 0.50, (True, "one-hot-3"): 0.45, (True, "binary-4"): 0.50,
 }
+
+
+TEN = tuple(range(10))
+
+
+class TestTenButtons:
+    """Ten buttons coded as binary numbers 0 to 9: the most a session asks
+    for."""
+
+    @pytest.mark.parametrize(("hopping", "lsb"), _REMOTES)
+    def test_a_sweep(self, hopping, lsb):
+        made, tries, lives, wrong = _lifetime(
+            "ten buttons", hopping=hopping, lsb=lsb, buttons=TEN,
+            starts=range(0, 0xFFF0, 4099),
+        )
+        assert wrong == 0
+        # Rules made out of 160 tries (16 starts, ten buttons each).
+        assert tries == 160
+        assert made == _TEN_MADE[(hopping, lsb)]
+        assert sum(life >= _LIFE_CAP for life in lives) == len(lives)
+
+
+_TEN_MADE = {(False, False): 120, (False, True): 120, (True, False): 82, (True, True): 82}
 
 
 class TestFewButtonBits:
@@ -687,9 +710,8 @@ async def _session(fake_hass, buttons, *, start=None):
     start = _good_start(buttons) if start is None else start
     remote = _Remote(counter=start)
     monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
-    assert monitor.recognize.start(card.id, clock.t) is None
+    assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
-    assert monitor.recognize.no_more_buttons(card.id, clock.t) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
     return monitor, store_, clock, card, remote
 
@@ -710,20 +732,19 @@ class TestTheSession:
         start = _good_start(buttons)
         remote = _Remote(counter=start)
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        assert monitor.recognize.start(card.id, clock.t) is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
         state = _state_of(monitor, card, clock)
         assert state == {
-            "active": True, "round": 1, "button": 1, "buttons": None,
-            "presses": 0, "can_finish_list": False, "result": None,
+            "active": True, "round": 1, "button": 1, "buttons": 2,
+            "presses": 0, "count": 2, "result": None,
         }
         for k in range(4):
             await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
             state = _state_of(monitor, card, clock)
             if k < 3:
                 assert (state["button"], state["presses"]) == (1, k + 1)
-        assert (state["button"], state["presses"], state["can_finish_list"]) == (2, 0, True)
+        assert (state["round"], state["button"], state["presses"]) == (1, 2, 0)
         await _round(fake_hass, monitor, clock, remote, buttons[1:])
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) is None
         state = _state_of(monitor, card, clock)
         assert (state["round"], state["button"], state["buttons"]) == (2, 1, 2)
         await _round(fake_hass, monitor, clock, remote, buttons)
@@ -737,7 +758,7 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         capture = remote.press(buttons[0])
         await _press(fake_hass, monitor, capture, clock, advance=0.2)
         # The same frame again from the same receiver: a repeat.
@@ -757,27 +778,70 @@ class TestTheSession:
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
         old = _capture(SERIAL, buttons[0], remote.counter - 1)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _press(fake_hass, monitor, old, clock)
         assert _state_of(monitor, card, clock)["presses"] == 0
 
-    async def test_no_more_buttons_only_between_buttons(self, fake_hass):
+    async def test_the_count_is_given_at_the_start(self, fake_hass):
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) == "not_active"
-        monitor.recognize.start(card.id, clock.t)
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) == "not_now"
-        await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) == "not_now"
-        for _ in range(3):
-            await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
-        await _press(fake_hass, monitor, remote.press(buttons[1]), clock)
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) == "not_now"
-        for _ in range(3):
-            await _press(fake_hass, monitor, remote.press(buttons[1]), clock)
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) is None
-        assert monitor.recognize.no_more_buttons(card.id, clock.t) == "not_now"
+        for bad in (0, 11, -1, None, "3", 2.5, True):
+            assert monitor.recognize.start(card.id, clock.t, buttons=bad) == "bad_count"
+        assert monitor.recognize.active(card.id) is False
+        assert _state_of(monitor, card, clock)["count"] is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=10) is None
+        state = _state_of(monitor, card, clock)
+        assert (state["buttons"], state["count"]) == (10, 10)
+
+    async def test_the_count_is_kept(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
+        monitor.recognize.start(card.id, clock.t, buttons=3)
+        monitor.recognize.cancel(card.id)
+        state = _state_of(monitor, card, clock)
+        assert (state["active"], state["count"], state["buttons"]) == (False, 3, None)
+        monitor.recognize.start(card.id, clock.t, buttons=4)
+        clock.t += RECOGNIZE_IDLE_S
+        state = _state_of(monitor, card, clock)
+        assert state["result"]["status"] == STATUS_TIMED_OUT
+        assert state["count"] == 4
+        # Clearing the result leaves the count.
+        monitor.recognize.cancel(card.id)
+        assert _state_of(monitor, card, clock)["count"] == 4
+        assert _state_of(monitor, card, clock)["result"] is None
+
+    async def test_too_many_buttons_waits_then_times_out(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
+        monitor.recognize.start(card.id, clock.t, buttons=3)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        state = _state_of(monitor, card, clock)
+        assert (state["round"], state["button"], state["presses"]) == (1, 3, 0)
+        clock.t += RECOGNIZE_IDLE_S
+        assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_TIMED_OUT
+        assert card.rf_learned == [] and card.rf_recognized is False
+
+    async def test_ten_buttons_end_to_end(self, fake_hass):
+        monitor, _store, clock, card, _remote = await _session(fake_hass, TEN)
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["status"] == STATUS_RECOGNIZED
+        assert result["recognized"] == list(range(1, 11))
+        assert len(card.rf_learned) == 10
+
+    async def test_too_few_buttons_is_a_shorter_session(self, fake_hass):
+        buttons = BUTTONS[:3]
+        remote = _Remote(counter=_good_start(buttons[:2]))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons[:2])
+        monitor.recognize.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons[:2])
+        state = _state_of(monitor, card, clock)
+        assert (state["round"], state["button"]) == (2, 1)
+        await _round(fake_hass, monitor, clock, remote, buttons[:2])
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["status"] == STATUS_RECOGNIZED and result["recognized"] == [1, 2]
 
     @pytest.mark.parametrize("n", [1, 2, 5])
     async def test_one_two_and_five_buttons(self, fake_hass, n):
@@ -801,25 +865,25 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
-        assert monitor.recognize.start(card.id, clock.t) is None
-        assert monitor.recognize.start(card.id, clock.t) == "busy"
-        assert monitor.recognize.start("nope", clock.t) == "not_found"
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) == "busy"
+        assert monitor.recognize.start("nope", clock.t, buttons=2) == "not_found"
         plain = UnknownDevice(fingerprint=CARD + "x", source="sniffed", medium=MEDIUM_RF,
                               rolling_state=ROLLING_NONE)
         store_.add_device(plain)
-        assert monitor.recognize.start(plain.id, clock.t) == "not_marked"
+        assert monitor.recognize.start(plain.id, clock.t, buttons=2) == "not_marked"
 
     async def test_a_recognized_card_is_refused(self, fake_hass):
         buttons = BUTTONS[:2]
         monitor, _store, clock, card, _remote = await _session(fake_hass, buttons)
         assert card.rf_recognized is True
-        assert monitor.recognize.start(card.id, clock.t) == "already_recognized"
+        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
         assert monitor.recognize.active(card.id) is False
         # A rule alone is enough.
         card.rf_recognized = False
-        assert monitor.recognize.start(card.id, clock.t) == "already_recognized"
+        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
         card.rf_learned = []
-        assert monitor.recognize.start(card.id, clock.t) is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
 
     async def test_a_code_heard_again_ends_the_session(self, fake_hass):
         """The card's mark clears when one of its codes is heard on a second
@@ -829,7 +893,7 @@ class TestTheSession:
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
         again = _capture(SERIAL, buttons[0], remote.counter - 1)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         for _ in range(2):
             await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
         assert _state_of(monitor, card, clock)["presses"] == 2
@@ -847,9 +911,8 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, buttons[:1])
         assert monitor.recognize.cancel(card.id) is True
         assert monitor.recognize.cancel(card.id) is False
@@ -865,7 +928,7 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _press(fake_hass, monitor, remote.press(buttons[0]), clock, advance=0.0)
         assert monitor.recognize.state(card.id, clock.t + RECOGNIZE_IDLE_S - 1)["active"]
         assert monitor.recognize.active(card.id)
@@ -885,7 +948,7 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         fake_hass.bus.async_fire = MagicMock()
         state = monitor.recognize.state(card.id, clock.t + RECOGNIZE_IDLE_S)
         assert state["active"] is False
@@ -898,28 +961,27 @@ class TestTheSession:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         clock.t += RECOGNIZE_IDLE_S
         assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_TIMED_OUT
-        assert monitor.recognize.start(card.id, clock.t) is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
         state = _state_of(monitor, card, clock)
         assert state["active"] is True and state["result"] is None
         # The same after a session that recognized nothing.
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, (buttons[1], buttons[0]))
         while _state_of(monitor, card, clock)["active"]:
             i = _state_of(monitor, card, clock)["button"] - 1
             await _round(fake_hass, monitor, clock, remote, [buttons[1 - i]])
         assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_NOT_RECOGNIZED
-        assert monitor.recognize.start(card.id, clock.t) is None
+        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
         assert _state_of(monitor, card, clock)["result"] is None
 
     async def test_cancel_ends_silently(self, fake_hass):
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         assert monitor.recognize.cancel(card.id) is True
         assert _state_of(monitor, card, clock)["result"] is None
 
@@ -933,7 +995,7 @@ class TestTheSession:
         )
         with patch("custom_components.hair.rf_recognize.time.monotonic",
                    return_value=clock.t):
-            monitor.recognize.start(card.id, clock.t)
+            monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         assert timers[-1][0] == RECOGNIZE_IDLE_S
         with patch("custom_components.hair.rf_recognize.time.monotonic",
                    return_value=clock.t + RECOGNIZE_IDLE_S):
@@ -950,7 +1012,7 @@ class TestTheSession:
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
         fake_hass.bus.async_fire = MagicMock()
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
         monitor.recognize.cancel(card.id)
         pushed = [c.args[1] for c in fake_hass.bus.async_fire.call_args_list
@@ -968,12 +1030,11 @@ class TestFailures:
         remote = _Remote(counter=_good_start(buttons))
         neighbour = _Remote(NEIGHBOUR, counter=0x8000)
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         for k in range(4):
             capture = neighbour.press(buttons[0]) if k == 1 else remote.press(buttons[0])
             await _press(fake_hass, monitor, capture, clock)
         await _round(fake_hass, monitor, clock, remote, buttons[1:])
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, buttons)
         state = _state_of(monitor, card, clock)
         # Button 1 is asked for again; its first round still holds the
@@ -998,12 +1059,11 @@ class TestFailures:
         remote = _Remote(counter=_good_start(buttons))
         neighbour = _Remote(NEIGHBOUR, counter=0x8000)
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         for k in range(4):
             capture = neighbour.press(buttons[0]) if k == 2 else remote.press(buttons[0])
             await _press(fake_hass, monitor, capture, clock)
         await _round(fake_hass, monitor, clock, remote, buttons[1:])
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, buttons)
         while _state_of(monitor, card, clock)["active"]:
             assert _state_of(monitor, card, clock)["round"] == ROUND_RETRY
@@ -1022,9 +1082,8 @@ class TestFailures:
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         for k in range(4):
             await _press(fake_hass, monitor,
                          remote.press(buttons[1] if k == 0 else buttons[0]), clock)
@@ -1046,9 +1105,8 @@ class TestFailures:
         remote = _Remote(counter=_good_start(buttons))
         monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
         before = [s.id for s in card.signals]
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         # Round 2 and both retries are the wrong button.
         await _round(fake_hass, monitor, clock, remote, (buttons[1], buttons[0]))
         while _state_of(monitor, card, clock)["active"]:
@@ -1191,9 +1249,8 @@ class TestAfterRecognized:
         card.signals[0].alias = "Kept"
         card.signals[1].pressed_again = True
         kept = {card.signals[0].id, card.signals[1].id}
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, buttons)
         assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_RECOGNIZED
         assert kept <= {s.id for s in card.signals}
@@ -1377,9 +1434,8 @@ async def _stopped(fake_hass, buttons=BUTTONS[:2], names=("Up", "Down")):
 
 
 async def _again(fake_hass, monitor, clock, card, remote, buttons=BUTTONS[:2]):
-    assert monitor.recognize.start(card.id, clock.t) is None
+    assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
-    assert monitor.recognize.no_more_buttons(card.id, clock.t) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
     return _state_of(monitor, card, clock)["result"]
 
@@ -1394,13 +1450,13 @@ class TestRecognizeAgain:
         for k in range(4):
             await _press(fake_hass, monitor, neighbour.press(buttons[k % 2]), clock)
         assert monitor.recognize_again(card.id) is False
-        assert monitor.recognize.start(card.id, clock.t) == "already_recognized"
+        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
         await _press(fake_hass, monitor, neighbour.press(buttons[0]), clock)
         assert monitor.recognize_again(card.id) is True
         # A recognized button heard: the buttons still work.
         await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
         assert monitor.recognize_again(card.id) is False
-        assert monitor.recognize.start(card.id, clock.t) == "already_recognized"
+        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
 
     async def test_the_returned_line_clears_the_old_result(self, fake_hass):
         buttons = BUTTONS[:2]
@@ -1604,9 +1660,8 @@ class TestRecognizeAgain:
         rules = [dict(r) for r in card.rf_learned]
         learned_rows = [s.id for s in card.signals if s.decoded_fingerprint]
         buttons = BUTTONS[:2]
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
-        monitor.recognize.no_more_buttons(card.id, clock.t)
         await _round(fake_hass, monitor, clock, remote, (buttons[1], buttons[0]))
         while _state_of(monitor, card, clock)["active"]:
             i = _state_of(monitor, card, clock)["button"] - 1
@@ -1767,30 +1822,35 @@ class TestWebsocket:
         clocked = patch("custom_components.hair.rf_recognize.time.monotonic",
                         side_effect=lambda: clock.t)
         clocked.start()
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 1, "device_id": card.id})
+        await ws.ws_rf_recognize_start(
+            fake_hass, conn, {"id": 1, "device_id": card.id, "buttons": 2}
+        )
         assert conn.send_result.call_args[0][1]["active"] is True
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 2, "device_id": card.id})
+        await ws.ws_rf_recognize_start(
+            fake_hass, conn, {"id": 2, "device_id": card.id, "buttons": 2}
+        )
         assert conn.send_error.call_args[0][:2] == (2, "busy")
-        await ws.ws_rf_recognize_next(fake_hass, conn, {"id": 3, "device_id": card.id})
-        assert conn.send_error.call_args[0][:2] == (3, "not_now")
         await _round(fake_hass, monitor, clock, remote, buttons)
-        await ws.ws_rf_recognize_next(fake_hass, conn, {"id": 4, "device_id": card.id})
-        state = conn.send_result.call_args[0][1]
-        assert (state["round"], state["buttons"]) == (2, 2)
         await ws.ws_rf_recognize_state(fake_hass, conn, {"id": 5, "device_id": card.id})
-        assert conn.send_result.call_args[0][1] == state
+        state = conn.send_result.call_args[0][1]
+        assert (state["round"], state["buttons"], state["count"]) == (2, 2, 2)
         await ws.ws_rf_recognize_cancel(fake_hass, conn, {"id": 6, "device_id": card.id})
         assert conn.send_result.call_args[0][1] == {"cancelled": True}
-        await ws.ws_rf_recognize_next(fake_hass, conn, {"id": 7, "device_id": card.id})
-        assert conn.send_error.call_args[0][:2] == (7, "not_active")
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 8, "device_id": "nope"})
+        await ws.ws_rf_recognize_start(
+            fake_hass, conn, {"id": 7, "device_id": card.id, "buttons": 0}
+        )
+        assert conn.send_error.call_args[0][:2] == (7, "bad_count")
+        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 8, "device_id": "nope",
+                                                         "buttons": 2})
         assert conn.send_error.call_args[0][:2] == (8, "not_found")
         card.rolling_state = ROLLING_NONE
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 9, "device_id": card.id})
+        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 9, "device_id": card.id,
+                                                         "buttons": 2})
         assert conn.send_error.call_args[0][:2] == (9, "not_marked")
         card.rolling_state = ROLLING_SUSPECTED
         card.rf_recognized = True
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 10, "device_id": card.id})
+        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 10, "device_id": card.id,
+                                                         "buttons": 2})
         assert conn.send_error.call_args[0][:2] == (10, "already_recognized")
         clocked.stop()
 
@@ -1805,7 +1865,7 @@ class TestWebsocket:
         assert conn.send_result.call_args[0][1] == {"dismissed": True}
         await ws.ws_rf_notice_dismiss(fake_hass, conn, {"id": 2, "device_id": "nope"})
         assert conn.send_error.call_args[0][:2] == (2, "not_found")
-        monitor.recognize.start(card.id, clock.t)
+        monitor.recognize.start(card.id, clock.t, buttons=3)
         clocked = patch("custom_components.hair.rf_recognize.time.monotonic",
                         return_value=clock.t)
         clocked.start()
@@ -1824,8 +1884,21 @@ class TestWebsocket:
 
 
 class TestDoorsInSource:
-    NAMES = ("ws_rf_recognize_start", "ws_rf_recognize_next", "ws_rf_recognize_cancel",
+    NAMES = ("ws_rf_recognize_start", "ws_rf_recognize_cancel",
              "ws_rf_recognize_state", "ws_rf_notice_dismiss")
+
+    def test_the_start_schema_takes_a_count_and_next_is_gone(self):
+        import inspect
+
+        from custom_components.hair import websocket_api as ws
+
+        source = inspect.getsource(ws)
+        assert "rf/recognize/next" not in source
+        assert not hasattr(ws, "ws_rf_recognize_next")
+        start = source[source.rindex("@websocket_api.require_admin", 0,
+                                     source.index("async def ws_rf_recognize_start(")):
+                       source.index("async def ws_rf_recognize_start(")]
+        assert 'vol.Required("buttons"): vol.All(int, vol.Range(min=1, max=10))' in start
 
     def test_registered_and_admin_only(self):
         import inspect

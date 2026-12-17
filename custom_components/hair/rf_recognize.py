@@ -2,10 +2,11 @@
 are pressed.
 
 A radio card whose every press is a different code ("suspected") can
-have its buttons recognized. The user presses each button four times in
-turn (round 1: button 1, then button 2, ...), ends the list with "No more
-buttons", then presses the same buttons in the same order four times
-more (round 2). Each button's rule is then made by the engine
+have its buttons recognized. The user says how many buttons the remote
+has (1 to ``RECOGNIZE_MAX_BUTTONS``), presses each button four times in
+turn (round 1: button 1, then button 2, ...), then presses the same
+buttons in the same order four times more (round 2), which follows round
+1 by itself. Each button's rule is then made by the engine
 (``SignalStore.learn_button``, ``rf_learn``): its round-1 presses are the
 first sitting, its round-2 presses the second, and every other button's
 presses are the others. With one button there are no others, and the
@@ -56,6 +57,7 @@ from typing import Any
 from .const import (
     MEDIUM_RF,
     RECOGNIZE_IDLE_S,
+    RECOGNIZE_MAX_BUTTONS,
     RECOGNIZE_PRESSES,
     ROLLING_SUSPECTED,
 )
@@ -73,6 +75,9 @@ STATUS_TIMED_OUT = "timed_out"
 # Why a call was refused.
 NOT_FOUND = "not_found"
 NOT_MARKED = "not_marked"
+# The number of buttons is not a whole number from 1 to
+# ``RECOGNIZE_MAX_BUTTONS``.
+BAD_COUNT = "bad_count"
 # The card already has recognized buttons that are still recognized: it
 # can run again once they stop being (``Recognizer`` ``again``).
 ALREADY_RECOGNIZED = "already_recognized"
@@ -164,7 +169,7 @@ class _Session:
     # 0-based button being asked for.
     button: int = 0
     buttons: int | None = None
-    first: list[list[_Press]] = field(default_factory=lambda: [[]])
+    first: list[list[_Press]] = field(default_factory=list)
     second: list[list[_Press]] = field(default_factory=list)
     retry: list[_Press] = field(default_factory=list)
     # Every press in the order heard.
@@ -224,20 +229,32 @@ class Recognizer:
         self._sessions: dict[str, _Session] = {}
         # Each card's last result, until its next session starts.
         self._results: dict[str, dict[str, Any]] = {}
+        # Each card's last number of buttons, so the panel shows it again.
+        self._counts: dict[str, int] = {}
 
     # -----------------------------------------------------------------
     # The panel's calls
     # -----------------------------------------------------------------
 
-    def start(self, card_id: str, now: float | None = None) -> str | None:
-        """Start a session on a card. None when it started, else why not:
-        ``not_found``, ``busy``, ``not_marked`` or ``already_recognized``
-        (a card with a recognized button, unless its buttons have stopped
-        being recognized)."""
+    def start(
+        self, card_id: str, now: float | None = None, buttons: Any = None,
+    ) -> str | None:
+        """Start a session on a card for ``buttons`` buttons. None when it
+        started, else why not: ``not_found``, ``bad_count``, ``busy``,
+        ``not_marked`` or ``already_recognized`` (a card with a recognized
+        button, unless its buttons have stopped being recognized). The
+        count is kept for the card (``count`` in the state) until a
+        restart."""
         now = time.monotonic() if now is None else now
         card = self._store.get_device(card_id)
         if card is None:
             return NOT_FOUND
+        if (
+            not isinstance(buttons, int)
+            or isinstance(buttons, bool)
+            or not 1 <= buttons <= RECOGNIZE_MAX_BUTTONS
+        ):
+            return BAD_COUNT
         self._check_idle(card_id, now)
         if card_id in self._sessions:
             return BUSY
@@ -248,29 +265,13 @@ class Recognizer:
         ):
             return ALREADY_RECOGNIZED
         self._results.pop(card_id, None)
-        session = _Session(card_id=card_id, last_press=now)
+        self._counts[card_id] = buttons
+        session = _Session(
+            card_id=card_id, last_press=now, buttons=buttons,
+            first=[[] for _ in range(buttons)],
+            second=[[] for _ in range(buttons)],
+        )
         self._sessions[card_id] = session
-        self._arm(session)
-        self._changed(card_id)
-        return None
-
-    def no_more_buttons(self, card_id: str, now: float | None = None) -> str | None:
-        """End round 1's list ("No more buttons"). Only when the button
-        asked for has no press yet and one button at least is complete.
-        None when accepted, else ``not_active`` or ``not_now``."""
-        now = time.monotonic() if now is None else now
-        self._check_idle(card_id, now)
-        session = self._sessions.get(card_id)
-        if session is None:
-            return NOT_ACTIVE
-        if not self._can_finish_list(session):
-            return NOT_NOW
-        session.first.pop()
-        session.buttons = len(session.first)
-        session.second = [[] for _ in range(session.buttons)]
-        session.round = ROUND_SECOND
-        session.button = 0
-        session.last_press = now
         self._arm(session)
         self._changed(card_id)
         return None
@@ -330,7 +331,10 @@ class Recognizer:
             presses.append(press)
             if len(presses) == RECOGNIZE_PRESSES:
                 session.button += 1
-                session.first.append([])
+                if session.button == session.buttons:
+                    # Round 2 follows, in the same order.
+                    session.round = ROUND_SECOND
+                    session.button = 0
         elif session.round == ROUND_SECOND:
             presses = session.second[session.button]
             presses.append(press)
@@ -357,14 +361,6 @@ class Recognizer:
     # Inside
     # -----------------------------------------------------------------
 
-    @staticmethod
-    def _can_finish_list(session: _Session) -> bool:
-        return (
-            session.round == ROUND_FIRST
-            and session.button >= 1
-            and not session.first[session.button]
-        )
-
     def _state(self, card_id: str) -> dict[str, Any]:
         session = self._sessions.get(card_id)
         if session is None:
@@ -374,7 +370,7 @@ class Recognizer:
                 "button": None,
                 "buttons": None,
                 "presses": 0,
-                "can_finish_list": False,
+                "count": self._counts.get(card_id),
                 "result": self._results.get(card_id),
             }
         return {
@@ -383,7 +379,7 @@ class Recognizer:
             "button": session.button + 1,
             "buttons": session.buttons,
             "presses": session.presses,
-            "can_finish_list": self._can_finish_list(session),
+            "count": session.buttons,
             "result": None,
         }
 

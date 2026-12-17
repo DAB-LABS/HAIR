@@ -773,6 +773,8 @@ PRESSED_AGAIN_MIN_S = 3.0
 # and how long a session waits for a press before it ends.
 RECOGNIZE_PRESSES = 4
 RECOGNIZE_IDLE_S = 120.0
+# The most buttons a session asks for.
+RECOGNIZE_MAX_BUTTONS = 10
 # On a card whose buttons were recognized, this many new codes in a row
 # that no rule names, with no recognized button heard between, bring the
 # card's line back so Recognize Remote can run again.

@@ -274,7 +274,6 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_rolling_learn_cancel)
     websocket_api.async_register_command(hass, ws_rolling_remote_info)
     websocket_api.async_register_command(hass, ws_rf_recognize_start)
-    websocket_api.async_register_command(hass, ws_rf_recognize_next)
     websocket_api.async_register_command(hass, ws_rf_recognize_cancel)
     websocket_api.async_register_command(hass, ws_rf_recognize_state)
     websocket_api.async_register_command(hass, ws_rf_notice_dismiss)
@@ -12013,8 +12012,7 @@ _RECOGNIZE_MESSAGES = {
     "not_marked": "Only a card whose every press is different can recognize its buttons",
     "busy": "This card is already recognizing its buttons",
     "already_recognized": "This remote's buttons are already recognized.",
-    "not_active": "No Recognize Remote on this card",
-    "not_now": "Finish the button being pressed first",
+    "bad_count": "Choose how many buttons, from 1 to 10",
 }
 
 
@@ -12032,6 +12030,7 @@ def _recognizer(
 @websocket_api.websocket_command({
     vol.Required("type"): f"{WS_PREFIX}/rf/recognize/start",
     vol.Required("device_id"): str,
+    vol.Required("buttons"): vol.All(int, vol.Range(min=1, max=10)),
 })
 @websocket_api.async_response
 async def ws_rf_recognize_start(
@@ -12039,33 +12038,12 @@ async def ws_rf_recognize_start(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Start Recognize Remote on a card whose every press is different."""
+    """Start Recognize Remote on a card whose every press is different,
+    for the number of buttons the user picked."""
     recognizer = _recognizer(hass, connection, msg["id"])
     if recognizer is None:
         return
-    refused = recognizer.start(msg["device_id"])
-    if refused is not None:
-        connection.send_error(msg["id"], refused, _RECOGNIZE_MESSAGES[refused])
-        return
-    connection.send_result(msg["id"], recognizer.state(msg["device_id"]))
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command({
-    vol.Required("type"): f"{WS_PREFIX}/rf/recognize/next",
-    vol.Required("device_id"): str,
-})
-@websocket_api.async_response
-async def ws_rf_recognize_next(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """No more buttons: round 1's list ends and round 2 begins."""
-    recognizer = _recognizer(hass, connection, msg["id"])
-    if recognizer is None:
-        return
-    refused = recognizer.no_more_buttons(msg["device_id"])
+    refused = recognizer.start(msg["device_id"], buttons=msg.get("buttons"))
     if refused is not None:
         connection.send_error(msg["id"], refused, _RECOGNIZE_MESSAGES[refused])
         return
