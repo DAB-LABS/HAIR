@@ -53,12 +53,12 @@ import {
     RECOGNIZE_MAX_BUTTONS,
     recognizeLine,
     recognizeStrip,
+    cardToOpen,
     recognizeCount,
     afterStart,
     stripGridCss,
     stripRowClass,
     recognizedButton,
-    shownRows,
     type RecognizeState,
 } from "./recognize-line.js";
 import { syncDotsStyles } from "./sync-dots-styles.js";
@@ -1268,6 +1268,13 @@ export class IrSignalMonitor extends LitElement {
                 const { device_id, ...state } = ev;
                 const before = this._recognize[device_id];
                 this._recognize = { ...this._recognize, [device_id]: state };
+                // A recognized remote's result opens its own card; the
+                // kind's card it was pressed on may be gone.
+                const open = cardToOpen(state, before);
+                if (open) {
+                    void this._openRecognized(open);
+                    return;
+                }
                 // A session that ended with a result changed the card's
                 // rows: read them again.
                 if (!state.active && state.result && (!before || before.active)) {
@@ -1278,6 +1285,24 @@ export class IrSignalMonitor extends LitElement {
         } catch {
             // Non-fatal: the line follows the card's next load.
         }
+    }
+
+    /** Open a recognized remote's card and bring it into view. */
+    private async _openRecognized(cardId: string): Promise<void> {
+        await this._load();
+        this._expandedId = cardId;
+        try {
+            this._expandedDevice = await this.api.getUnknownDevice(cardId);
+        } catch {
+            this._expandedId = null;
+            this._expandedDevice = null;
+            return;
+        }
+        await this.updateComplete;
+        const card = this.renderRoot.querySelector(
+            `ha-card[data-card-id="${cardId}"]`,
+        ) as HTMLElement | null;
+        card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
 
     private async _unsubscribeRecognize(): Promise<void> {
@@ -1365,7 +1390,7 @@ export class IrSignalMonitor extends LitElement {
                 updated.rf_frequency_hz = ev.rf_frequency_hz;
             }
             // hit_count === 1 means a brand-new signal was created.
-            if (ev.hit_count === 1 && !ev.rf_unnamed) {
+            if (ev.hit_count === 1) {
                 updated.signal_count = (updated.signal_count ?? 0) + 1;
             }
             const copy = [...this._devices];
@@ -1406,7 +1431,7 @@ export class IrSignalMonitor extends LitElement {
                         // Sync collapsed row signal_count from fetched detail.
                         const dIdx = this._devices.findIndex((d) => d.id === ev.device_id);
                         if (dIdx >= 0) {
-                            const synced = { ...this._devices[dIdx], signal_count: shownRows(detail.signals).length };
+                            const synced = { ...this._devices[dIdx], signal_count: detail.signals.length };
                             const dCopy = [...this._devices];
                             dCopy[dIdx] = synced;
                             this._devices = dCopy;
@@ -1962,6 +1987,7 @@ export class IrSignalMonitor extends LitElement {
         return html`
             <ha-card
                 class="device ${d.dismissed ? "hidden-remote" : ""}"
+                data-card-id=${d.id}
             >
                 <div
                     class="device-row ${blooming ? "bloom" : ""} ${this._heard.deviceId === d.id ? "last-heard" : ""} ${
@@ -2566,7 +2592,7 @@ export class IrSignalMonitor extends LitElement {
     }
 
     private _renderExpanded(device: UnknownDevice) {
-        const shown = shownRows(device.signals);
+        const shown = device.signals;
         return html`
             <div class="expanded">
                 <div class="signal-header">

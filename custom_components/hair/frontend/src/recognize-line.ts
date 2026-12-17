@@ -16,6 +16,11 @@
  *   Recognize button (the same number again) and the same x;
  * - none: no line.
  *
+ * A session runs on the kind's card, the one whose code keeps changing.
+ * A recognized result belongs to the remote's own card (``card_id``): the
+ * strip shows there, with the x, and the panel opens that card
+ * (``cardToOpen``).
+ *
  * The rows: a code heard once on such a card ("held") shows only its
  * trash. A recognized button's row (an ``RFL:`` identity) shows its
  * name, Trigger, the pencil and the trash, never Assign or Test: it is
@@ -44,6 +49,9 @@ export interface RecognizeResult {
     /** The card's old buttons had names that triggers were made from:
      *  the same names keep them. */
     keep_names?: boolean;
+    /** The card the result belongs to: for a recognized remote, its own
+     *  card. */
+    card_id?: string;
 }
 
 /** A card's session, as ``hair/rf/recognize/state`` and the
@@ -65,9 +73,6 @@ export interface RecognizeState {
 export interface RecognizeCard {
     dismissed?: boolean;
     rolling_state?: string | null;
-    rf_recognized?: boolean;
-    /** A recognized card whose buttons stopped being recognized. */
-    recognize_again?: boolean;
     rolling_notice_dismissed?: boolean;
 }
 
@@ -85,19 +90,15 @@ const NONE: LineView = { kind: "none", text: null, canStart: false };
 const CLOSED: LineView = { kind: "closed", text: null, canStart: true };
 const STRIP: LineView = { kind: "strip", text: null, canStart: false };
 
-/** The line a card shows. A session wins over everything. Then a
- *  recognized card whose buttons have stopped being recognized
- *  (``recognize_again``) shows the closed line again, over any old
- *  result. A result shows only otherwise. */
+/** The line a card shows. A session wins over everything, then a
+ *  result, then the closed line on a marked card. A recognized remote's
+ *  own card is never marked: it shows only its result. */
 export function recognizeLine(
     card: RecognizeCard | null | undefined,
     state: RecognizeState | null | undefined,
 ): LineView {
     if (!card || card.dismissed) return NONE;
     if (state?.active) return STRIP;
-    if (card.rf_recognized && card.recognize_again) {
-        return card.rolling_notice_dismissed ? NONE : CLOSED;
-    }
     const result = state?.result;
     if (result?.status === "recognized") return STRIP;
     if (result?.status === "not_recognized") {
@@ -109,8 +110,22 @@ export function recognizeLine(
         };
     }
     if (card.rolling_notice_dismissed) return NONE;
-    if (card.rf_recognized || card.rolling_state !== "suspected") return NONE;
+    if (card.rolling_state !== "suspected") return NONE;
     return CLOSED;
+}
+
+/** The card the panel opens when a session's state arrives: the
+ *  recognized remote's own card, once, when its result first shows. */
+export function cardToOpen(
+    state: RecognizeState | null | undefined,
+    before: RecognizeState | null | undefined,
+): string | null {
+    const result = state?.result;
+    if (!state || state.active || result?.status !== "recognized" || !result.card_id) {
+        return null;
+    }
+    if (before && !before.active && before.result?.status === "recognized") return null;
+    return result.card_id;
 }
 
 /** One tile of the strip: a button and its two rows of dots. */
@@ -310,19 +325,7 @@ export interface RecognizeRow {
     alias?: string | null;
     decoded_fingerprint?: string | null;
     rf_suspected?: boolean;
-    rf_unnamed?: boolean;
     pressed_again?: boolean;
-}
-
-/** A code no rule names on a card whose buttons were recognized, heard
- *  once: kept, and not shown. */
-export function unnamedRow(row: RecognizeRow): boolean {
-    return !!row.rf_unnamed;
-}
-
-/** The rows a card shows. */
-export function shownRows<T extends RecognizeRow>(rows: T[]): T[] {
-    return rows.filter((row) => !unnamedRow(row));
 }
 
 /** A row a recognized button names. */

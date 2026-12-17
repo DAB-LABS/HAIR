@@ -136,24 +136,42 @@ class TestTheLine:
         closed = {**MARKED, "rolling_notice_dismissed": True}
         assert call("recognizeLine", closed, _state())["kind"] == "none"
 
-    def test_a_recognized_card_has_no_line_until_it_comes_back(self, call):
-        card = {**MARKED, "rf_recognized": True}
-        assert call("recognizeLine", card, _state())["kind"] == "none"
-        again = {**card, "recognize_again": True}
-        assert call("recognizeLine", again, _state())["kind"] == "closed"
-        closed = {**again, "rolling_notice_dismissed": True}
-        assert call("recognizeLine", closed, _state())["kind"] == "none"
+    def test_a_remotes_own_card_shows_only_its_result(self, call):
+        """A recognized remote's card is never marked: no closed line,
+        the strip with its result, nothing once the result is cleared."""
+        own = {"rolling_state": "none", "rf_recognized": True}
+        assert call("recognizeLine", own, _state())["kind"] == "none"
+        done = _state(result={**_result("recognized", recognized=[1, 2]), "card_id": "r"})
+        assert call("recognizeLine", own, done)["kind"] == "strip"
+        assert call("recognizeLine", own, None)["kind"] == "none"
 
-    def test_the_returned_line_wins_over_an_old_result(self, call):
-        card = {**MARKED, "rf_recognized": True, "recognize_again": True}
-        old = _state(result=_result("recognized", recognized=[1, 2]))
-        assert call("recognizeLine", card, old)["kind"] == "closed"
-        active = {**_running(2, 1, 1), "result": _result("recognized")}
-        assert call("recognizeLine", card, active)["kind"] == "strip"
-        closed = {**card, "rolling_notice_dismissed": True}
-        assert call("recognizeLine", closed, old)["kind"] == "none"
-        quiet = {**card, "recognize_again": False}
-        assert call("recognizeLine", quiet, old)["kind"] == "strip"
+    def test_the_kinds_card_after_the_round(self, call):
+        """The kind's card left with rows no rule names shows its closed
+        line again: the result went to the remote's card."""
+        assert call("recognizeLine", MARKED, _state(count=2))["kind"] == "closed"
+
+
+class TestTheCardToOpen:
+    def test_a_recognized_result_opens_the_remotes_card(self, call):
+        done = _state(result={**_result("recognized", recognized=[1]), "card_id": "r1"})
+        assert call("cardToOpen", done, None) == "r1"
+        assert call("cardToOpen", done, _running(2, 2, 2)) == "r1"
+
+    def test_once_only(self, call):
+        done = _state(result={**_result("recognized", recognized=[1]), "card_id": "r1"})
+        assert call("cardToOpen", done, done) is None
+
+    def test_nothing_else_opens_a_card(self, call):
+        assert call("cardToOpen", None, None) is None
+        assert call("cardToOpen", _running(2, 1, 1), None) is None
+        failed = _state(result={**_result("not_recognized"), "card_id": "k"})
+        assert call("cardToOpen", failed, None) is None
+        timed = _state(result={"status": "timed_out", "card_id": "k"})
+        assert call("cardToOpen", timed, None) is None
+        # The kind's card's own state after the round: no result.
+        assert call("cardToOpen", _state(count=2), _running(2, 2, 4)) is None
+        # A result with no card named opens nothing.
+        assert call("cardToOpen", _state(result=_result("recognized")), None) is None
 
 
 class TestTheStrip:
@@ -343,14 +361,6 @@ class TestTheRows:
         assert call("opensNameBox", DOWN) is False
         assert call("opensNameBox", ONCE) is False
 
-    def test_an_unnamed_row_is_hidden(self, call):
-        unnamed = {**ONCE, "rf_unnamed": True}
-        assert call("unnamedRow", unnamed) is True
-        assert call("unnamedRow", ONCE) is False
-        assert call("unnamedRow", UP) is False
-        assert call("shownRows", [UP, unnamed, AGAIN, ONCE]) == [UP, AGAIN, ONCE]
-        assert call("shownRows", []) == []
-
     def test_the_button_number(self, call):
         rows = [DOWN, ONCE, UP]
         # By place among the recognized rows...
@@ -379,17 +389,17 @@ class TestThePanel:
         assert "this._subscribeRecognize()" in source
         assert "this._unsubscribeRecognize()" in source
 
-    def test_unnamed_rows_are_not_listed_or_counted(self):
+    def test_every_row_is_listed_and_counted(self):
         source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
         start = source.index("private _renderExpanded(")
         body = source[start:source.index('<div class="signal-list">', start) + 400]
-        assert "const shown = shownRows(device.signals);" in body
-        assert 't("sniffer.signals_head", { count: shown.length })' in body
-        assert "repeat(\n                            shown," in body
-        assert "signal_count: shownRows(detail.signals).length" in source
-        assert "if (ev.hit_count === 1 && !ev.rf_unnamed)" in source
+        assert "const shown = device.signals;" in body
+        assert "signal_count: detail.signals.length" in source
+        assert "if (ev.hit_count === 1) {" in source
+        for name in ("rf_unnamed", "shownRows", "unnamedRow", "recognize_again"):
+            assert name not in source, name
         types_ts = (SRC / "types.ts").read_text(encoding="utf-8")
-        assert "rf_unnamed?: boolean;" in types_ts
+        assert "rf_unnamed" not in types_ts and "recognize_again" not in types_ts
 
     def test_a_recognized_rows_code_is_read_only(self):
         editor = (SRC / "ir-rf-editor.ts").read_text(encoding="utf-8")
@@ -398,11 +408,23 @@ class TestThePanel:
         source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
         assert ".codeLocked=${learnedRow(this._editSignal.signal)}" in source
 
-    def test_the_line_comes_back_on_the_card(self):
-        types_ts = (SRC / "types.ts").read_text(encoding="utf-8")
-        assert "recognize_again?: boolean;" in types_ts
+    def test_a_recognized_result_opens_the_remotes_card(self):
         line = (SRC / "recognize-line.ts").read_text(encoding="utf-8")
-        assert "keep_names?: boolean;" in line
+        assert "keep_names?: boolean;" in line and "card_id?: string;" in line
+        source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
+        assert "const open = cardToOpen(state, before);" in source
+        assert "void this._openRecognized(open);" in source
+        start = source.index("private async _openRecognized(")
+        body = source[start:source.index("private async _unsubscribeRecognize(", start)]
+        assert "await this._load();" in body
+        assert "this._expandedId = cardId;" in body
+        # A card that cannot be read leaves no empty open slot.
+        assert (
+            "this._expandedId = null;\n            this._expandedDevice = null;\n"
+            "            return;"
+        ) in body
+        assert "scrollIntoView(" in body
+        assert "data-card-id=${d.id}" in source
 
     def test_the_closed_line_and_the_strip(self):
         source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
