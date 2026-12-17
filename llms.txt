@@ -45,7 +45,17 @@ Key components:
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro
   or an ESPHome radio transmitter. HAIR never sends a rolling code it captured: a
   KeeLoq, Somfy RTS, Security+ or MC64 code it heard is kept but cannot become a
-  device command. Since 1.6.0 the
+  device command. Since 1.7.0 each radio family is one map file under
+  custom_components/hair/rf_maps/ (README.md and SCHEMA.md there say how to add
+  one), including the Wistar RE30x blind remote (rolling) and the UC7078T fan
+  remote near 303.875 MHz; a rolling-code remote (Security+ 1.0, Somfy RTS,
+  MC64, Wistar) can be synced from its Sniffer card so HAIR keeps its counter
+  and refuses a replayed press; an unread code is filed by its kind (coding,
+  timing, bit count) rather than its pulse count; a held radio button is one
+  press; and HAIR answers Home Assistant's infrared and radio receiver
+  callbacks with whether it recognizes a code (SignalMonitor.recognizes; from
+  Home Assistant 2027.1 a receiver's state moves only for recognized codes).
+  Since 1.6.0 the
   radio transmit gate (tx_gate.py) holds a send on the transmitter that sent
   last until that send's planned air time has passed, measured from its ack, so
   two devices on one transmitter called together no longer overlap on the air; a
@@ -129,7 +139,12 @@ Key components:
   outside Home Assistant and cannot feed back on HAIR's own output. The v0.4.0
   known-command suppression is removed (v0.6.6, "heard means shown"): assigned
   buttons keep flashing in the Sniffer and deleted rows resurrect on re-hearing;
-  dismiss is the only hiding tool.
+  dismiss is the only hiding tool. Since 1.7.0 the Mirror also lists heard
+  buttons (every Remote or HAIR Triggers button pressed, with count, time and
+  receivers from the Sniffer) mixed with the sends, filters by Emitters and
+  Receivers, marks a heard button whose latest press was held (a stopwatch and
+  its seconds), and opens a heard button's recent presses (up to 50, read from
+  Home Assistant's history of its Button entity; HAIR stores nothing new).
 - Candy Drawer: a live, raw console opened from the Mirror's title row in a
   window of its own, rendered by the panel over the panel's own connection (a
   dialog over the panel in the companion app, on a phone, or when pop-ups are
@@ -651,7 +666,12 @@ Key components:
   (trigger_manager.on_signal_captured hold_sample, NEC dittos through on_ditto,
   radio bursts through rf_burst's last_ended) and only reads; min hits gates
   Pressed only (the Nth tap in the hit window). A receiver that merges a hold
-  into one capture reports it at the release.
+  into one capture reports it at the release. Since 1.7.0 a hold receiver
+  (hold_ear.py; a second infrared receiver on the same sensor, ending a capture
+  after 10 ms, recognized by "hold" in its name on a device with exactly one
+  other infrared receiver) times held buttons for every decoded infrared
+  remote whose repeats it can split (not RCA, which pauses under 10 ms): its frames feed the press tracker only, never fire or count, and a
+  hold's length is counted from them. HAIR's ESPHome configs carry one.
   Each named Remote also has one "Last pressed" event entity
   (hair_remote_<id>_last_pressed) whose event types are its buttons' names as
   written, " (2)" for a repeated name; it fires on every trigger fire of that
