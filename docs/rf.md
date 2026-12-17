@@ -127,7 +127,7 @@ On the remote's Sniffer card, click **Sync this remote**, the clock with a plus 
 
 A synced remote shows a small clock after its name, and its Remote's settings list it under **Sync**. An old code is refused and counted on the card. A press more than 1,024 presses ahead (64 for a Wistar remote) fires nothing and shows "Out of step" until the next press brings it back. An MC64 channel first heard after syncing fires from its second press.
 
-A synced MC64 or Wistar remote's press, in step with its counter, is taken on a single clean copy, so it answers on a noisy receiver that catches only one copy of it. A remote that isn't synced still needs two copies that agree.
+A synced Wistar remote's press, in step with its counter, is taken on a single clean copy, so it answers on a noisy receiver that catches only one copy of it. A remote that isn't synced still needs two copies that agree.
 
 A Wistar remote's counter has only 256 values, so syncing stops a recording of a recent press but not of a much older one: a recording of a press made 192 to 255 presses earlier fires, and so do two recordings played in a row of presses made about 130 to 190 presses earlier. After that, the real remote is refused as an old code until its own counter catches up, which can take up to 127 presses.
 

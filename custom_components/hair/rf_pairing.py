@@ -65,17 +65,20 @@ PAIRABLE = rf_registry.counter_families()
 
 # Families whose press is taken on ONE readable copy when it comes from a
 # paired remote in step with its stored counter (any other press needs
-# two agreeing copies, ``RF_MIN_FRAMES``). Each copy of these families
-# is one whole frame carrying its own check, the remote's address and
-# the counter:
+# two agreeing copies, ``RF_MIN_FRAMES``). A family qualifies when a
+# single copy is one whole frame carrying a strong check, the remote's
+# address and the counter, so a damaged copy cannot pass for a press
+# and move the stored counter. Wistar does: a CRC-8 over the frame,
+# repeated as its last byte (about 16 bits of check), a 16-bit address,
+# an 8-bit counter with a window of 64.
 #
-# - Wistar: a CRC-8 over the frame, repeated as the frame's last byte
-#   (about 16 bits of check), a 16-bit address, an 8-bit counter;
-# - MC64: an 8-bit sum check, a 24-bit address, a 16-bit counter.
-#
-# Not here: Security+ 1.0, whose press arrives as two halves, and Somfy
-# RTS, whose check is a 4-bit nibble.
-ONE_COPY_FAMILIES = frozenset({"wistar", "mc64"}) & PAIRABLE
+# Not here:
+# - MC64: an 8-bit sum check and a window of 6144 counts, so a damaged
+#   copy that passes the sum could move the counter far ahead, and the
+#   real presses would then be refused until the remote caught up;
+# - Somfy RTS: a 4-bit check;
+# - Security+ 1.0: its press arrives as two halves.
+ONE_COPY_FAMILIES = frozenset({"wistar"}) & PAIRABLE
 
 # A press too far ahead of a paired remote's counter.
 OUT_OF_STEP = "out_of_step"

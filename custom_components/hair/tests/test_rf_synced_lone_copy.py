@@ -25,6 +25,8 @@ from custom_components.hair.rf_pairing import ONE_COPY_FAMILIES, PAIRABLE, Rolli
 from . import test_rf_always_on as ao
 from .test_rf_family_mc64 import _bytes as _mc64_bytes
 from .test_rf_family_mc64 import _frame as _mc64_frame
+from .test_rf_family_somfy import _frame as _somfy_frame
+from .test_rf_family_somfy import _plain as _somfy_plain
 from .test_rf_family_wistar import _frame as _wistar_frame
 from .test_rf_rolling_pairing import NOW, _Disk
 
@@ -57,7 +59,15 @@ def _mc64(n: int) -> list[int]:
     return _mc64_frame(_mc64_bytes(counter=0x0200 + n * step))
 
 
-BUILDERS = {"wistar": _wistar, "mc64": _mc64}
+def _somfy(n: int) -> list[int]:
+    return _somfy_frame(_somfy_plain(rolling=0x0200 + n))
+
+
+# Taken on one copy.
+BUILDERS = {"wistar": _wistar}
+# Pairable, but a lone copy still waits for its twin.
+NOT_TAKEN = {"mc64": _mc64, "somfy_rts": _somfy}
+ALL = {**BUILDERS, **NOT_TAKEN}
 
 
 class _Rig:
@@ -164,7 +174,7 @@ def _moved(before, after):
 async def _rig(fake_hass, family="wistar"):
     rig = _Rig(fake_hass)
     await rig.load()
-    build = BUILDERS[family]
+    build = ALL[family]
     await rig.card(build(0))
     return rig, build
 
@@ -175,11 +185,13 @@ async def _rig(fake_hass, family="wistar"):
 
 
 def test_the_one_copy_families_are_pairable_and_whole_framed():
-    assert frozenset({"wistar", "mc64"}) == ONE_COPY_FAMILIES
+    assert frozenset({"wistar"}) == ONE_COPY_FAMILIES
     assert ONE_COPY_FAMILIES <= PAIRABLE
-    # Security+ 1.0 arrives as two halves; Somfy RTS checks only four bits.
-    assert "secplus_v1" not in ONE_COPY_FAMILIES
-    assert "somfy_rts" not in ONE_COPY_FAMILIES
+    # MC64 checks with an 8-bit sum over a wide window, Somfy RTS with
+    # four bits, and Security+ 1.0 arrives as two halves.
+    for family in ("mc64", "somfy_rts", "secplus_v1"):
+        assert family in PAIRABLE
+        assert family not in ONE_COPY_FAMILIES
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +237,7 @@ def rf_family_counter_key(ident):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", sorted(BUILDERS))
+@pytest.mark.parametrize("family", sorted(ALL))
 async def test_an_unsynced_copy_alone_is_a_lone_frame(fake_hass, family):
     rig, build = await _rig(fake_hass, family)
     before = rig.snapshot()
@@ -234,6 +246,46 @@ async def test_an_unsynced_copy_alone_is_a_lone_frame(fake_hass, family):
     await rig.wait(3.0)
     assert _moved(before, rig.snapshot()) == {
         "hits": 0, "detected": 0, "fires": 0, "matched": 0, "lone": 1,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Pairable families that are not taken on one copy
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("family", sorted(NOT_TAKEN))
+async def test_a_synced_in_step_copy_alone_still_waits(fake_hass, family):
+    rig, build = await _rig(fake_hass, family)
+    rig.pair(build(1))
+    frame = build(2)
+    pairing = rig.pairing(frame)
+    held = dict(pairing.counters)
+    before = rig.snapshot()
+    assert _ask(rig, frame, 1) is False
+    assert await rig.arrive(frame) is False
+    assert _moved(before, rig.snapshot())["hits"] == 0
+    await rig.wait(3.0)
+    assert _moved(before, rig.snapshot()) == {
+        "hits": 0, "detected": 0, "fires": 0, "matched": 0, "lone": 1,
+    }
+    assert dict(pairing.counters) == held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("family", sorted(NOT_TAKEN))
+async def test_a_synced_in_step_press_of_two_copies_is_taken(fake_hass, family):
+    rig, build = await _rig(fake_hass, family)
+    rig.pair(build(1))
+    before = rig.snapshot()
+    frame = build(2)
+    await rig.arrive(frame)
+    await rig.wait(COPY_S)
+    await rig.arrive(frame)
+    await rig.wait(3.0)
+    assert _moved(before, rig.snapshot()) == {
+        "hits": 1, "detected": 1, "fires": 1, "matched": 1, "lone": 0,
     }
 
 
@@ -367,19 +419,6 @@ async def test_a_spoiled_copy_is_static(fake_hass):
     spoiled[4] ^= 0x10
     frame = _wistar_frame(data=bytes(spoiled))
     assert rolling_identity(frame, frequency_hz=FREQ) is None
-    before = rig.snapshot()
-    assert await rig.arrive(frame) is False
-    await rig.wait(3.0)
-    moved = _moved(before, rig.snapshot())
-    assert (moved["hits"], moved["detected"], moved["fires"], moved["matched"]) == (0, 0, 0, 0)
-
-
-@pytest.mark.asyncio
-async def test_a_spoiled_mc64_copy_is_static(fake_hass):
-    rig, build = await _rig(fake_hass, "mc64")
-    rig.pair(build(1))
-    step = rf_registry.counter_rule("mc64").step
-    frame = _mc64_frame(_mc64_bytes(counter=0x0200 + 2 * step, good_check=False))
     before = rig.snapshot()
     assert await rig.arrive(frame) is False
     await rig.wait(3.0)
