@@ -39,10 +39,12 @@ first code, so another remote of the kind, or a button that stopped
 being recognized, brings the line back on the kind's card. A later
 ``recognized`` session there is the same remote when its rules agree
 with a recognized remote's of the kind on that remote's own positions
-(``rf_learn.same_remote``): that card's old buttons are retired first
-(``SignalStore.retire_buttons``), their rules and rows go, and each
-leaves a record of its name and identity; a new row given an old
-button's name takes over its triggers (``SignalMonitor._carry_over``).
+(``rf_learn.same_remote``): an old button there a new rule replaces
+(``rf_learn.replaces``) is retired first (``SignalStore.retire_buttons``),
+its rule and row go, and it leaves a record of its name and identity; a
+new row given its name takes over its triggers
+(``SignalMonitor._carry_over``). The old buttons no new rule replaces
+stay as they are, and the new ones are added beside them.
 Otherwise it is another remote, with a card of its own and nothing
 carried over. A ``not_recognized`` result changes nothing. A session
 ends with no change when the card's mark clears, since its remote
@@ -544,14 +546,20 @@ class Recognizer:
     ) -> tuple[UnknownDevice, bool]:
         """The card the recognized remote's buttons go on, and whether old
         named buttons there were bound: a recognized remote of the kind
-        whose rules agree on the remote's own positions is the same remote
-        (its old buttons are retired first); else a new card."""
-        from .rf_learn import same_remote
+        whose rules agree on the remote's own positions is the same remote;
+        else a new card. On the same remote's card an old button goes only
+        when a new rule replaces it (``rf_learn.replaces``): the others
+        keep their rules, rows, names and triggers."""
+        from .rf_learn import record_fingerprint, replaces, same_remote
 
         for known in self._store.recognized_cards(card.fingerprint):
             if known.rf_learned and same_remote(rules, known.rf_learned):
+                replaced = {
+                    record_fingerprint(old) for old in known.rf_learned
+                    if any(replaces(new, old) for new in rules)
+                }
                 keep_names = False
-                for record in self._store.retire_buttons(known):
+                for record in self._store.retire_buttons(known, replaced):
                     if record["name"] and self._is_bound(record["decoded_fingerprint"]):
                         keep_names = True
                 return known, keep_names

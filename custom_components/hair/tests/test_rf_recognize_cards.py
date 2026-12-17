@@ -532,3 +532,113 @@ async def test_two_remotes_walk(fake_hass):
         assert [_rows(card, result["fingerprints"][str(i)])[0].hit_count for i in (1, 2)] == [
             11, 11,
         ]
+
+
+# ---------------------------------------------------------------------------
+# A later session of the same remote: only the buttons it replaces go
+# ---------------------------------------------------------------------------
+
+
+FIVE = BUTTONS[:5]
+
+
+async def _three_of_five(fake_hass):
+    """Five buttons picked: buttons 4 and 5 are pressed the wrong way round
+    in round 2 and in their retries, so three are recognized and two
+    fail."""
+    remote = _Remote(counter=_good_start(FIVE))
+    monitor, store_, clock, kind = await _marked(fake_hass, remote, FIVE)
+    monitor.recognize.start(kind.id, clock.t, buttons=5)
+    await _round(fake_hass, monitor, clock, remote, FIVE)
+    await _round(fake_hass, monitor, clock, remote, (*FIVE[:3], FIVE[4], FIVE[3]))
+    while _state_of(monitor, kind, clock)["active"]:
+        i = _state_of(monitor, kind, clock)["button"] - 1
+        await _round(fake_hass, monitor, clock, remote, [FIVE[7 - i]])
+    result = _last_result(monitor, store_, kind, clock)
+    assert result["recognized"] == [1, 2, 3] and result["failed"] == [4, 5]
+    own = store_.get_device(result["card_id"])
+    return monitor, store_, clock, own, remote, result
+
+
+async def test_recognizing_the_failed_buttons_keeps_the_others(fake_hass):
+    monitor, store_, clock, own, remote, result = await _three_of_five(fake_hass)
+    rows = [_rows(own, result["fingerprints"][str(i)])[0] for i in (1, 2, 3)]
+    for row, name in zip(rows, ("Up", "Stop", "Down"), strict=True):
+        await monitor.set_signal_alias(own.id, row.id, name)
+    hair, fires = _wired_triggers(fake_hass, monitor)
+    triggers = [_trigger_on(hair, row, row.alias) for row in rows]
+    kind = store_.get_device_by_fingerprint(CARD)
+    assert kind is not None and kind.rolling_state == ROLLING_SUSPECTED
+    # The two others, alone, on the kind's card.
+    await _five(fake_hass, monitor, clock, remote, FIVE[3:])
+    again = await _recognize(fake_hass, monitor, clock, remote, FIVE[3:])
+    assert again["card_id"] == own.id and again["recognized"] == [1, 2]
+    assert again["keep_names"] is False
+    assert own.rf_retired == [] and len(own.rf_learned) == 5
+    assert [(r.id, r.alias) for r in own.signals if r in rows] == [
+        (r.id, r.alias) for r in rows
+    ]
+    assert store_.get_device_by_fingerprint(CARD) is None
+    fires.clear()
+    for button in FIVE[:3]:
+        await _press(fake_hass, monitor, remote.press(button), clock)
+    assert fires == [t.id for t in triggers]
+
+
+async def test_only_the_buttons_whose_rules_died_are_replaced(fake_hass):
+    buttons = BUTTONS[:3]
+    monitor, store_, clock, own, remote = await _session(fake_hass, buttons)
+    result = _state_of(monitor, own, clock)["result"]
+    rows = [_rows(own, result["fingerprints"][str(i)])[0] for i in (1, 2, 3)]
+    for row, name in zip(rows, ("Up", "Stop", "Down"), strict=True):
+        await monitor.set_signal_alias(own.id, row.id, name)
+    # Buttons 1 and 2 die; button 3 still works.
+    alive = dict(own.rf_learned[2])
+    held = own.rf_learned.pop(2)
+    _kill_rules(own, store_)
+    own.rf_learned.append(held)
+    hair, fires = _wired_triggers(fake_hass, monitor)
+    triggers = [_trigger_on(hair, row, row.alias) for row in rows]
+    await _five(fake_hass, monitor, clock, remote, buttons[:2])
+    again = await _recognize(fake_hass, monitor, clock, remote, buttons[:2])
+    assert again["card_id"] == own.id and again["keep_names"] is True
+    assert sorted(r["name"] for r in own.rf_retired) == ["Stop", "Up"]
+    assert alive in own.rf_learned and len(own.rf_learned) == 3
+    assert rows[2] in own.signals and rows[2].alias == "Down"
+    new = [_rows(own, again["fingerprints"][str(i)])[0] for i in (1, 2)]
+    for row, name in zip(new, ("Up", "Stop"), strict=True):
+        await monitor.set_signal_alias(own.id, row.id, name)
+    fires.clear()
+    for button in buttons:
+        await _press(fake_hass, monitor, remote.press(button), clock)
+    assert fires == [t.id for t in triggers]
+
+
+async def test_one_button_alone_twice_makes_two_cards(fake_hass):
+    """With one rule a side nothing tells the remote's positions from the
+    button's, and the values differ on the button: another remote."""
+    one = BUTTONS[:1]
+    monitor, store_, clock, first, remote = await _session(fake_hass, one)
+    await _five(fake_hass, monitor, clock, remote, BUTTONS[1:2])
+    again = await _recognize(fake_hass, monitor, clock, remote, BUTTONS[1:2])
+    assert again["status"] == STATUS_RECOGNIZED
+    assert again["card_id"] != first.id and len(_own_cards(store_)) == 2
+
+
+async def test_one_neighbour_press_makes_a_card_with_the_line(fake_hass):
+    """On a kind known to change, Listen closed: the first code of a
+    neighbour's remote is kept on the kind's card, marked at once, so the
+    card shows the line from that one press."""
+    bench = _Always(fake_hass)
+    remote = _Remote(counter=_good_start(TWO))
+    bench.window.open("multiple", RF_WINDOW_MAX_S)
+    for k in range(5):
+        await bench.press(remote, TWO[k % 2])
+    bench.window.close()
+    await bench.recognize(remote)
+    assert bench.kind() is None
+    await bench.press(_Remote(NEIGHBOUR, counter=0x8000), TWO[0])
+    kind = bench.kind()
+    assert len(kind.signals) == 1
+    assert kind.rolling_state == ROLLING_SUSPECTED and not kind.rolling_notice_dismissed
+    assert bench.store.suspected_row(kind.signals[0]) is True

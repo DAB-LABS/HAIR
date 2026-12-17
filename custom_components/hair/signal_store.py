@@ -1166,23 +1166,34 @@ class SignalStore:
             self.schedule_save()
         return len(taken)
 
-    def retire_buttons(self, card: UnknownDevice) -> list[dict[str, Any]]:
+    def retire_buttons(
+        self, card: UnknownDevice, fingerprints: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Retire a card's recognized buttons before a later Recognize
-        Remote's are kept: their rules leave matching, their rows leave
-        the card, and each row leaves a record (its name, its identity and
-        its place) in ``rf_retired``. Returns the new records."""
-        from .rf_learn import is_learned
+        Remote's are kept: those whose identity is in ``fingerprints``
+        (every one when None). Their rules leave matching, their rows
+        leave the card, and each row leaves a record (its name, its
+        identity and its place) in ``rf_retired``. The others stay as they
+        are. Returns the new records."""
+        from .rf_learn import is_learned, record_fingerprint
+
+        def going(fingerprint: Any) -> bool:
+            return is_learned(fingerprint) and (
+                fingerprints is None or fingerprint in fingerprints
+            )
 
         records = [
             {"name": row.alias or "", "decoded_fingerprint": row.decoded_fingerprint,
              "order": index}
             for index, row in enumerate(card.signals)
-            if is_learned(row.decoded_fingerprint)
+            if going(row.decoded_fingerprint)
         ]
-        for row in [s for s in card.signals if is_learned(s.decoded_fingerprint)]:
+        for row in [s for s in card.signals if going(s.decoded_fingerprint)]:
             card.remove_signal_by_id(row.id)
             self.forget_signal(row)
-        card.rf_learned = []
+        card.rf_learned = [
+            rule for rule in card.rf_learned if not going(record_fingerprint(rule))
+        ]
         card.rf_retired.extend(records)
         self.schedule_save()
         return records

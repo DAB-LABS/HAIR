@@ -523,11 +523,14 @@ def learn_alone(first: Sequence[Any], second: Sequence[Any]) -> Learned | Refuse
     return Learned(rule=rule, presses=len(own), button_bits=0, scope=SCOPE_REMOTE)
 
 
-def _rule_set(records: Iterable[dict[str, Any]]) -> tuple[str, int, int, int] | None:
+def _rule_set(
+    records: Iterable[dict[str, Any]],
+) -> tuple[str, int, int, int, int] | None:
     """A remote's rules as one set: its coding, its number of bits, the
     positions every rule holds that are not button positions (positions
-    where the rules disagree tell its buttons apart), and their values.
-    None when the records are not one coding and length."""
+    where the rules disagree tell its buttons apart), their values, and
+    the button positions. None when the records are not one coding and
+    length."""
     rules: list[Rule] = []
     codings: set[Any] = set()
     for stored in records:
@@ -546,17 +549,44 @@ def _rule_set(records: Iterable[dict[str, Any]]) -> tuple[str, int, int, int] | 
     for rule in rules[1:]:
         button |= (rule.value ^ rules[0].value) & common
     remote = common & ~button
-    return codings.pop(), rules[0].bits, remote, rules[0].value & remote
+    return codings.pop(), rules[0].bits, remote, rules[0].value & remote, button
+
+
+def _span(mask: int) -> int:
+    """Every position from the lowest to the highest set in ``mask``."""
+    if not mask:
+        return 0
+    low = (mask & -mask).bit_length() - 1
+    return ((1 << mask.bit_length()) - 1) & ~((1 << low) - 1)
 
 
 def same_remote(new: Iterable[dict[str, Any]], old: Iterable[dict[str, Any]]) -> bool:
-    """Are two sets of learned rules one remote's? On the positions both
-    sets hold that are not button positions, at least
-    ``LEARN_MIN_REMOTE_BITS`` of them, every value agrees. Otherwise they
+    """Are two sets of learned rules one remote's?
+
+    Each set's button positions are where its own rules disagree, and
+    the button field runs across them (``_span``): two sets of one
+    remote's buttons can each hold still a bit of that field the other
+    set holds at the other value. On the positions both sets hold that
+    are outside the button field of either, at least
+    ``LEARN_MIN_REMOTE_BITS`` of them, every value must agree; else they
     are another remote's, whose buttons must never take this one's
-    triggers."""
+    triggers. A set of one rule has no button positions, so its own
+    button bits count as the remote's."""
     a, b = _rule_set(new), _rule_set(old)
     if a is None or b is None or a[:2] != b[:2]:
         return False
-    both = a[2] & b[2]
+    field = _span(a[4] | b[4])
+    both = a[2] & b[2] & ~field
     return bin(both).count("1") >= LEARN_MIN_REMOTE_BITS and (a[3] ^ b[3]) & both == 0
+
+
+def replaces(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    """Does a new rule replace an old one: the same coding and length, and
+    the same value on every position both hold?"""
+    try:
+        if new.get("coding") != old.get("coding") or int(new["bits"]) != int(old["bits"]):
+            return False
+        mask = int(new["mask"], 16) & int(old["mask"], 16)
+        return (int(new["value"], 16) ^ int(old["value"], 16)) & mask == 0
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
