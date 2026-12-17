@@ -37,14 +37,20 @@ A kind with a recognized remote is known to change: the monitor keeps
 its new codes with Listen closed and marks the kind's card from its
 first code, so another remote of the kind, or a button that stopped
 being recognized, brings the line back on the kind's card. A later
-``recognized`` session there is the same remote when its rules agree
-with a recognized remote's of the kind on that remote's own positions
-(``rf_learn.same_remote``): an old button there a new rule replaces
-(``rf_learn.replaces``) is retired first (``SignalStore.retire_buttons``),
-its rule and row go, and it leaves a record of its name and identity; a
-new row given its name takes over its triggers
-(``SignalMonitor._carry_over``). The old buttons no new rule replaces
-stay as they are, and the new ones are added beside them.
+``recognized`` session retires an old button, on any recognized
+remote's card, only on evidence that it is the same physical button
+(``_same_button``): the old rule names this session's presses of it, or
+the new rule names the old row's stored press and the old rule fails the
+new presses only where they moved. A retired button's rule and row go
+(``SignalStore.retire_buttons``) and it leaves a record of its name and
+identity; a new row given its name takes over its triggers
+(``SignalMonitor._carry_over``). A card holding a retired button takes
+the new buttons; else a recognized remote of the kind whose rules agree
+on the remote's own positions (``rf_learn.same_remote``) takes them
+beside its own, retiring nothing. A new rule that names another remote's
+stored press without that evidence is made to hold the positions that
+tell them apart (``_tightened``), so no press is named by two live
+rules.
 Otherwise it is another remote, with a card of its own and nothing
 carried over. A ``not_recognized`` result changes nothing. A session
 ends with no change when the card's mark clears, since its remote
@@ -509,15 +515,18 @@ class Recognizer:
                 "fingerprints": {}, "keep_names": False, "card_id": session.card_id,
             }
             return
-        rules = [o["rule"] for o in won.values()]
-        remote, keep_names = self._remote_card(card, rules)
+        from .rf_learn import record_fingerprint
+
+        presses = {i: session.first[i] + session.second[i] for i in won}
+        rules, replaced = self._weigh(won, presses)
+        remote, keep_names = self._remote_card(card, list(rules.values()), replaced)
         recognized: list[int] = []
         fingerprints: dict[int, str] = {}
-        for i, outcome in won.items():
-            if self._store.add_learned(remote.id, outcome["rule"]) is not None:
+        for i, rule in rules.items():
+            if self._store.add_learned(remote.id, rule) is not None:
                 continue
             recognized.append(i)
-            fingerprints[i] = outcome["fingerprint"]
+            fingerprints[i] = record_fingerprint(rule)
         rows = [
             _recognized_row(session.first[i] + session.second[i], fingerprints[i])
             for i in recognized
@@ -525,7 +534,7 @@ class Recognizer:
         self._store.recognize_card(remote, rows)
         # The kind's card was only where the buttons were pressed: the
         # rows the new rules name were this remote's.
-        self._store.take_named_rows(card, rules)
+        self._store.take_named_rows(card, list(rules.values()))
         if not card.signals:
             self._store.remove_device(card.id)
         failed = [i for i in range(session.buttons or 0) if i not in recognized]
@@ -541,29 +550,78 @@ class Recognizer:
         }
         self._changed(remote.id)
 
-    def _remote_card(
-        self, card: UnknownDevice, rules: list[dict[str, Any]]
-    ) -> tuple[UnknownDevice, bool]:
-        """The card the recognized remote's buttons go on, and whether old
-        named buttons there were bound: a recognized remote of the kind
-        whose rules agree on the remote's own positions is the same remote;
-        else a new card. On the same remote's card an old button goes only
-        when a new rule replaces it (``rf_learn.replaces``): the others
-        keep their rules, rows, names and triggers."""
-        from .rf_learn import record_fingerprint, replaces, same_remote
+    def _weigh(
+        self, won: dict[int, dict[str, Any]], presses: dict[int, list[_Press]],
+    ) -> tuple[dict[int, dict[str, Any]], dict[str, set[str]]]:
+        """Each new button's rule, and the old buttons it replaces.
 
-        for known in self._store.recognized_cards(card.fingerprint):
-            if known.rf_learned and same_remote(rules, known.rf_learned):
-                replaced = {
-                    record_fingerprint(old) for old in known.rf_learned
-                    if any(replaces(new, old) for new in rules)
-                }
-                keep_names = False
-                for record in self._store.retire_buttons(known, replaced):
-                    if record["name"] and self._is_bound(record["decoded_fingerprint"]):
-                        keep_names = True
-                return known, keep_names
-        return self._store.new_recognized_card(card), False
+        An old button on any recognized remote's card is the same
+        physical button as a new one, and is replaced, only on evidence
+        from the presses themselves (``_same_button``). A new rule that
+        names an old button's stored press without that evidence holds
+        too few positions to tell the two remotes apart: it also holds the
+        positions where all of this button's presses stood still and the
+        old rule wants the other value (``_tightened``), so no press is
+        named by two live rules. Returns the rules by button and, per
+        card id, the identities of the old buttons to retire."""
+        from .rf_learn import record_fingerprint
+
+        olds = [
+            (known, rule, _stored_press(known, rule))
+            for known in self._store.recognized_remote_cards()
+            for rule in known.rf_learned
+        ]
+        rules: dict[int, dict[str, Any]] = {}
+        replaced: dict[str, set[str]] = {}
+        for i, outcome in won.items():
+            rule = dict(outcome["rule"])
+            bits = [_bits_of(p.row.raw_timings) for p in presses[i]]
+            for known, old, stored in olds:
+                verdict = _same_button(rule, bits, old, stored)
+                if verdict is True:
+                    replaced.setdefault(known.id, set()).add(record_fingerprint(old))
+                elif verdict is False:
+                    rule = _tightened(rule, bits, old)
+            rules[i] = rule
+        return rules, replaced
+
+    def _remote_card(
+        self, card: UnknownDevice, rules: list[dict[str, Any]],
+        replaced: dict[str, set[str]],
+    ) -> tuple[UnknownDevice, bool]:
+        """The card the recognized remote's buttons go on, with its
+        replaced buttons retired, and whether a retired button was named
+        and bound (``keep_names``).
+
+        A card holding a button the session replaced is this remote's.
+        Else a recognized remote of the kind whose rules agree on the
+        remote's own positions (``rf_learn.same_remote``) takes the new
+        buttons beside its own, retiring nothing. Else a new card. Old
+        buttons the session replaced are retired on whatever card holds
+        them."""
+        from .rf_learn import same_remote
+
+        remote = None
+        for known in self._store.recognized_remote_cards():
+            if replaced.get(known.id):
+                remote = known
+                break
+        if remote is None:
+            for known in self._store.recognized_cards(card.fingerprint):
+                if known.rf_learned and same_remote(rules, known.rf_learned):
+                    remote = known
+                    break
+        keep_names = False
+        for known in self._store.recognized_remote_cards():
+            going = replaced.get(known.id)
+            if not going:
+                continue
+            for record in self._store.retire_buttons(known, going):
+                if record["name"] and self._is_bound(record["decoded_fingerprint"]):
+                    keep_names = True
+        if remote is None:
+            remote = self._store.new_recognized_card(card)
+        return remote, keep_names
 
     def _is_bound(self, fingerprint: str) -> bool:
         if self._bound is None:
@@ -572,6 +630,94 @@ class Recognizer:
             return self._bound(fingerprint) is True
         except Exception:  # a question must never cost the result
             return False
+
+
+def _bits_of(timings: Any) -> str | None:
+    from .rf_format import read_bits
+
+    read = read_bits(list(timings or []))
+    return read[1] if read is not None else None
+
+
+def _rule_of(record: dict[str, Any]) -> Any:
+    from .rf_learn import Rule
+
+    try:
+        return Rule(int(record["bits"]), int(record["mask"], 16), int(record["value"], 16))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _names(record: dict[str, Any], bits: str | None) -> bool:
+    from .rf_learn import matches
+
+    rule = _rule_of(record)
+    return rule is not None and bits is not None and matches(rule, bits)
+
+
+def _stored_press(card: UnknownDevice, record: dict[str, Any]) -> str | None:
+    """The bits of the press an old button's row keeps, or None."""
+    from .rf_learn import record_fingerprint
+
+    fingerprint = record_fingerprint(record)
+    row = next(
+        (s for s in card.signals if s.decoded_fingerprint == fingerprint), None
+    )
+    return _bits_of(row.raw_timings) if row is not None else None
+
+
+def _same_button(
+    new: dict[str, Any], presses: list[str | None], old: dict[str, Any],
+    stored: str | None,
+) -> bool | None:
+    """Is an old button the same physical button as a new one?
+
+    True when the old rule names any of the new button's presses (two
+    live rules must never name one press), or when the new rule names
+    the old button's stored press and every position where the old rule
+    fails the new presses moved among them (the old rule held a field
+    that only looked still). False when the new rule names the stored
+    press without that: another remote's button the new rule cannot
+    tell apart. None when they have nothing to do with each other."""
+    if new.get("coding") != old.get("coding") or new.get("bits") != old.get("bits"):
+        return None
+    if any(_names(old, bits) for bits in presses):
+        return True
+    if not _names(new, stored):
+        return None
+    rule = _rule_of(old)
+    read = [int(b, 2) for b in presses if b is not None]
+    if rule is None or not read:
+        return False
+    full = (1 << rule.bits) - 1
+    moved = 0
+    for value in read[1:]:
+        moved |= value ^ read[0]
+    failing = 0
+    for value in read:
+        failing |= (value ^ rule.value) & rule.mask
+    return failing & ~moved & full == 0
+
+
+def _tightened(
+    new: dict[str, Any], presses: list[str | None], old: dict[str, Any],
+) -> dict[str, Any]:
+    """The new rule also holding the positions where every one of its
+    presses stood still at the value the old rule does not want."""
+    rule, other = _rule_of(new), _rule_of(old)
+    read = [int(b, 2) for b in presses if b is not None]
+    if rule is None or other is None or not read:
+        return new
+    moved = 0
+    for value in read[1:]:
+        moved |= value ^ read[0]
+    extra = other.mask & ~rule.mask & ~moved & (read[0] ^ other.value)
+    if not extra:
+        return new
+    width = len(new["mask"])
+    mask = rule.mask | extra
+    value = rule.value | (read[0] & extra)
+    return {**new, "mask": f"{mask:0{width}x}", "value": f"{value:0{width}x}"}
 
 
 def _recognized_row(presses: list[_Press], fingerprint: str) -> UnknownSignal:

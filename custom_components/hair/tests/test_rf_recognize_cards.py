@@ -599,9 +599,15 @@ async def test_only_the_buttons_whose_rules_died_are_replaced(fake_hass):
     own.rf_learned.append(held)
     hair, fires = _wired_triggers(fake_hass, monitor)
     triggers = [_trigger_on(hair, row, row.alias) for row in rows]
+    stored = [read_bits(r.raw_timings) for r in rows[:2]]
     await _five(fake_hass, monitor, clock, remote, buttons[:2])
     again = await _recognize(fake_hass, monitor, clock, remote, buttons[:2])
     assert again["card_id"] == own.id and again["keep_names"] is True
+    # The evidence: each new rule names its old row's stored press.
+    for i, (fmt, bits) in enumerate(stored, start=1):
+        new = next(r for r in own.rf_learned
+                   if rf_learn.record_fingerprint(r) == again["fingerprints"][str(i)])
+        assert rf_learn.find(fmt.coding, fmt.unit_us, bits, [new], 0.15)
     assert sorted(r["name"] for r in own.rf_retired) == ["Stop", "Up"]
     assert alive in own.rf_learned and len(own.rf_learned) == 3
     assert rows[2] in own.signals and rows[2].alias == "Down"

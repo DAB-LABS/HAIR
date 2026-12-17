@@ -1096,6 +1096,12 @@ class SignalStore:
                 found.append(device)
         return found
 
+    def recognized_remote_cards(self) -> list[UnknownDevice]:
+        """Every recognized remote's card, whatever its ``rf_kind`` says."""
+        from .rf_format import is_recognized_key
+
+        return [d for d in self._devices.values() if is_recognized_key(d.fingerprint)]
+
     def known_to_change(self, kind_key: str | None) -> bool:
         """Is a remote of this kind known to send a new code on every
         press? Yes while a recognized remote of the kind has a card."""
