@@ -508,17 +508,17 @@ class Recognizer:
         won = {
             i: o for i, o in sorted(session.outcomes.items()) if o.get("success")
         }
-        if card is None or not won:
+        from .rf_learn import record_fingerprint
+
+        presses = {i: session.first[i] + session.second[i] for i in won}
+        rules, replaced = self._weigh(won, presses) if card is not None else ({}, {})
+        if card is None or not rules:
             failed = list(range(1, (session.buttons or 0) + 1))
             self._results[session.card_id] = {
                 "status": STATUS_NOT_RECOGNIZED, "recognized": [], "failed": failed,
                 "fingerprints": {}, "keep_names": False, "card_id": session.card_id,
             }
             return
-        from .rf_learn import record_fingerprint
-
-        presses = {i: session.first[i] + session.second[i] for i in won}
-        rules, replaced = self._weigh(won, presses)
         remote, keep_names = self._remote_card(card, list(rules.values()), replaced)
         recognized: list[int] = []
         fingerprints: dict[int, str] = {}
@@ -562,8 +562,11 @@ class Recognizer:
         too few positions to tell the two remotes apart: it also holds the
         positions where all of this button's presses stood still and the
         old rule wants the other value (``_tightened``), so no press is
-        named by two live rules. Returns the rules by button and, per
-        card id, the identities of the old buttons to retire."""
+        named by two live rules. A button an old rule names whose stored
+        press the new rule does not name (``OTHER_BUTTON``) is left out:
+        nothing of the old button changes and the new one is not
+        recognized. Returns the rules by button and, per card id, the
+        identities of the old buttons to retire."""
         from .rf_learn import record_fingerprint
 
         olds = [
@@ -576,12 +579,24 @@ class Recognizer:
         for i, outcome in won.items():
             rule = dict(outcome["rule"])
             bits = [_bits_of(p.row.raw_timings) for p in presses[i]]
+            going: list[tuple[str, str | None]] = []
+            refused = False
             for known, old, stored in olds:
                 verdict = _same_button(rule, bits, old, stored)
+                if verdict == OTHER_BUTTON:
+                    refused = True
+                    break
                 if verdict is True:
-                    replaced.setdefault(known.id, set()).add(record_fingerprint(old))
+                    going.append((known.id, record_fingerprint(old)))
                 elif verdict is False:
                     rule = _tightened(rule, bits, old)
+            if refused:
+                # Another remote's button whose rule names these presses:
+                # it stays as it is, and this button is not recognized.
+                continue
+            for card_id, fingerprint in going:
+                if fingerprint is not None:
+                    replaced.setdefault(card_id, set()).add(fingerprint)
             rules[i] = rule
         return rules, replaced
 
@@ -598,29 +613,37 @@ class Recognizer:
         remote's own positions (``rf_learn.same_remote``) takes the new
         buttons beside its own, retiring nothing. Else a new card. Old
         buttons the session replaced are retired on whatever card holds
-        them."""
+        them, and their records move to the card that takes the new
+        buttons, where a new row given an old name finds it. A recognized
+        card left with no button and no row goes, with what is kept for
+        it."""
         from .rf_learn import same_remote
 
-        remote = None
-        for known in self._store.recognized_remote_cards():
-            if replaced.get(known.id):
-                remote = known
-                break
+        cards = self._store.recognized_remote_cards()
+        remote = next((known for known in cards if replaced.get(known.id)), None)
         if remote is None:
             for known in self._store.recognized_cards(card.fingerprint):
                 if known.rf_learned and same_remote(rules, known.rf_learned):
                     remote = known
                     break
+        if remote is None:
+            remote = self._store.new_recognized_card(card)
         keep_names = False
-        for known in self._store.recognized_remote_cards():
+        for known in cards:
             going = replaced.get(known.id)
             if not going:
                 continue
-            for record in self._store.retire_buttons(known, going):
+            records = self._store.retire_buttons(known, going)
+            for record in records:
                 if record["name"] and self._is_bound(record["decoded_fingerprint"]):
                     keep_names = True
-        if remote is None:
-            remote = self._store.new_recognized_card(card)
+            if known is not remote:
+                self._store.move_retired(known, remote, records)
+        for known in cards:
+            if known is not remote and not known.rf_learned and not known.signals:
+                self._store.remove_device(known.id)
+                self.forget(known.id)
+                self._changed(known.id)
         return remote, keep_names
 
     def _is_bound(self, fingerprint: str) -> bool:
@@ -666,14 +689,23 @@ def _stored_press(card: UnknownDevice, record: dict[str, Any]) -> str | None:
     return _bits_of(row.raw_timings) if row is not None else None
 
 
+# ``_same_button``: an old rule names the new presses, and the new rule
+# fails the old button's stored press.
+OTHER_BUTTON = "other_button"
+
+
 def _same_button(
     new: dict[str, Any], presses: list[str | None], old: dict[str, Any],
     stored: str | None,
-) -> bool | None:
+) -> bool | str | None:
     """Is an old button the same physical button as a new one?
 
     True when the old rule names any of the new button's presses (two
-    live rules must never name one press), or when the new rule names
+    live rules must never name one press) and the new rule names the old
+    button's stored press, or there is none to read; ``OTHER_BUTTON`` when
+    the old rule names the new presses but the new rule fails the stored
+    press (another remote's button, which the old rule cannot tell from
+    this one). True too when the new rule names
     the old button's stored press and every position where the old rule
     fails the new presses moved among them (the old rule held a field
     that only looked still). False when the new rule names the stored
@@ -682,6 +714,8 @@ def _same_button(
     if new.get("coding") != old.get("coding") or new.get("bits") != old.get("bits"):
         return None
     if any(_names(old, bits) for bits in presses):
+        if stored is not None and not _names(new, stored):
+            return OTHER_BUTTON
         return True
     if not _names(new, stored):
         return None

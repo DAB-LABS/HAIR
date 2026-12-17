@@ -648,3 +648,146 @@ async def test_one_neighbour_press_makes_a_card_with_the_line(fake_hass):
     assert len(kind.signals) == 1
     assert kind.rolling_state == ROLLING_SUSPECTED and not kind.rolling_notice_dismissed
     assert bench.store.suspected_row(kind.signals[0]) is True
+
+
+# ---------------------------------------------------------------------------
+# Buttons retired on more than one card
+# ---------------------------------------------------------------------------
+
+
+async def _alone(fake_hass, monitor, clock, remote, button):
+    """One button recognized alone on the kind's card; its result."""
+    for _ in range(5):
+        await _press(fake_hass, monitor, remote.press(button), clock)
+    return await _recognize(fake_hass, monitor, clock, remote, (button,))
+
+
+async def test_names_retired_on_two_cards_both_carry(fake_hass):
+    from unittest.mock import MagicMock
+
+    monitor, store_, clock, card_1, remote = await _session(fake_hass, BUTTONS[:1])
+    result_2 = await _alone(fake_hass, monitor, clock, remote, BUTTONS[1])
+    card_2 = store_.get_device(result_2["card_id"])
+    assert card_2 is not card_1
+    up, stop = card_1.signals[0], card_2.signals[0]
+    await monitor.set_signal_alias(card_1.id, up.id, "Up")
+    await monitor.set_signal_alias(card_2.id, stop.id, "Stop")
+    _kill_rules(card_1, store_)
+    _kill_rules(card_2, store_)
+    hair, fires = _wired_triggers(fake_hass, monitor)
+    triggers = [_trigger_on(hair, up, "Up"), _trigger_on(hair, stop, "Stop")]
+    await _five(fake_hass, monitor, clock, remote, TWO)
+    fake_hass.bus.async_fire = MagicMock()
+    again = await _recognize(fake_hass, monitor, clock, remote, TWO)
+    assert again["recognized"] == [1, 2] and again["keep_names"] is True
+    assert again["card_id"] == card_1.id
+    # One card remains, holding both records; the other is gone with its
+    # result, and the panel is told so.
+    assert _own_cards(store_) == [card_1] and store_.get_device(card_2.id) is None
+    assert sorted(r["name"] for r in card_1.rf_retired) == ["Stop", "Up"]
+    assert card_2.id not in monitor.recognize.card_ids()
+    pushed = [c.args[1] for c in fake_hass.bus.async_fire.call_args_list
+              if c.args[0] == EVENT_RECOGNIZE_UPDATED and c.args[1]["device_id"] == card_2.id]
+    assert pushed and pushed[-1]["result"] is None and pushed[-1]["active"] is False
+    for i, name in ((1, "Up"), (2, "Stop")):
+        row = _rows(card_1, again["fingerprints"][str(i)])[0]
+        await monitor.set_signal_alias(card_1.id, row.id, name)
+    fires.clear()
+    for button in TWO:
+        await _press(fake_hass, monitor, remote.press(button), clock)
+    assert fires == [t.id for t in triggers]
+
+
+# ---------------------------------------------------------------------------
+# A cross-matching fob: the old rule names the new presses, the new rule
+# fails the old stored press
+# ---------------------------------------------------------------------------
+
+
+OTHER_SERIAL = SERIAL ^ 0x000100  # one serial bit the rules hold
+
+
+def _loosen(card, store_, buttons):
+    """Make some of a card's rules stop holding the one serial bit where
+    the other fob differs, so they name its presses too. Rows follow."""
+    bit = 1 << (64 - 1 - 15)
+    for i in buttons:
+        rule = card.rf_learned[i]
+        old = rf_learn.record_fingerprint(rule)
+        width = len(rule["mask"])
+        mask = int(rule["mask"], 16) & ~bit
+        value = int(rule["value"], 16) & ~bit
+        loose = dict(rule, mask=f"{mask:0{width}x}", value=f"{value:0{width}x}")
+        card.rf_learned[i] = loose
+        for row in card.signals:
+            if row.decoded_fingerprint == old:
+                store_.forget_signal(row)
+                row.decoded_fingerprint = rf_learn.record_fingerprint(loose)
+                store_.index_signal(card, row)
+
+
+async def _other_fob_session(fake_hass, monitor, store_, clock, card_1, loosen):
+    """The other fob recognized on the kind's card, both buttons; fob 1's
+    rules ``loosen`` are made to name its presses as the session finishes.
+    Through the monitor a press one live rule names is filed on that
+    rule's card and never counted by a session, so only a press two
+    rules name, or a rule that changed while the session ran, can be
+    named by an old rule at the finish. Returns the result, wherever it
+    went."""
+    from unittest.mock import MagicMock, patch
+
+    other = _Remote(OTHER_SERIAL, counter=_good_start(TWO))
+    await _five(fake_hass, monitor, clock, other, TWO)
+    kind = store_.get_device_by_fingerprint(CARD)
+    weigh = monitor.recognize._weigh
+
+    def loosened(*args):
+        _loosen(card_1, store_, loosen)
+        return weigh(*args)
+
+    fake_hass.bus.async_fire = MagicMock()
+    with patch.object(monitor.recognize, "_weigh", side_effect=loosened):
+        assert monitor.recognize.start(kind.id, clock.t, buttons=2) is None
+        await _round(fake_hass, monitor, clock, other, TWO)
+        await _round(fake_hass, monitor, clock, other, TWO)
+    results = [c.args[1]["result"] for c in fake_hass.bus.async_fire.call_args_list
+               if c.args[0] == EVENT_RECOGNIZE_UPDATED and c.args[1].get("result")]
+    return results[-1], kind, other
+
+
+async def test_a_cross_matching_button_is_left_as_it_was(fake_hass):
+    """The old rule names the new presses of button 1 and the new rule
+    fails the old button's stored press: another remote's button. Fob 1
+    keeps it, its row, name and rule; button 1 is not recognized. Button
+    2 is recognized beside fob 1's: the loosened rule no longer holds the
+    bit where the fobs differ, so on the positions both sets hold they
+    agree (``same_remote``), which adds and takes nothing."""
+    monitor, store_, clock, card_1, remote = await _session(fake_hass, TWO)
+    up = _rows(card_1, _state_of(monitor, card_1, clock)["result"]["fingerprints"]["1"])[0]
+    await monitor.set_signal_alias(card_1.id, up.id, "Up")
+    result, _kind, _other = await _other_fob_session(
+        fake_hass, monitor, store_, clock, card_1, [0],
+    )
+    assert result["status"] == STATUS_RECOGNIZED
+    assert result["recognized"] == [2] and result["failed"] == [1]
+    assert result["card_id"] == card_1.id and len(_own_cards(store_)) == 1
+    assert len(card_1.rf_learned) == 3 and card_1.rf_retired == []
+    assert up in card_1.signals and up.alias == "Up"
+    assert up.decoded_fingerprint == rf_learn.record_fingerprint(card_1.rf_learned[0])
+    hair, fires = _wired_triggers(fake_hass, monitor)
+    trigger = _trigger_on(hair, up, "Up")
+    await _press(fake_hass, monitor, remote.press(TWO[0]), clock)
+    assert fires == [trigger.id]
+
+
+async def test_every_button_cross_matching_changes_nothing(fake_hass):
+    monitor, store_, clock, card_1, _remote = await _session(fake_hass, TWO)
+    result, kind, _other = await _other_fob_session(
+        fake_hass, monitor, store_, clock, card_1, [0, 1],
+    )
+    rules = [dict(r) for r in card_1.rf_learned]
+    assert len(rules) == 2
+    assert result["status"] == "not_recognized" and result["card_id"] == kind.id
+    assert result["failed"] == [1, 2] and result["recognized"] == []
+    assert _own_cards(store_) == [card_1] and card_1.rf_learned == rules
+    assert card_1.rf_retired == [] and store_.get_device(kind.id) is kind

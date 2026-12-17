@@ -1204,6 +1204,16 @@ class SignalStore:
         self.schedule_save()
         return records
 
+    def move_retired(
+        self, source: UnknownDevice, target: UnknownDevice,
+        records: list[dict[str, Any]],
+    ) -> None:
+        """Move retired buttons' records from one card to another."""
+        moving = [r for r in source.rf_retired if any(r is m for m in records)]
+        source.rf_retired = [r for r in source.rf_retired if not any(r is m for m in moving)]
+        target.rf_retired.extend(moving)
+        self.schedule_save()
+
     def set_notice_dismissed(self, card_id: str) -> bool:
         """Close a card's "every press is different" line. False when
         there is no such card."""
