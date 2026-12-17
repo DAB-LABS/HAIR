@@ -23448,7 +23448,7 @@ function e(e,t,i,o){var n,s=arguments.length,a=s<3?t:null===o?o=Object.getOwnPro
                       ></ir-add-trigger-remote-dialog>
                   `:""}
 
-            <div class="version-footer">v${"1.6.0"}</div>
+            <div class="version-footer">v${"1.7.0"}</div>
             </ha-top-app-bar-fixed>
         `:U`<div class="loading">${De("panel.loading")}</div>`}};pp.styles=[mn,r`
         :host {
