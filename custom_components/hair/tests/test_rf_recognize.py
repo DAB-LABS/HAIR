@@ -18,7 +18,6 @@ from custom_components.hair import rf_learn, rf_recognize
 from custom_components.hair.const import (
     DOMAIN,
     EVENT_RECOGNIZE_UPDATED,
-    EVENT_SIGNAL_DETECTED,
     EVENT_SIGNAL_UPDATED,
     MEDIUM_RF,
     RECOGNIZE_IDLE_S,
@@ -27,7 +26,6 @@ from custom_components.hair.const import (
     RF_ROLLING_CODE,
     ROLLING_NONE,
     ROLLING_SUSPECTED,
-    SUSPECTED_MAX_ROWS,
 )
 from custom_components.hair.models import (
     IRCommand,
@@ -54,15 +52,12 @@ from custom_components.hair.rf_recognize import (
     foreign_presses,
 )
 from custom_components.hair.rf_send import SendRefusedError, plan_radio_send, rolling_row
-from custom_components.hair.signal_store import unnamed_row
 from custom_components.hair.storage import HAIRStore
 from custom_components.hair.tests.test_decoded_tx_consistency import _make_connection
 from custom_components.hair.tests.test_radio_trigger_signal import (  # noqa: F401 (fixture)
     _make_device,
     store,
 )
-from custom_components.hair.tests.test_radio_trigger_signal import _remote as _radio_remote
-from custom_components.hair.tests.test_radio_trigger_signal import _wire as _radio_wire
 from custom_components.hair.tests.test_rf_format_key import unread  # noqa: F401 (fixture)
 from custom_components.hair.tests.test_rf_hear import RECEIVER, _Modulation, _state
 from custom_components.hair.tests.test_rf_learn import (  # noqa: F401 (fixture)
@@ -761,22 +756,53 @@ async def _round(fake_hass, monitor, clock, remote, buttons):
 
 
 async def _session(fake_hass, buttons, *, start=None):
-    """A marked card and a whole session on it, recognized."""
+    """A marked card and a whole session on it, recognized. Returns the
+    recognized remote's own card."""
     start = _good_start(buttons) if start is None else start
     remote = _Remote(counter=start)
     monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
     assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
     await _round(fake_hass, monitor, clock, remote, buttons)
-    return monitor, store_, clock, card, remote
+    return monitor, store_, clock, _own_card(store_), remote
+
+
+def _own_card(store_, n=0):
+    """The ``n``-th recognized remote's card, oldest first."""
+    from custom_components.hair.rf_format import is_recognized_key
+
+    cards = sorted(
+        (c for c in store_.get_all_devices() if is_recognized_key(c.fingerprint)),
+        key=lambda c: c.first_seen,
+    )
+    return cards[n]
 
 
 def _state_of(monitor, card, clock):
     return monitor.recognize.state(card.id, clock.t)
 
 
+def _last_result(monitor, store_, card, clock):
+    """A finished session's result: on the kind's card for a session that
+    recognized nothing, else on the newest recognized remote's card."""
+    result = _state_of(monitor, card, clock)["result"]
+    if result is not None:
+        return result
+    from custom_components.hair.rf_format import is_recognized_key
+
+    own = [c for c in store_.get_all_devices() if is_recognized_key(c.fingerprint)]
+    newest = max(own, key=lambda c: c.first_seen)
+    return _state_of(monitor, newest, clock)["result"]
+
+
 def _rows(card, fp):
     return [s for s in card.signals if s.decoded_fingerprint == fp]
+
+
+def _bits_of(row):
+    from custom_components.hair.rf_format import read_bits
+
+    return read_bits(row.raw_timings)[1]
 
 
 @pytest.mark.asyncio
@@ -804,10 +830,13 @@ class TestTheSession:
         assert (state["round"], state["button"], state["buttons"]) == (2, 1, 2)
         await _round(fake_hass, monitor, clock, remote, buttons)
         state = _state_of(monitor, card, clock)
-        assert state["active"] is False
+        assert state["active"] is False and state["result"] is None
+        own = _own_card(_store)
+        state = _state_of(monitor, own, clock)
         assert state["result"]["status"] == STATUS_RECOGNIZED
         assert state["result"]["recognized"] == [1, 2]
         assert state["result"]["failed"] == []
+        assert state["result"]["card_id"] == own.id
 
     async def test_repeats_and_a_second_receivers_copy_count_once(self, fake_hass):
         buttons = BUTTONS[:2]
@@ -880,7 +909,6 @@ class TestTheSession:
         assert card.id not in rec.card_ids()
         state = rec.state(card.id, clock.t)
         assert (state["count"], state["result"], state["active"]) == (None, None, False)
-        assert monitor.unnamed_run(card.id) == 0
 
     async def test_a_session_ends_with_its_deleted_card(self, fake_hass):
         buttons = BUTTONS[:2]
@@ -920,7 +948,7 @@ class TestTheSession:
         state = _state_of(monitor, card, clock)
         assert (state["round"], state["button"]) == (2, 1)
         await _round(fake_hass, monitor, clock, remote, buttons[:2])
-        result = _state_of(monitor, card, clock)["result"]
+        result = _last_result(monitor, _store, card, clock)
         assert result["status"] == STATUS_RECOGNIZED and result["recognized"] == [1, 2]
 
     @pytest.mark.parametrize("n", [1, 2, 5])
@@ -953,17 +981,14 @@ class TestTheSession:
         store_.add_device(plain)
         assert monitor.recognize.start(plain.id, clock.t, buttons=2) == "not_marked"
 
-    async def test_a_recognized_card_is_refused(self, fake_hass):
+    async def test_a_recognized_remotes_card_runs_no_session(self, fake_hass):
+        """Sessions run on the kind's card; a remote's own card is never
+        marked."""
         buttons = BUTTONS[:2]
         monitor, _store, clock, card, _remote = await _session(fake_hass, buttons)
-        assert card.rf_recognized is True
-        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
+        assert card.rf_recognized is True and card.rolling_state == ROLLING_NONE
+        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "not_marked"
         assert monitor.recognize.active(card.id) is False
-        # A rule alone is enough.
-        card.rf_recognized = False
-        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
-        card.rf_learned = []
-        assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
 
     async def test_a_code_heard_again_ends_the_session(self, fake_hass):
         """The card's mark clears when one of its codes is heard on a second
@@ -1123,10 +1148,10 @@ class TestFailures:
         while _state_of(monitor, card, clock)["active"]:
             button = buttons[_state_of(monitor, card, clock)["button"] - 1]
             await _round(fake_hass, monitor, clock, remote, [button])
-        result = _state_of(monitor, card, clock)["result"]
+        result = _last_result(monitor, _store, card, clock)
         assert 1 in result["failed"]
-        assert len(card.rf_learned) == len(result["recognized"])
-        rules = list(card.rf_learned)
+        rules = _store.learned_rules()
+        assert len(rules) == len(result["recognized"])
         for k in range(40):
             for button in buttons:
                 bits = _b(NEIGHBOUR, button, neighbour.counter + k)
@@ -1149,12 +1174,12 @@ class TestFailures:
             assert _state_of(monitor, card, clock)["round"] == ROUND_RETRY
             button = buttons[_state_of(monitor, card, clock)["button"] - 1]
             await _round(fake_hass, monitor, clock, remote, [button])
-        result = _state_of(monitor, card, clock)["result"]
+        result = _last_result(monitor, _store, card, clock)
         assert 1 in result["failed"]
         for k in range(40):
             for button in buttons:
                 bits = _b(NEIGHBOUR, button, neighbour.counter + k)
-                assert rf_learn.find("mc", 650, bits, card.rf_learned, 0.15) is None
+                assert rf_learn.find("mc", 650, bits, _store.learned_rules(), 0.15) is None
 
     async def test_a_retry_that_succeeds(self, fake_hass):
         """The wrong button pressed in round 2: both buttons fail, and
@@ -1176,7 +1201,7 @@ class TestFailures:
         if state["active"]:
             assert (state["round"], state["button"]) == (ROUND_RETRY, 2)
             await _round(fake_hass, monitor, clock, remote, buttons[1:])
-        result = _state_of(monitor, card, clock)["result"]
+        result = _last_result(monitor, _store, card, clock)
         assert 1 in result["recognized"]
         assert result["status"] == STATUS_RECOGNIZED
 
@@ -1195,7 +1220,7 @@ class TestFailures:
         result = _state_of(monitor, card, clock)["result"]
         assert result == {
             "status": STATUS_NOT_RECOGNIZED, "recognized": [], "failed": [1, 2],
-            "fingerprints": {}, "keep_names": False,
+            "fingerprints": {}, "keep_names": False, "card_id": card.id,
         }
         assert card.rf_learned == [] and card.rf_recognized is False
         assert before
@@ -1205,41 +1230,33 @@ class TestFailures:
 @pytest.mark.usefixtures("unread")
 class TestAfterRecognized:
     async def test_rows_and_what_is_kept(self, fake_hass):
+        """The remote's card holds its recognized rows and nothing else; the
+        kind's card, all of whose rows were that remote's, is gone."""
         buttons = BUTTONS[:2]
-        monitor, _store, clock, card, remote = await _session(fake_hass, buttons)
+        monitor, store_, clock, card, remote = await _session(fake_hass, buttons)
         result = _state_of(monitor, card, clock)["result"]
         fps = [result["fingerprints"][str(i)] for i in (1, 2)]
         assert card.rf_recognized is True
+        assert {s.decoded_fingerprint for s in card.signals} == set(fps)
         for fp in fps:
             rows = _rows(card, fp)
             assert len(rows) == 1
             assert rows[0].hit_count == 8 and rows[0].alias == ""
-        # The codes heard once stay under the card's cap, unnamed.
-        unnamed = [s for s in card.signals if not s.decoded_fingerprint]
-        assert len(unnamed) == SUSPECTED_MAX_ROWS
-        assert not any(s.pressed_again for s in unnamed)
-        hits = card.hit_count
-        # A code no rule names (a neighbour's) counts and is kept the same way.
+        assert card.hit_count == 16
+        assert store_.get_device_by_fingerprint(CARD) is None
+        # A code no rule names (a neighbour's) goes to the kind's card,
+        # made again and marked from its first code.
         neighbour = _Remote(NEIGHBOUR, counter=0x8000)
-        fake_hass.bus.async_fire = MagicMock()
         await _press(fake_hass, monitor, neighbour.press(buttons[0]), clock)
-        assert card.hit_count == hits + 1
-        assert len([s for s in card.signals if not s.decoded_fingerprint]) == (
-            SUSPECTED_MAX_ROWS
-        )
-        events = [c.args[1] for c in fake_hass.bus.async_fire.call_args_list
-                  if c.args[0] == EVENT_SIGNAL_DETECTED]
-        assert events and events[-1]["rf_unnamed"] is True
-        assert "row_kept" not in events[-1]
+        kind = store_.get_device_by_fingerprint(CARD)
+        assert kind is not None and kind.rolling_state == ROLLING_SUSPECTED
+        assert len(kind.signals) == 1 and len(card.signals) == 2
         # A recognized button's next press lands on its row.
         await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
         assert _rows(card, fps[0])[0].hit_count == 9
-        assert card.hit_count == hits + 2
-        events = [c.args[1] for c in fake_hass.bus.async_fire.call_args_list
-                  if c.args[0] == EVENT_SIGNAL_DETECTED]
-        assert events[-1]["rf_unnamed"] is False
+        assert card.hit_count == 17 and len(kind.signals) == 1
 
-    async def test_unnamed_rows_are_flagged_and_not_counted(self, fake_hass):
+    async def test_the_remotes_card_in_the_payloads(self, fake_hass):
         from custom_components.hair import websocket_api as ws
 
         buttons = BUTTONS[:2]
@@ -1247,61 +1264,35 @@ class TestAfterRecognized:
         _wire(fake_hass, monitor, store_)
         conn = _make_connection()
         await ws.ws_get_unknown_device(fake_hass, conn, {"id": 1, "device_id": card.id})
-        rows = conn.send_result.call_args[0][1]["signals"]
-        for row in rows:
-            learned = (row.get("decoded_fingerprint") or "").startswith("RFL:")
-            assert row.get("rf_unnamed", False) is (not learned), row["id"]
+        payload = conn.send_result.call_args[0][1]
+        assert payload["rf_recognized"] is True
+        assert all(not r.get("rf_suspected") for r in payload["signals"])
+        assert "rf_unnamed_run" not in payload and "recognize_again" not in payload
         assert ws._unknown_device_summary(card)["signal_count"] == 2
-        assert len(card.signals) == 2 + SUSPECTED_MAX_ROWS
 
-    async def test_a_fixed_code_sharing_the_card_shows_and_sends(self, fake_hass):
+    async def test_a_fixed_code_of_the_kind_shows_and_sends(self, fake_hass):
+        """A code of the kind heard on a second press is a code its remote
+        repeats: it clears the kind's card's mark, shows, and sends."""
         from custom_components.hair import websocket_api as ws
 
         buttons = BUTTONS[:2]
-        monitor, store_, clock, card, _remote = await _session(fake_hass, buttons)
+        monitor, store_, clock, _card, _remote = await _session(fake_hass, buttons)
         fixed = _capture(0x2B7E15, 0x55, 7, hopping=False)
         await _press(fake_hass, monitor, fixed, clock)
+        kind = store_.get_device_by_fingerprint(CARD)
+        assert kind.rolling_state == ROLLING_SUSPECTED
         await _press(fake_hass, monitor, fixed, clock)
-        row = next(s for s in card.signals if s.pressed_again)
+        row = next(s for s in kind.signals if s.pressed_again)
         assert not row.decoded_fingerprint and row.hit_count == 2
+        assert kind.rolling_state == ROLLING_NONE
         _wire(fake_hass, monitor, store_)
         conn = _make_connection()
-        await ws.ws_get_unknown_device(fake_hass, conn, {"id": 1, "device_id": card.id})
+        await ws.ws_get_unknown_device(fake_hass, conn, {"id": 1, "device_id": kind.id})
         shown = next(r for r in conn.send_result.call_args[0][1]["signals"]
                      if r["id"] == row.id)
-        assert not shown.get("rf_unnamed") and not shown.get("rf_suspected")
-        assert ws._unknown_device_summary(card)["signal_count"] == 3
+        assert not shown.get("rf_suspected")
         assert rolling_row(row) is None
         assert not store_.suspected_row(row)
-
-    async def test_the_run_of_unnamed_codes(self, fake_hass):
-        from custom_components.hair import websocket_api as ws
-
-        buttons = BUTTONS[:2]
-        monitor, store_, clock, card, remote = await _session(fake_hass, buttons)
-        assert monitor.unnamed_run(card.id) == 0
-        neighbour = _Remote(NEIGHBOUR, counter=0x8000)
-        for k in range(3):
-            await _press(fake_hass, monitor, neighbour.press(buttons[k % 2]), clock)
-        assert monitor.unnamed_run(card.id) == 3
-        _wire(fake_hass, monitor, store_)
-        conn = _make_connection()
-        await ws.ws_get_unknown_device(fake_hass, conn, {"id": 1, "device_id": card.id})
-        assert conn.send_result.call_args[0][1]["rf_unnamed_run"] == 3
-        await ws.ws_get_unknown_devices(fake_hass, conn, {"id": 2})
-        summary = next(d for d in conn.send_result.call_args[0][1] if d["id"] == card.id)
-        assert summary["rf_unnamed_run"] == 3
-        # A recognized button heard ends the run.
-        await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
-        assert monitor.unnamed_run(card.id) == 0
-        # A second receiver's copy of one unnamed press counts once.
-        copy = neighbour.press(buttons[0])
-        await _press(fake_hass, monitor, copy, clock, advance=0.2)
-        other = _capture(NEIGHBOUR, buttons[0], neighbour.counter + 9000)
-        await _press(fake_hass, monitor, other, clock, OTHER_RECEIVER)
-        assert monitor.unnamed_run(card.id) == 1
-        # Not on a card that recognized nothing.
-        assert monitor.unnamed_run("nope") == 0
 
     async def test_cancel_forgets_a_finished_result(self, fake_hass):
         buttons = BUTTONS[:2]
@@ -1321,19 +1312,29 @@ class TestAfterRecognized:
         assert card.rf_learned == learned and card.rf_recognized is True
         assert monitor.recognize.cancel(card.id) is False
 
-    async def test_named_rows_and_rows_heard_twice_stay(self, fake_hass):
+    async def test_another_remotes_rows_stay_on_the_kinds_card(self, fake_hass):
+        """A row no new rule names (here a neighbour's code heard on two
+        presses, which the card never trims) stays on the kind's card,
+        which stays as it was."""
         buttons = BUTTONS[:2]
-        start = _good_start(buttons)
-        remote = _Remote(counter=start)
-        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
-        card.signals[0].alias = "Kept"
-        card.signals[1].pressed_again = True
-        kept = {card.signals[0].id, card.signals[1].id}
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock = _rig(fake_hass)
+        theirs = _capture(NEIGHBOUR, buttons[0], 0x8000)
+        for _ in range(2):
+            await _press(fake_hass, monitor, theirs, clock)
+        for k in range(5):
+            await _press(fake_hass, monitor, remote.press(buttons[k % 2]), clock)
+        card = store_.get_device_by_fingerprint(CARD)
+        assert card.rolling_state == ROLLING_SUSPECTED
         monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
         await _round(fake_hass, monitor, clock, remote, buttons)
-        assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_RECOGNIZED
-        assert kept <= {s.id for s in card.signals}
+        own = _own_card(store_)
+        assert _state_of(monitor, own, clock)["result"]["status"] == STATUS_RECOGNIZED
+        assert store_.get_device(card.id) is card
+        assert [_bits_of(s)[:24] for s in card.signals] == [f"{NEIGHBOUR:024b}"]
+        assert card.rolling_state == ROLLING_SUSPECTED
+        assert card.rf_learned == [] and card.rf_recognized is False
 
     async def test_the_press_reaches_the_triggers(self, fake_hass):
         buttons = BUTTONS[:2]
@@ -1457,13 +1458,20 @@ class TestNotice:
 
 
 def _kill_rules(card, store_):
-    """Make the card's rules stop naming its remote's presses, as a remote
-    whose frame moved would: each rule wants the serial's first bit the
-    other way. Its rows keep the identity of the rule they were named by."""
+    """Make the card's rules stop naming its remote's presses, as rules
+    that held a field which only looked still would: each rule also holds
+    the hopping field's first twelve bits at 0 (positions a new session
+    sees move, so they are not that remote's own). Its rows keep the
+    identity of the rule they were named by."""
     for i, rule in enumerate(list(card.rf_learned)):
         old = rf_learn.record_fingerprint(rule)
-        value = int(rule["value"], 16) ^ (1 << (int(rule["bits"]) - 1))
-        dead = dict(rule, value=f"{value:0{len(rule['value'])}x}")
+        bits = int(rule["bits"])
+        hop = ((1 << 12) - 1) << 4
+        mask = int(rule["mask"], 16) | hop
+        value = int(rule["value"], 16) & ~hop
+        width = len(rule["value"])
+        dead = dict(rule, mask=f"{mask:0{width}x}", value=f"{value:0{width}x}")
+        assert bits == 64
         card.rf_learned[i] = dead
         for row in card.signals:
             if row.decoded_fingerprint == old:
@@ -1496,8 +1504,9 @@ def _trigger_on(hair, row, name, remote_id=None):
 
 
 async def _stopped(fake_hass, buttons=BUTTONS[:2], names=("Up", "Down")):
-    """A card recognized, its rows named, triggers on them, then its rules
-    dead and five codes heard that nothing names."""
+    """A remote recognized, its rows named, triggers on them, then its
+    rules dead and five codes heard that nothing names: on the kind's
+    card again, marked from its first code. Returns the remote's card."""
     monitor, store_, clock, card, remote = await _session(fake_hass, buttons)
     result = _state_of(monitor, card, clock)["result"]
     rows = [_rows(card, result["fingerprints"][str(i + 1)])[0] for i in range(len(buttons))]
@@ -1507,52 +1516,43 @@ async def _stopped(fake_hass, buttons=BUTTONS[:2], names=("Up", "Down")):
     hair, fires = _wired_triggers(fake_hass, monitor)
     triggers = [_trigger_on(hair, row, row.alias or f"t{i}") for i, row in enumerate(rows)]
     old = [row.decoded_fingerprint for row in rows]
+    assert store_.get_device_by_fingerprint(CARD) is None
     for k in range(5):
         await _press(fake_hass, monitor, remote.press(buttons[k % len(buttons)]), clock)
     assert fires == []
+    kind = store_.get_device_by_fingerprint(CARD)
+    assert kind is not None and kind.rolling_state == ROLLING_SUSPECTED
     return monitor, store_, clock, card, remote, hair, fires, triggers, old
 
 
 async def _again(fake_hass, monitor, clock, card, remote, buttons=BUTTONS[:2]):
-    assert monitor.recognize.start(card.id, clock.t, buttons=len(buttons)) is None
+    """Recognize Remote run again on the kind's card; the result, on the
+    card it went to."""
+    store_ = monitor._signal_store
+    kind = store_.get_device_by_fingerprint(CARD)
+    assert monitor.recognize.start(kind.id, clock.t, buttons=len(buttons)) is None
     await _round(fake_hass, monitor, clock, remote, buttons)
     await _round(fake_hass, monitor, clock, remote, buttons)
-    return _state_of(monitor, card, clock)["result"]
+    return _last_result(monitor, store_, kind, clock)
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("unread")
 class TestRecognizeAgain:
-    async def test_five_unnamed_codes_bring_the_line_back(self, fake_hass):
+    async def test_a_press_nothing_names_brings_the_line_back(self, fake_hass):
+        """The kind is known to change: one code no rule names makes its
+        card again, marked at once, and the remote's card keeps its
+        result."""
         buttons = BUTTONS[:2]
-        monitor, _store, clock, card, remote = await _session(fake_hass, buttons)
+        monitor, store_, clock, card, _remote = await _session(fake_hass, buttons)
+        assert store_.get_device_by_fingerprint(CARD) is None
         neighbour = _Remote(NEIGHBOUR, counter=0x8000)
-        for k in range(4):
-            await _press(fake_hass, monitor, neighbour.press(buttons[k % 2]), clock)
-        assert monitor.recognize_again(card.id) is False
-        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
         await _press(fake_hass, monitor, neighbour.press(buttons[0]), clock)
-        assert monitor.recognize_again(card.id) is True
-        # A recognized button heard: the buttons still work.
-        await _press(fake_hass, monitor, remote.press(buttons[0]), clock)
-        assert monitor.recognize_again(card.id) is False
-        assert monitor.recognize.start(card.id, clock.t, buttons=2) == "already_recognized"
-
-    async def test_the_returned_line_clears_the_old_result(self, fake_hass):
-        buttons = BUTTONS[:2]
-        monitor, _store, clock, card, _remote = await _session(fake_hass, buttons)
+        kind = store_.get_device_by_fingerprint(CARD)
+        assert kind.rolling_state == ROLLING_SUSPECTED
+        assert all(store_.suspected_row(s) for s in kind.signals)
+        assert monitor.recognize.start(kind.id, clock.t, buttons=2) is None
         assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_RECOGNIZED
-        neighbour = _Remote(NEIGHBOUR, counter=0x8000)
-        for k in range(4):
-            await _press(fake_hass, monitor, neighbour.press(buttons[k % 2]), clock)
-        assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_RECOGNIZED
-        fake_hass.bus.async_fire = MagicMock()
-        await _press(fake_hass, monitor, neighbour.press(buttons[0]), clock)
-        assert monitor.recognize_again(card.id) is True
-        assert _state_of(monitor, card, clock)["result"] is None
-        pushed = [c.args[1] for c in fake_hass.bus.async_fire.call_args_list
-                  if c.args[0] == EVENT_RECOGNIZE_UPDATED]
-        assert pushed and pushed[-1]["result"] is None
 
     async def test_a_carry_over_tells_every_tab(self, fake_hass):
         monitor, _store, clock, card, remote, _hair, _fires, triggers, _old = (
@@ -1577,28 +1577,18 @@ class TestRecognizeAgain:
                    if c.args[0] == EVENT_SIGNAL_UPDATED]
         assert updated == [{"signal_fingerprint": second.fingerprint}]
 
-    async def test_the_payloads_say_so(self, fake_hass):
-        from custom_components.hair import websocket_api as ws
-
-        stopped = await _stopped(fake_hass)
-        monitor, store_, _clock, card = stopped[:4]
-        _wire(fake_hass, monitor, store_)
-        conn = _make_connection()
-        await ws.ws_get_unknown_device(fake_hass, conn, {"id": 1, "device_id": card.id})
-        assert conn.send_result.call_args[0][1]["recognize_again"] is True
-        await ws.ws_get_unknown_devices(fake_hass, conn, {"id": 2})
-        summary = next(d for d in conn.send_result.call_args[0][1] if d["id"] == card.id)
-        assert summary["recognize_again"] is True
-
     async def test_a_second_session_retires_the_old_buttons(self, fake_hass):
         monitor, _store, clock, card, remote, _hair, fires, triggers, old = (
             await _stopped(fake_hass)
         )
         old_rules = [rf_learn.record_fingerprint(r) for r in card.rf_learned]
-        assert monitor.recognize_again(card.id) is True
         result = await _again(fake_hass, monitor, clock, card, remote)
         assert result["status"] == STATUS_RECOGNIZED
         assert result["keep_names"] is True
+        # The same remote: its own card, no other.
+        assert result["card_id"] == card.id
+        assert len(_store.recognized_cards(CARD)) == 1
+        assert _store.get_device_by_fingerprint(CARD) is None
         new = set(result["fingerprints"].values())
         assert not new & set(old)
         assert {rf_learn.record_fingerprint(r) for r in card.rf_learned} == new
@@ -1607,7 +1597,6 @@ class TestRecognizeAgain:
         assert [(r["name"], r["decoded_fingerprint"]) for r in card.rf_retired] == [
             ("Up", old[0]), ("Down", old[1]),
         ]
-        assert monitor.recognize_again(card.id) is False
         # The old triggers point at the old identities and fire on nothing.
         await _press(fake_hass, monitor, remote.press(BUTTONS[0]), clock)
         assert fires == []
@@ -1736,130 +1725,34 @@ class TestRecognizeAgain:
         assert [r["name"] for r in card.rf_retired] == ["", ""]
 
     async def test_not_recognized_changes_nothing(self, fake_hass):
-        monitor, _store, clock, card, remote, *_rest = await _stopped(fake_hass)
+        monitor, store_, clock, card, remote, *_rest = await _stopped(fake_hass)
         rules = [dict(r) for r in card.rf_learned]
-        learned_rows = [s.id for s in card.signals if s.decoded_fingerprint]
+        learned_rows = [s.id for s in card.signals]
+        kind = store_.get_device_by_fingerprint(CARD)
         buttons = BUTTONS[:2]
-        monitor.recognize.start(card.id, clock.t, buttons=len(buttons))
+        monitor.recognize.start(kind.id, clock.t, buttons=len(buttons))
         await _round(fake_hass, monitor, clock, remote, buttons)
         await _round(fake_hass, monitor, clock, remote, (buttons[1], buttons[0]))
-        while _state_of(monitor, card, clock)["active"]:
-            i = _state_of(monitor, card, clock)["button"] - 1
+        while _state_of(monitor, kind, clock)["active"]:
+            i = _state_of(monitor, kind, clock)["button"] - 1
             await _round(fake_hass, monitor, clock, remote, [buttons[1 - i]])
-        assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_NOT_RECOGNIZED
+        assert _state_of(monitor, kind, clock)["result"]["status"] == STATUS_NOT_RECOGNIZED
         assert card.rf_learned == rules
-        assert [s.id for s in card.signals if s.decoded_fingerprint] == learned_rows
+        assert [s.id for s in card.signals] == learned_rows
         assert card.rf_retired == []
+        assert store_.get_device(kind.id) is kind
 
-    async def test_dismissing_the_line_sticks(self, fake_hass):
-        monitor, store_, clock, card, *_rest = await _stopped(fake_hass)
-        assert store_.set_notice_dismissed(card.id) is True
-        # A code its remote repeats clears the mark; the closed line stays closed.
+    async def test_the_closed_line_follows_the_mark(self, fake_hass):
+        """On the kind's card the closed line goes with its mark, as on
+        any marked card."""
+        monitor, store_, clock, _card, *_rest = await _stopped(fake_hass)
+        kind = store_.get_device_by_fingerprint(CARD)
+        assert store_.set_notice_dismissed(kind.id) is True
         fixed = _capture(0x2B7E15, 0x55, 7, hopping=False)
         await _press(fake_hass, monitor, fixed, clock)
         await _press(fake_hass, monitor, fixed, clock)
-        assert card.rolling_state == ROLLING_NONE
-        assert card.rolling_notice_dismissed is True
-
-
-async def _unmarked(fake_hass):
-    """A recognized card whose mark a fixed remote sharing it cleared."""
-    monitor, store_, clock, card, _remote = await _session(fake_hass, BUTTONS[:2])
-    fixed = _capture(0x2B7E15, 0x55, 7, hopping=False)
-    await _press(fake_hass, monitor, fixed, clock)
-    await _press(fake_hass, monitor, fixed, clock)
-    assert card.rolling_state == ROLLING_NONE
-    again = next(s for s in card.signals if s.pressed_again)
-    unnamed = [s for s in card.signals if unnamed_row(card, s)]
-    assert unnamed and again not in unnamed
-    return monitor, store_, clock, card, again, unnamed
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("unread")
-class TestUnnamedRowsWithTheMarkCleared:
-    async def test_an_unnamed_row_is_held_back(self, fake_hass):
-        _monitor, store_, _clock, _card, again, unnamed = await _unmarked(fake_hass)
-        for row in unnamed:
-            assert store_.suspected_row(row) is True
-            assert store_.suspected_row(_command_from(row)) is True
-        assert store_.suspected_row(again) is False
-        fake_hass.data[DOMAIN] = {"entry-1": {"signal_store": store_}}
-        with pytest.raises(SendRefusedError) as err:
-            plan_radio_send(fake_hass, _command_from(unnamed[0]), ["radio_frequency.tx"], "x")
-        assert err.value.code == RF_ROLLING_CODE
-
-    async def test_the_assign_and_test_doors(self, fake_hass):
-        from custom_components.hair.models import IRDevice
-
-        monitor, _store, _clock, card, _again, unnamed = await _unmarked(fake_hass)
-        device = IRDevice(id="hd1", name="Blind")
-        monitor._hair_store.get_device = MagicMock(return_value=device)
-        result = await monitor.assign_signal(card.id, unnamed[0].id, "hd1", "Up", "custom")
-        assert result["code"] == RF_ROLLING_CODE and device.commands == []
-        result = await monitor.assign_to_new_device(
-            device_id=card.id, signal_id=unnamed[0].id, device_name="Blind",
-            device_type="switch", emitter_entity_ids=["radio_frequency.tx"],
-            command_name="Up", command_category="custom",
-        )
-        assert result["code"] == RF_ROLLING_CODE
-        fake_hass.states.get = MagicMock(return_value=_state("radio_frequency.tx"))
-        result = await monitor.test_signal(unnamed[0].id, "radio_frequency.tx")
-        assert result["success"] is False and result["code"] == RF_ROLLING_CODE
-
-    async def test_make_a_device_copies_only_the_code_heard_again(self, fake_hass):
-        from custom_components.hair.models import IRDevice
-
-        monitor, _store, _clock, card, again, unnamed = await _unmarked(fake_hass)
-        device = IRDevice(id="hd1", name="Blind")
-        monitor._hair_store.get_device = MagicMock(return_value=device)
-        result = await monitor.copy_signals_to_device(card.id, "hd1")
-        assert result["copied"] == 1
-        assert [c.raw_timings for c in device.commands] == [list(again.raw_timings)]
-        learned = [s for s in card.signals if s.decoded_fingerprint]
-        assert result["rolling_left_out"] == len(unnamed) + len(learned)
-
-    async def test_make_a_remote_leaves_the_unnamed_rows_out(self, fake_hass):
-        from custom_components.hair.models import TriggerRemote
-
-        monitor, _store, _clock, card, again, _unnamed = await _unmarked(fake_hass)
-        hair = HAIRStore(fake_hass)
-        hair._loaded = True
-        hair.async_save = AsyncMock()
-        monitor._hair_store = hair
-        handset = TriggerRemote(name="Blind")
-        hair.add_trigger_remote(handset)
-        result = await monitor.copy_signals_to_trigger_remote(card.id, handset.id)
-        made = {(t.signal_fingerprint, t.byte_hash) for t in result["triggers"]}
-        shown = [s for s in card.signals if not unnamed_row(card, s)]
-        assert made == {(s.fingerprint, s.byte_hash) for s in shown}
-        assert (again.fingerprint, again.byte_hash) in made
-
-    async def test_the_remote_make_device_door_and_the_export(self, fake_hass, store):  # noqa: F811
-        from custom_components.hair.models import IRDevice
-        from custom_components.hair.wig_export import build_wig_from_device
-
-        _monitor, catalog, _clock, _card, again, unnamed = await _unmarked(fake_hass)
-        held = IRTrigger(name="Held", signal_fingerprint=unnamed[0].fingerprint,
-                         protocol=RF_PROTOCOL, byte_hash=unnamed[0].byte_hash)
-        copy_rf_signal(unnamed[0], held)
-        kept = IRTrigger(name="Kept", signal_fingerprint=again.fingerprint,
-                         protocol=RF_PROTOCOL, byte_hash=again.byte_hash)
-        copy_rf_signal(again, kept)
-        remote = _radio_remote(store, held, kept)
-        _radio_wire(fake_hass, store, catalog)
-        device, result = await _make_device(fake_hass, store, remote.id)
-        assert [c.name for c in device.commands] == ["Kept"]
-        assert result["rolling_left_out"] == 1
-        exported = IRDevice(id="hd2", name="Blind")
-        exported.add_command(_command_from(unnamed[0]))
-        build = build_wig_from_device(exported, signal_store=catalog)
-        assert build.wig is None or build.wig.signals == []
-        assert build.skipped == 1
-        assert any(
-            note.endswith("was left out: its remote's code changes on every press.")
-            for note in build.notes
-        )
+        assert kind.rolling_state == ROLLING_NONE
+        assert kind.rolling_notice_dismissed is False
 
 
 class TestRetiredModel:
@@ -1927,11 +1820,6 @@ class TestWebsocket:
         await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 9, "device_id": card.id,
                                                          "buttons": 2})
         assert conn.send_error.call_args[0][:2] == (9, "not_marked")
-        card.rolling_state = ROLLING_SUSPECTED
-        card.rf_recognized = True
-        await ws.ws_rf_recognize_start(fake_hass, conn, {"id": 10, "device_id": card.id,
-                                                         "buttons": 2})
-        assert conn.send_error.call_args[0][:2] == (10, "already_recognized")
         clocked.stop()
 
     async def test_dismiss_and_the_payloads(self, fake_hass):

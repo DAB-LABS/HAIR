@@ -24,21 +24,29 @@ press's row, since the card trims its rows. Nothing here is stored
 until the session finishes: a cancel, 120 seconds with no press, or a
 Home Assistant restart leaves the card as it was.
 
-At the finish, each recognized button's rule is kept on the card with a
-row of its own (its ``RFL:`` identity, a hit for each of its presses),
-and the card is ``UnknownDevice.rf_recognized``: a code heard once that
-no rule names is kept under the card's cap and not shown
-(``signal_store.unnamed_row``). A session ends with no change when the
-card's mark clears, since its remote repeats a code.
+At a ``recognized`` finish the remote gets a card of its own (key
+``rf_format.RECOGNIZED_PREFIX``, ``rf_kind`` the kind's card), named
+"Remote N" like any new card and ``UnknownDevice.rf_recognized``: each
+recognized button's rule is kept there with a row of its own (its
+``RFL:`` identity, a hit for each of its presses). The kind's card is
+only where its buttons were pressed: every row on it that a new rule
+names was that remote's and goes, and a kind's card left with no rows
+goes too. The result belongs to the remote's card (``card_id``).
 
-A recognized card runs a session again only once its buttons have
-stopped being recognized (``SignalMonitor.recognize_again``: five new
-codes in a row that no rule names). A ``recognized`` result then retires
-the old buttons first (``SignalStore.retire_buttons``): their rules and
-rows go, and each leaves a record of its name and identity. A new row
-given an old button's name takes over its triggers
-(``SignalMonitor._carry_over``). A ``not_recognized`` result changes
-nothing.
+A kind with a recognized remote is known to change: the monitor keeps
+its new codes with Listen closed and marks the kind's card from its
+first code, so another remote of the kind, or a button that stopped
+being recognized, brings the line back on the kind's card. A later
+``recognized`` session there is the same remote when its rules agree
+with a recognized remote's of the kind on that remote's own positions
+(``rf_learn.same_remote``): that card's old buttons are retired first
+(``SignalStore.retire_buttons``), their rules and rows go, and each
+leaves a record of its name and identity; a new row given an old
+button's name takes over its triggers (``SignalMonitor._carry_over``).
+Otherwise it is another remote, with a card of its own and nothing
+carried over. A ``not_recognized`` result changes nothing. A session
+ends with no change when the card's mark clears, since its remote
+repeats a code.
 
 A press of another remote during a session would loosen a rule so that
 it named that remote's button too. Before the engine is asked, the
@@ -78,9 +86,6 @@ NOT_MARKED = "not_marked"
 # The number of buttons is not a whole number from 1 to
 # ``RECOGNIZE_MAX_BUTTONS``.
 BAD_COUNT = "bad_count"
-# The card already has recognized buttons that are still recognized: it
-# can run again once they stop being (``Recognizer`` ``again``).
-ALREADY_RECOGNIZED = "already_recognized"
 BUSY = "busy"
 NOT_ACTIVE = "not_active"
 NOT_NOW = "not_now"
@@ -215,14 +220,11 @@ class Recognizer:
         store: Any,
         on_change: Callable[[str, dict[str, Any]], None],
         call_later: Callable[[float, Callable[[], None]], Any] | None = None,
-        again: Callable[[str], bool] | None = None,
         bound: Callable[[str], bool] | None = None,
     ) -> None:
         self._store = store
         self._on_change = on_change
         self._call_later = call_later
-        # May a card whose buttons were recognized run a session again?
-        self._again = again
         # Has anything (a trigger, a Remote's button) been made from this
         # identity?
         self._bound = bound
@@ -240,11 +242,9 @@ class Recognizer:
         self, card_id: str, now: float | None = None, buttons: Any = None,
     ) -> str | None:
         """Start a session on a card for ``buttons`` buttons. None when it
-        started, else why not: ``not_found``, ``bad_count``, ``busy``,
-        ``not_marked`` or ``already_recognized`` (a card with a recognized
-        button, unless its buttons have stopped being recognized). The
-        count is kept for the card (``count`` in the state) until a
-        restart."""
+        started, else why not: ``not_found``, ``bad_count``, ``busy`` or
+        ``not_marked``. The count is kept for the card (``count`` in the
+        state) until a restart."""
         now = time.monotonic() if now is None else now
         card = self._store.get_device(card_id)
         if card is None:
@@ -260,10 +260,6 @@ class Recognizer:
             return BUSY
         if not marked_card(card):
             return NOT_MARKED
-        if (getattr(card, "rf_recognized", False) or getattr(card, "rf_learned", None)) and not (
-            self._again is not None and self._again(card_id)
-        ):
-            return ALREADY_RECOGNIZED
         self._results.pop(card_id, None)
         self._counts[card_id] = buttons
         session = _Session(
@@ -432,7 +428,7 @@ class Recognizer:
         self._disarm(session)
         self._results[card_id] = {
             "status": STATUS_TIMED_OUT, "recognized": [], "failed": [],
-            "fingerprints": {}, "keep_names": False,
+            "fingerprints": {}, "keep_names": False, "card_id": card_id,
         }
         self._changed(card_id)
         return True
@@ -496,47 +492,70 @@ class Recognizer:
         self._finish(session)
 
     def _finish(self, session: _Session) -> None:
-        """Keep the recognized buttons' rules and rows on the card."""
+        """Keep the recognized buttons' rules and rows on the remote's own
+        card, and take that remote's rows off the kind's card."""
         self._sessions.pop(session.card_id, None)
         self._disarm(session)
         card = self._store.get_device(session.card_id)
+        won = {
+            i: o for i, o in sorted(session.outcomes.items()) if o.get("success")
+        }
+        if card is None or not won:
+            failed = list(range(1, (session.buttons or 0) + 1))
+            self._results[session.card_id] = {
+                "status": STATUS_NOT_RECOGNIZED, "recognized": [], "failed": failed,
+                "fingerprints": {}, "keep_names": False, "card_id": session.card_id,
+            }
+            return
+        rules = [o["rule"] for o in won.values()]
+        remote, keep_names = self._remote_card(card, rules)
         recognized: list[int] = []
         fingerprints: dict[int, str] = {}
-        keep_names = False
-        if card is not None and any(
-            o.get("success") for o in session.outcomes.values()
-        ):
-            # A card recognized before: its old buttons are retired first.
-            for record in self._store.retire_buttons(card):
-                if record["name"] and self._is_bound(record["decoded_fingerprint"]):
-                    keep_names = True
-        for i in sorted(session.outcomes):
-            outcome = session.outcomes[i]
-            if not outcome.get("success") or card is None:
-                continue
-            if self._store.add_learned(card.id, outcome["rule"]) is not None:
+        for i, outcome in won.items():
+            if self._store.add_learned(remote.id, outcome["rule"]) is not None:
                 continue
             recognized.append(i)
             fingerprints[i] = outcome["fingerprint"]
+        rows = [
+            _recognized_row(session.first[i] + session.second[i], fingerprints[i])
+            for i in recognized
+        ]
+        self._store.recognize_card(remote, rows)
+        # The kind's card was only where the buttons were pressed: the
+        # rows the new rules name were this remote's.
+        self._store.take_named_rows(card, rules)
+        if not card.signals:
+            self._store.remove_device(card.id)
         failed = [i for i in range(session.buttons or 0) if i not in recognized]
-        if recognized and card is not None:
-            rows = []
-            for i in recognized:
-                presses = session.first[i] + session.second[i]
-                rows.append(_recognized_row(presses, fingerprints[i]))
-            self._store.recognize_card(card, rows)
-            status = STATUS_RECOGNIZED
-        else:
-            status = STATUS_NOT_RECOGNIZED
-        self._results[session.card_id] = {
-            "status": status,
+        self._results[remote.id] = {
+            "status": STATUS_RECOGNIZED,
             "recognized": [i + 1 for i in recognized],
             "failed": [i + 1 for i in failed],
             "fingerprints": {str(i + 1): fingerprints[i] for i in recognized},
             # Old buttons with names that triggers or a Remote's buttons
             # were made from: the same names keep them.
             "keep_names": keep_names,
+            "card_id": remote.id,
         }
+        self._changed(remote.id)
+
+    def _remote_card(
+        self, card: UnknownDevice, rules: list[dict[str, Any]]
+    ) -> tuple[UnknownDevice, bool]:
+        """The card the recognized remote's buttons go on, and whether old
+        named buttons there were bound: a recognized remote of the kind
+        whose rules agree on the remote's own positions is the same remote
+        (its old buttons are retired first); else a new card."""
+        from .rf_learn import same_remote
+
+        for known in self._store.recognized_cards(card.fingerprint):
+            if known.rf_learned and same_remote(rules, known.rf_learned):
+                keep_names = False
+                for record in self._store.retire_buttons(known):
+                    if record["name"] and self._is_bound(record["decoded_fingerprint"]):
+                        keep_names = True
+                return known, keep_names
+        return self._store.new_recognized_card(card), False
 
     def _is_bound(self, fingerprint: str) -> bool:
         if self._bound is None:

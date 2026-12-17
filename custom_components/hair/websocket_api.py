@@ -100,7 +100,7 @@ from .receiver_window import (
 )
 from .rf_send import rolling_row
 from .signal_monitor import SignalMonitor
-from .signal_store import SignalStore, unnamed_row
+from .signal_store import SignalStore
 from .trigger_manager import TriggerManager
 from .wig_format import VERDICTS
 
@@ -440,44 +440,6 @@ def _mark_suspected(card: Any, rows: Any, signal_store: Any = None) -> None:
             held = row.get("pressed_again") is not True
         if held:
             row["rf_suspected"] = True
-
-
-def _mark_unnamed(card: Any, rows: Any) -> None:
-    """``rf_unnamed`` on each row of a card whose buttons were recognized
-    that no rule names and that was heard on one press only: the panel
-    does not show it (``signal_store.unnamed_row``)."""
-    by_id = {getattr(s, "id", None): s for s in getattr(card, "signals", None) or []}
-    for row in rows or []:
-        signal = by_id.get(row.get("id")) if isinstance(row, dict) else None
-        if signal is not None and unnamed_row(card, signal):
-            row["rf_unnamed"] = True
-
-
-def _unnamed_run(monitor: Any, card_id: str) -> int:
-    """A recognized card's run of codes no rule names (``unnamed_run``),
-    or 0 when the monitor cannot say."""
-    count = getattr(monitor, "unnamed_run", None)
-    if count is None:
-        return 0
-    try:
-        found = count(card_id)
-    except Exception:  # a payload must never fail for a count
-        _LOGGER.debug("Unnamed run lookup failed", exc_info=True)
-        return 0
-    return found if isinstance(found, int) else 0
-
-
-def _recognize_again(monitor: Any, card_id: str) -> bool:
-    """Has a recognized card's line come back (``recognize_again``)?
-    False when the monitor cannot say."""
-    again = getattr(monitor, "recognize_again", None)
-    if again is None:
-        return False
-    try:
-        return again(card_id) is True
-    except Exception:  # a payload must never fail for its line
-        _LOGGER.debug("Recognize again lookup failed", exc_info=True)
-        return False
 
 
 def _rf_sl_pattern(timings: Any) -> str | None:
@@ -2612,9 +2574,7 @@ def _unknown_device_summary(device) -> dict[str, Any]:
         "protocol": device.protocol,
         "device_address": device.device_address,
         "label": device.label,
-        # The rows the card shows: a code no rule names on a card whose
-        # buttons were recognized is kept and not shown (``unnamed_row``).
-        "signal_count": sum(not unnamed_row(device, s) for s in device.signals),
+        "signal_count": len(device.signals),
         "hit_count": device.hit_count,
         "first_seen": device.first_seen,
         "last_seen": device.last_seen,
@@ -2750,8 +2710,6 @@ async def ws_get_unknown_devices(
         if summary.get("medium") == MEDIUM_RF:
             # Where a Recognize Remote session on the card stands.
             summary["recognize"] = _recognize_state(monitor, d.id)
-            summary["rf_unnamed_run"] = _unnamed_run(monitor, d.id)
-            summary["recognize_again"] = _recognize_again(monitor, d.id)
         # ONE combined, kind-tagged list (owner ruling, coding-plan.md
         # section 0 item 1): no per-kind split in the payload shape for
         # the UI to un-merge.
@@ -2813,9 +2771,6 @@ async def ws_get_unknown_device(
         result["rf_recognized"] = bool(device.rf_recognized)
         result["rolling_notice_dismissed"] = bool(device.rolling_notice_dismissed)
         result["recognize"] = _recognize_state(monitor, device.id)
-        result["rf_unnamed_run"] = _unnamed_run(monitor, device.id)
-        result["recognize_again"] = _recognize_again(monitor, device.id)
-        _mark_unnamed(device, result.get("signals"))
     _augment_rf_family(result.get("signals"))
     _mark_suspected(device, result.get("signals"), data.get("signal_store"))
     # Annotate each signal with its HAIR-command assignment count for the green
@@ -12011,7 +11966,6 @@ _RECOGNIZE_MESSAGES = {
     "not_found": "Unknown device not found",
     "not_marked": "Only a card whose every press is different can recognize its buttons",
     "busy": "This card is already recognizing its buttons",
-    "already_recognized": "This remote's buttons are already recognized.",
     "bad_count": "Choose how many buttons, from 1 to 10",
 }
 

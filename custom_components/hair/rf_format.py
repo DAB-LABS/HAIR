@@ -55,6 +55,21 @@ from .identity import NORM_LEVEL_MIN_RATIO, _value_levels, canonical_edges
 from .rf_frames import FramePiece, split_body
 
 PREFIX = "DEV:RF:fmt"
+# The key of a recognized remote's card: one card a remote, with a short
+# id of its own, since two remotes of one kind share the kind's key.
+RECOGNIZED_PREFIX = "DEV:RF:rfl"
+
+
+def recognized_key() -> str:
+    """A new key for a recognized remote's card."""
+    import uuid
+
+    return f"{RECOGNIZED_PREFIX}:{uuid.uuid4().hex[:12]}"
+
+
+def is_recognized_key(key: object) -> bool:
+    """Is this the key of a recognized remote's card?"""
+    return isinstance(key, str) and key.startswith(f"{RECOGNIZED_PREFIX}:")
 CODING_PWM = "pwm"
 CODING_PPM = "ppm"
 CODING_MC = "mc"

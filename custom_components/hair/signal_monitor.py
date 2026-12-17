@@ -77,7 +77,6 @@ from .const import (
     PRESSED_AGAIN_MIN_S,
     RECEIVER_ECHO_RECOGNIZED,
     RECEIVER_HEARD_MIN_GAP_S,
-    RECOGNIZE_AGAIN_RUN,
     REPEAT_ATTRIBUTION_WINDOW,
     RF_BURST_HOLD_S,
     RF_BURST_SILENCE_S,
@@ -132,7 +131,7 @@ from .protocol_decode import (
     try_decode_identity,
 )
 from .rf_learn import is_learned
-from .signal_store import KIND_SUFFIX, SignalStore, label_kind_pair, unnamed_row
+from .signal_store import KIND_SUFFIX, SignalStore, label_kind_pair
 from .storage import HAIRStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -896,9 +895,6 @@ class SignalMonitor:
         # how many, when the run began, and the latest counted press with
         # the receivers that heard it. Memory only.
         self._card_runs: dict[str, list[Any]] = {}
-        # Each recognized card's run of new codes none of its rules names
-        # (``unnamed_run``). Memory only.
-        self._unnamed_runs: dict[str, int] = {}
         # Recognize Remote sessions (rf_recognize), in memory only.
         from .rf_recognize import Recognizer
 
@@ -906,7 +902,6 @@ class SignalMonitor:
             signal_store,
             self._recognize_changed,
             call_later=lambda delay, fn: self._hass.loop.call_later(delay, fn),
-            again=self.recognize_again,
             bound=self._has_triggers,
         )
         # When each radio row on a format card was first heard in this
@@ -2815,6 +2810,12 @@ class SignalMonitor:
             # event payload, the ditto anchor. Point them at the group
             # this capture is actually going to.
             dev_fp = filed_device.fingerprint
+        elif n.rf is not None and is_learned(decoded_fingerprint):
+            # A recognized button whose row is gone: a new row on the card
+            # that holds its rule, wherever its kind's card is.
+            holder = self._signal_store.card_of_rule(decoded_fingerprint)
+            if holder is not None:
+                dev_fp = holder.fingerprint
         elif n.rf is not None and dev_fp:
             # A new code of a kind HAIR already has a card for joins that
             # card, though its unit reads a little off the card's (a
@@ -2987,7 +2988,10 @@ class SignalMonitor:
             card_press = new_press
             if n.rf is not None and every_press_card(device, signal):
                 again = self._pressed_again(signal, minted, new_press)
-                recognized = device.rf_recognized
+                if minted and self._signal_store.known_to_change(device.fingerprint):
+                    # A kind with a recognized remote sends a new code on
+                    # every press: its card is marked from its first code.
+                    device.rolling_state = ROLLING_SUSPECTED
                 card_press = self._every_press_run(
                     device, minted, again, receiver_entity_id
                 )
@@ -2999,12 +3003,6 @@ class SignalMonitor:
                         _LOGGER.exception("Recognize Remote: a press failed")
                 if not minted:
                     card_press = new_press
-                elif card_press and recognized:
-                    self._count_unnamed(device.id)
-            elif n.rf is not None and new_press and is_learned(decoded_fingerprint):
-                # A recognized button heard ends the card's run of codes
-                # none of its rules names.
-                self._unnamed_runs.pop(device.id, None)
             if card_press:
                 device.hit_count += 1
             device.last_seen = now_iso
@@ -3087,9 +3085,6 @@ class SignalMonitor:
             # The card's verdict: "suspected" when every press of it is
             # different, so the panel can say so and keep Test off.
             summary["rolling_state"] = device.rolling_state
-            # A code no rule names on a card whose buttons were
-            # recognized: kept, and not shown.
-            summary["rf_unnamed"] = unnamed_row(device, signal)
             try:
                 summary["rf_family"] = family_payload(signal.raw_timings, frequency_hz=heard_hz)
             except Exception:
@@ -4266,47 +4261,15 @@ class SignalMonitor:
             return False
         return bool(dev_fp) and self._signal_store.get_device_by_fingerprint(dev_fp) is not None
 
-    def _count_unnamed(self, card_id: str) -> None:
-        runs = self._unnamed_runs
-        runs[card_id] = runs.pop(card_id, 0) + 1
-        if len(runs) > 256:
-            runs.pop(next(iter(runs)))
-        if runs.get(card_id) == RECOGNIZE_AGAIN_RUN:
-            # The line comes back: an old result must not cover it.
-            self.recognize.clear_result(card_id)
-
     def _forget_gone_cards(self) -> None:
         """Drop what is kept in memory for cards no longer in the store:
         Recognize Remote's session, result and count, and the runs
         counted per card."""
         store = self._signal_store
-        ids = (
-            self.recognize.card_ids()
-            | set(self._unnamed_runs)
-            | set(self._card_runs)
-        )
-        for card_id in ids:
+        for card_id in self.recognize.card_ids() | set(self._card_runs):
             if store.get_device(card_id) is None:
                 self.recognize.forget(card_id)
-                self._unnamed_runs.pop(card_id, None)
                 self._card_runs.pop(card_id, None)
-
-    def unnamed_run(self, card_id: str) -> int:
-        """How many codes no rule names a recognized card has heard in a
-        row since one of its recognized buttons was heard. Memory only."""
-        return self._unnamed_runs.get(card_id, 0)
-
-    def recognize_again(self, card_id: str) -> bool:
-        """Has a recognized card heard ``RECOGNIZE_AGAIN_RUN`` new codes in
-        a row that no rule names? Its buttons have stopped being
-        recognized: the line comes back, and Recognize Remote may run
-        again on it."""
-        card = self._signal_store.get_device(card_id)
-        return (
-            card is not None
-            and bool(card.rf_recognized)
-            and self.unnamed_run(card_id) >= RECOGNIZE_AGAIN_RUN
-        )
 
     def _has_triggers(self, decoded_fingerprint: str) -> bool:
         """Is a trigger (a Remote's button included) made from this
@@ -4351,11 +4314,10 @@ class SignalMonitor:
         return True
 
     def _recognize_changed(self, card_id: str, state: dict[str, Any]) -> None:
-        """Tell the panel a Recognize Remote session changed."""
-        result = state.get("result") or {}
-        if not state.get("active") and result.get("status") == "recognized":
-            # New buttons: the run of codes nothing named starts again.
-            self._unnamed_runs.pop(card_id, None)
+        """Tell the panel a Recognize Remote session changed. A kind's card
+        a finish left with no rows is gone: what is kept for it goes."""
+        if self._signal_store.get_device(card_id) is None:
+            self._forget_gone_cards()
         self._hass.bus.async_fire(
             EVENT_RECOGNIZE_UPDATED, {"device_id": card_id, **state}
         )
@@ -4375,11 +4337,19 @@ class SignalMonitor:
 
     def _suspected_card_kept(self, dev_fp: str | None) -> bool:
         """A card whose every press is different keeps its new codes with
-        Listen closed: each press of that remote is a code never heard."""
+        Listen closed: each press of that remote is a code never heard. So
+        does a kind with a recognized remote (``known_to_change``), its
+        card there or not, and a recognized remote's own card."""
         if not dev_fp:
             return False
+        from .rf_format import PREFIX, is_recognized_key
+
         card = self._signal_store.get_device_by_fingerprint(dev_fp)
-        return card is not None and card.rolling_state == ROLLING_SUSPECTED
+        if card is not None and (
+            card.rolling_state == ROLLING_SUSPECTED or is_recognized_key(dev_fp)
+        ):
+            return True
+        return dev_fp.startswith(PREFIX) and self._signal_store.known_to_change(dev_fp)
 
     def _pressed_again(
         self, signal: UnknownSignal, minted: bool, new_press: bool
@@ -4429,11 +4399,8 @@ class SignalMonitor:
                 runs.pop(device.id, None)
                 if device.rolling_state == ROLLING_SUSPECTED:
                     device.rolling_state = ROLLING_NONE
-                    # The closed notice is about the mark: it goes with it,
-                    # except on a card whose buttons were recognized, where
-                    # it closes the line for good.
-                    if not device.rf_recognized:
-                        device.rolling_notice_dismissed = False
+                    # The closed notice is about the mark: it goes with it.
+                    device.rolling_notice_dismissed = False
                     # A remote that repeats a code needs no recognizing: a
                     # session on the card ends with no change.
                     if self.recognize.active(device.id):
@@ -6645,10 +6612,6 @@ class SignalMonitor:
 
             triggers: list[IRTrigger] = []
             for i, signal in enumerate(unknown.signals, start=1):
-                # A code a recognized card keeps and does not show is no
-                # button of it.
-                if unnamed_row(unknown, signal):
-                    continue
                 # The row's own name first; a row whose family names its
                 # rows is named as its Sniffer row shows it, "Channel 6
                 # \u00b7 Button 1", not by its raw identity.

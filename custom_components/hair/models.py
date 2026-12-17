@@ -2601,6 +2601,9 @@ _KNOWN_CATALOG_DEVICE = frozenset({
     "rf_recognized", "rolling_notice_dismissed",
     # Buttons retired by a later Recognize Remote, written only when any.
     "rf_retired",
+    # The kind of card a recognized remote's card came from, written only
+    # when set.
+    "rf_kind",
 })
 
 
@@ -2672,9 +2675,8 @@ class UnknownDevice:
     # name, presses, learned_at. Written only when there is one, so a
     # card with none is stored as it was.
     rf_learned: list[dict[str, Any]] = field(default_factory=list)
-    # A Recognize Remote session on this card recognized at least one
-    # button: a code heard once that none of its rules names is kept under
-    # the card's cap and not shown. Written only when true.
+    # The card of one remote whose buttons Recognize Remote recognized:
+    # its rules and their rows are here. Written only when true.
     rf_recognized: bool = False
     # Recognized buttons a later Recognize Remote on this card replaced:
     # each its old row's name, its old identity and its old place on the
@@ -2684,6 +2686,10 @@ class UnknownDevice:
     # The user closed the card's "every press is different" line. Cleared
     # when the card's mark clears. Written only when true.
     rolling_notice_dismissed: bool = False
+    # On a recognized remote's card: the key of the kind's card its
+    # buttons were recognized on (``DEV:RF:fmt:...``). Written only when
+    # set.
+    rf_kind: str | None = None
     # Keys this parser did not consume, written back last so a newer
     # build's fields survive an older build's save (0.10.1 item 2).
     _extra: dict[str, Any] = field(
@@ -2851,6 +2857,7 @@ class UnknownDevice:
                 {"rolling_notice_dismissed": True}
                 if self.rolling_notice_dismissed else {}
             ),
+            **({"rf_kind": self.rf_kind} if self.rf_kind else {}),
         }, self._extra)
 
     @classmethod
@@ -2897,4 +2904,8 @@ class UnknownDevice:
                 if isinstance(r, dict) and isinstance(r.get("decoded_fingerprint"), str)
             ],
             rolling_notice_dismissed=data.get("rolling_notice_dismissed") is True,
+            rf_kind=(
+                data.get("rf_kind") if isinstance(data.get("rf_kind"), str)
+                and data.get("rf_kind") else None
+            ),
         ), data, _KNOWN_CATALOG_DEVICE)

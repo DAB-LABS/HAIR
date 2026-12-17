@@ -366,7 +366,7 @@ class SignalStore:
         more matches, or none: None.
         """
         from .models import is_rf
-        from .rf_format import parse_key, read_format, same_kind
+        from .rf_format import is_recognized_key, parse_key, read_format, same_kind
 
         kind = parse_key(key)
         if kind is None:
@@ -378,6 +378,7 @@ class SignalStore:
                 or device.fingerprint == MIRROR_DEVICE_FP
                 or getattr(device, "medium", MEDIUM_IR) != MEDIUM_RF
                 or parse_key(device.fingerprint) is not None
+                or is_recognized_key(device.fingerprint)
             ):
                 continue
             matched = False
@@ -1071,15 +1072,99 @@ class SignalStore:
     def recognize_card(
         self, card: UnknownDevice, rows: list[UnknownSignal]
     ) -> None:
-        """Finish Recognize Remote on a card: the recognized buttons'
-        ``rows`` go on top, and the card is ``rf_recognized``. Its rows
-        heard once that no rule names stay, under the card's cap; they are
-        no longer shown (``unnamed_row``)."""
+        """Finish Recognize Remote on a remote's card: the recognized
+        buttons' ``rows`` go on top, and the card is ``rf_recognized``."""
         for row in reversed(rows):
             card.signals.insert(0, row)
             self.index_signal(card, row)
+            card.hit_count += row.hit_count
         card.rf_recognized = True
         self.schedule_save()
+
+    def recognized_cards(self, kind_key: str | None) -> list[UnknownDevice]:
+        """The cards of recognized remotes of this kind (``rf_kind``),
+        hidden ones included."""
+        from .rf_format import parse_key, same_kind
+
+        kind = parse_key(kind_key)
+        if kind is None:
+            return []
+        found = []
+        for device in self._devices.values():
+            other = parse_key(getattr(device, "rf_kind", None))
+            if other is not None and same_kind(kind, other):
+                found.append(device)
+        return found
+
+    def known_to_change(self, kind_key: str | None) -> bool:
+        """Is a remote of this kind known to send a new code on every
+        press? Yes while a recognized remote of the kind has a card."""
+        return bool(self.recognized_cards(kind_key))
+
+    def card_of_rule(self, decoded_fingerprint: str | None) -> UnknownDevice | None:
+        """The card whose learned rule gives this identity, or None."""
+        from .rf_learn import is_learned, record_fingerprint
+
+        if not is_learned(decoded_fingerprint):
+            return None
+        for device in self._devices.values():
+            if any(
+                record_fingerprint(rule) == decoded_fingerprint
+                for rule in device.rf_learned
+            ):
+                return device
+        return None
+
+    def new_recognized_card(self, kind_card: UnknownDevice) -> UnknownDevice:
+        """A card for one remote recognized on a kind's card: a key of its
+        own, the next "Remote N" name, and the kind it came from."""
+        from .rf_format import recognized_key
+        from .signal_monitor import next_remote_label
+
+        now = datetime.now(UTC).isoformat()
+        card = UnknownDevice(
+            fingerprint=recognized_key(),
+            protocol=kind_card.protocol,
+            label=next_remote_label(self.get_all_devices()),
+            first_seen=now,
+            last_seen=now,
+            hit_count=0,
+            source="sniffed",
+            medium=MEDIUM_RF,
+            rf_header_shape=kind_card.rf_header_shape,
+            rolling_state="none",
+            rf_kind=kind_card.fingerprint,
+        )
+        self.add_device(card)
+        self.schedule_save()
+        return card
+
+    def take_named_rows(
+        self, card: UnknownDevice, rules: list[dict[str, Any]]
+    ) -> int:
+        """Take off a kind's card every row one of ``rules`` names: those
+        are the recognized remote's earlier presses. Returns how many."""
+        from .rf_format import UNIT_TOLERANCE, read_bits
+        from .rf_learn import find
+
+        taken = []
+        for row in card.signals:
+            read = read_bits(row.raw_timings or [])
+            if read is None:
+                continue
+            fmt, bits = read
+            if any(
+                find(fmt.coding, fmt.unit_us, bits, [rule], UNIT_TOLERANCE)
+                for rule in rules
+            ):
+                taken.append(row)
+        for row in taken:
+            card.remove_signal_by_id(row.id)
+            self.forget_signal(row)
+            card.hit_count = max(0, card.hit_count - row.hit_count)
+        if taken:
+            self.schedule_save()
+        return len(taken)
 
     def retire_buttons(self, card: UnknownDevice) -> list[dict[str, Any]]:
         """Retire a card's recognized buttons before a later Recognize
@@ -1122,10 +1207,7 @@ class SignalStore:
         A row of that card heard as two presses is a code its remote
         repeats: it, and a command made from it, is not held back.
 
-        A row a card whose buttons were recognized does not show
-        (``unnamed_row``) is held back whatever the card's mark, and so is
-        a command or trigger made from one. Reads only: the index is not
-        pruned.
+        Reads only: the index is not pruned.
         """
         if getattr(row, "medium", None) != MEDIUM_RF:
             return False
@@ -1146,9 +1228,7 @@ class SignalStore:
         )
         if filed is not None:
             card, found = filed
-            return (
-                _suspected_card(card) and not _heard_twice(found)
-            ) or unnamed_row(card, found)
+            return _suspected_card(card) and not _heard_twice(found)
         if decoded:
             return False
         # The row it came from may have been trimmed off the card since:
@@ -1161,9 +1241,7 @@ class SignalStore:
         if card_key is None:
             return False
         card = self.get_device_by_fingerprint(card_key)
-        return card is not None and (
-            _suspected_card(card) or bool(card.rf_recognized)
-        )
+        return card is not None and _suspected_card(card)
 
     # -----------------------------------------------------------------
     # Cleanup
@@ -1752,26 +1830,17 @@ def _suspected_card(card: UnknownDevice) -> bool:
 
 def _learn_card(card: UnknownDevice) -> bool:
     """Can this card hold learned buttons? A sniffed radio card filed by
-    its format: no reader reads its codes."""
-    from .rf_format import PREFIX
+    its format (no reader reads its codes), or a recognized remote's
+    card."""
+    from .rf_format import PREFIX, is_recognized_key
 
     return (
         card.medium == MEDIUM_RF
         and card.source == "sniffed"
-        and str(card.fingerprint or "").startswith(PREFIX)
-    )
-
-
-def unnamed_row(card: Any, row: Any) -> bool:
-    """A row of a card whose buttons were recognized that no rule names
-    and that was heard on one press only: kept under the card's cap, and
-    not shown. A row heard on two presses is a code its remote repeats,
-    and shows."""
-    return bool(
-        getattr(card, "rf_recognized", False)
-        and getattr(row, "medium", None) == MEDIUM_RF
-        and not getattr(row, "decoded_fingerprint", None)
-        and not getattr(row, "pressed_again", False)
+        and (
+            str(card.fingerprint or "").startswith(PREFIX)
+            or is_recognized_key(card.fingerprint)
+        )
     )
 
 

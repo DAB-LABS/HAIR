@@ -521,3 +521,42 @@ def learn_alone(first: Sequence[Any], second: Sequence[Any]) -> Learned | Refuse
         return made
     rule, own = made
     return Learned(rule=rule, presses=len(own), button_bits=0, scope=SCOPE_REMOTE)
+
+
+def _rule_set(records: Iterable[dict[str, Any]]) -> tuple[str, int, int, int] | None:
+    """A remote's rules as one set: its coding, its number of bits, the
+    positions every rule holds that are not button positions (positions
+    where the rules disagree tell its buttons apart), and their values.
+    None when the records are not one coding and length."""
+    rules: list[Rule] = []
+    codings: set[Any] = set()
+    for stored in records:
+        try:
+            bits = int(stored["bits"])
+            rules.append(Rule(bits, int(stored["mask"], 16), int(stored["value"], 16)))
+            codings.add(stored.get("coding"))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+    if not rules or len(codings) != 1 or len({r.bits for r in rules}) != 1:
+        return None
+    common = (1 << rules[0].bits) - 1
+    for rule in rules:
+        common &= rule.mask
+    button = 0
+    for rule in rules[1:]:
+        button |= (rule.value ^ rules[0].value) & common
+    remote = common & ~button
+    return codings.pop(), rules[0].bits, remote, rules[0].value & remote
+
+
+def same_remote(new: Iterable[dict[str, Any]], old: Iterable[dict[str, Any]]) -> bool:
+    """Are two sets of learned rules one remote's? On the positions both
+    sets hold that are not button positions, at least
+    ``LEARN_MIN_REMOTE_BITS`` of them, every value agrees. Otherwise they
+    are another remote's, whose buttons must never take this one's
+    triggers."""
+    a, b = _rule_set(new), _rule_set(old)
+    if a is None or b is None or a[:2] != b[:2]:
+        return False
+    both = a[2] & b[2]
+    return bin(both).count("1") >= LEARN_MIN_REMOTE_BITS and (a[3] ^ b[3]) & both == 0
