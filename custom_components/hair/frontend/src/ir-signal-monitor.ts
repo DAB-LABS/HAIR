@@ -50,7 +50,9 @@ import {
     heldRow,
     learnedRow,
     opensNameBox,
+    RECOGNIZE_MAX_BUTTONS,
     recognizeLine,
+    recognizeStrip,
     recognizedButton,
     shownRows,
     type RecognizeState,
@@ -137,6 +139,13 @@ const ICON_CLOSE =
 // MDI path: mdi:autorenew. A card whose code keeps changing.
 const ICON_KEEPS_CHANGING =
     "M12,6V9L16,5L12,1V4A8,8 0 0,0 4,12C4,13.57 4.46,15.03 5.24,16.26L6.7,14.8C6.25,13.97 6,13 6,12A6,6 0 0,1 12,6M18.76,7.74L17.3,9.2C17.74,10.04 18,11 18,12A6,6 0 0,1 12,18V15L8,19L12,23V20A8,8 0 0,0 20,12C20,10.43 19.54,8.97 18.76,7.74Z";
+
+// MDI path: mdi:alert-circle. A button asked for again, or not recognized.
+const ICON_ASKED_AGAIN =
+    "M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z";
+
+// MDI path: mdi:keyboard-return. After the last tile: round again.
+const ICON_ROUND_AGAIN = "M19,7V11H5.83L9.41,7.41L8,6L2,12L8,18L9.41,16.58L5.83,13H21V7H19Z";
 
 // MDI path: mdi:check-circle. A remote recognized.
 const ICON_RECOGNIZED =
@@ -362,6 +371,9 @@ export class IrSignalMonitor extends LitElement {
     private _unsubRecognize: (() => Promise<void>) | null = null;
     /** Each card's Recognize Remote session, as the server last said. */
     @state() private _recognize: Record<string, RecognizeState> = {};
+    /** The number of buttons picked on a card's closed line, before
+     *  Recognize. 0 when the pick was cleared. */
+    @state() private _recognizeCount: Record<string, number> = {};
 
     // Drag-to-reorder (remotes + signals-within-a-remote).
     @state() private _remotesVersion = 0;
@@ -2377,78 +2389,130 @@ export class IrSignalMonitor extends LitElement {
     private _renderRecognizeLine(device: UnknownDevice) {
         const state = this._recognize[device.id] ?? device.recognize ?? null;
         const view = recognizeLine(device, state);
-        if (view.kind === "none" || !view.text) return nothing;
-        // The idle line's x closes the line for good; a result's x
+        if (view.kind === "none") return nothing;
+        // The closed line's x closes the line for good; a result's x
         // clears the result only.
         const x = html`<button
             class="every-press-x"
             title=${t("recognize.dismiss")}
             aria-label=${t("recognize.dismiss")}
             @click=${() =>
-                void (view.kind === "idle"
+                void (view.kind === "closed"
                     ? this._dismissRecognizeLine(device.id)
                     : this._clearRecognizeResult(device.id))}
         ><ha-svg-icon .path=${ICON_CLOSE}></ha-svg-icon></button>`;
-        let end;
-        if (view.canStart) {
-            end = html`<button
-                    class="every-press-start"
-                    @click=${() => void this._startRecognize(device.id)}
-                >${t("recognize.start")}</button>${x}`;
-        } else if (view.kind === "asking") {
-            end = html`${view.canFinish
-                    ? html`<button
-                          class="every-press-text finish"
-                          @click=${() => void this._recognizeNext(device.id)}
-                      >${t("recognize.no_more")}</button>`
-                    : nothing}<button
-                    class="every-press-text"
-                    @click=${() => void this._recognizeCancel(device.id)}
-                >${t("common.cancel")}</button>`;
-        } else {
-            end = x;
+        const count = this._recognizeCount[device.id] ?? state?.count ?? null;
+        const go = html`<button
+            class="rr-go"
+            ?disabled=${!count}
+            @click=${() => count && void this._startRecognize(device.id, count)}
+        >${t("recognize.start")}</button>`;
+        const stop = (e: Event) => e.stopPropagation();
+        if (view.kind === "strip") {
+            const strip = recognizeStrip(state);
+            if (!strip) return nothing;
+            return html`<div class="rr-strip" @click=${stop}>
+                <div class="rr-top">
+                    ${strip.done
+                        ? html`<ha-svg-icon class="rr-ok" .path=${ICON_RECOGNIZED}></ha-svg-icon>`
+                        : nothing}
+                    <span class="rr-instr" role="status" aria-live="polite"
+                        >${t(strip.instruction.key, strip.instruction.params)}</span
+                    >
+                    ${strip.cancel
+                        ? html`<button class="rr-cancel"
+                              @click=${() => void this._recognizeCancel(device.id)}
+                          >${t("common.cancel")}</button>`
+                        : x}
+                </div>
+                <div class="rr-row ${strip.many ? "many" : ""}">
+                    <div class="rr-marks" aria-hidden="true">
+                        <span class="sp"></span>
+                        <div class="rows">
+                            <span class=${strip.firstMark}>${t("recognize.first")}</span>
+                            <span class=${strip.secondMark}>${t("recognize.second")}</span>
+                        </div>
+                    </div>
+                    ${strip.tiles.map((tile, i) => html`${i
+                        ? strip.chevrons
+                            ? html`<span class="rr-chev" aria-hidden="true">&gt;</span>`
+                            : html`<span class="rr-gap"></span>`
+                        : nothing}<div class="rr-tile ${tile.state}">
+                        ${tile.mark
+                            ? html`<ha-svg-icon
+                                  class="rr-mark ${tile.mark}"
+                                  .path=${tile.mark === "ok" ? ICON_RECOGNIZED : ICON_ASKED_AGAIN}
+                              ></ha-svg-icon>`
+                            : nothing}
+                        <span class="rr-lbl">${t("recognize.button", { n: String(tile.n) })}</span>
+                        <div class="rr-dots">
+                            <span class="dots">${[0, 1, 2, 3].map(
+                                (k) => html`<i class=${k < tile.top ? "on" : ""}></i>`,
+                            )}</span>
+                            <span class="dots ${tile.bottomFaint ? "faint" : ""}">${[0, 1, 2, 3].map(
+                                (k) => html`<i class=${k < tile.bottom ? "on" : ""}></i>`,
+                            )}</span>
+                        </div>
+                    </div>`)}
+                    ${strip.returnMark
+                        ? html`<div class="rr-ret ${strip.returnLit ? "turn" : ""}">
+                              <ha-svg-icon .path=${ICON_ROUND_AGAIN}></ha-svg-icon>
+                              <span>${t("recognize.then_again")}</span>
+                          </div>`
+                        : nothing}
+                </div>
+            </div>`;
         }
-        return html`<div
-            class="pair-strip pair-hint every-press ${view.kind}"
-            @click=${(e: Event) => e.stopPropagation()}
-        >
-            <ha-svg-icon
-                class="every-press-glyph"
-                .path=${view.kind === "recognized" ? ICON_RECOGNIZED : ICON_KEEPS_CHANGING}
-            ></ha-svg-icon>
-            <span class="every-press-words" role="status" aria-live="polite"
-                >${t(view.text.key, view.text.params)}</span
+        if (view.kind === "closed") {
+            return html`<div class="rr-line" @click=${stop}>
+                <ha-svg-icon class="rr-glyph" .path=${ICON_KEEPS_CHANGING}></ha-svg-icon>
+                <span class="rr-sent">${t("recognize.detected_before")}
+                    <select
+                        class="rr-count ${count ? "" : "empty"}"
+                        aria-label=${t("recognize.start")}
+                        .value=${count ? String(count) : ""}
+                        @change=${(e: Event) => this._pickRecognizeCount(device.id, e)}
+                    >
+                        <option value="" ?selected=${!count}>-</option>
+                        ${Array.from({ length: RECOGNIZE_MAX_BUTTONS }, (_, i) => html`<option
+                            value=${String(i + 1)}
+                            ?selected=${count === i + 1}
+                        >${i + 1}</option>`)}
+                    </select>
+                    ${t("recognize.detected_after")}</span>
+                <span class="rr-brow">${go}</span>
+                ${x}
+            </div>`;
+        }
+        // not_recognized and timed_out: one line.
+        return html`<div class="rr-line" @click=${stop}>
+            <ha-svg-icon class="rr-glyph" .path=${ICON_KEEPS_CHANGING}></ha-svg-icon>
+            <span class="rr-sent" role="status" aria-live="polite"
+                >${view.text ? t(view.text.key, view.text.params) : nothing}</span
             >
-            ${view.dots
-                ? html`<span class="dots" aria-hidden="true">${Array.from(
-                      { length: view.dots },
-                      (_, i) => html`<i class=${i < view.filled ? "on" : ""}></i>`,
-                  )}</span>`
-                : nothing}
-            ${view.label
-                ? html`<span class="every-press-label">${t(view.label.key, view.label.params)}</span>`
-                : nothing}
-            <span class="every-press-end">${end}</span>
+            ${view.canStart ? html`<span class="rr-brow">${go}</span>` : nothing}
+            ${x}
         </div>`;
     }
 
-    /** Recognize Remote: start, end round 1's list, cancel. A refusal
-     *  changes nothing on the line. */
-    private async _startRecognize(deviceId: string): Promise<void> {
+    /** The number of buttons picked on the closed line, kept here until
+     *  Recognize sends it (the server keeps it from then on). */
+    private _pickRecognizeCount(deviceId: string, e: Event): void {
+        const value = Number((e.target as HTMLSelectElement).value);
+        this._recognizeCount = {
+            ...this._recognizeCount,
+            [deviceId]: value >= 1 && value <= RECOGNIZE_MAX_BUTTONS ? value : 0,
+        };
+    }
+
+    /** Recognize Remote: start for a number of buttons, cancel. A
+     *  refusal changes nothing on the line. */
+    private async _startRecognize(deviceId: string, buttons: number): Promise<void> {
         try {
-            const state = await this.api.rfRecognizeStart(deviceId);
+            const state = await this.api.rfRecognizeStart(deviceId, buttons);
             this._recognize = { ...this._recognize, [deviceId]: state };
         } catch (err) {
             console.warn("HAIR: Recognize Remote did not start", err);
-        }
-    }
-
-    private async _recognizeNext(deviceId: string): Promise<void> {
-        try {
-            const state = await this.api.rfRecognizeNext(deviceId);
-            this._recognize = { ...this._recognize, [deviceId]: state };
-        } catch (err) {
-            console.warn("HAIR: Recognize Remote did not move on", err);
         }
     }
 
@@ -3214,90 +3278,326 @@ export class IrSignalMonitor extends LitElement {
         .pair-hint {
             color: var(--primary-text-color);
         }
-        /* The line of a card whose code keeps changing: glyph, words,
-           and the controls at the right, on one line. */
-        .every-press {
+        /* Recognize Remote's line on a card whose code keeps changing:
+           the glyph, the sentence with the number of buttons, Recognize
+           and the x on one line; on a phone the button gets a line of
+           its own. */
+        .rr-line {
             display: flex;
             align-items: center;
-            flex-wrap: wrap;
-            gap: 6px 12px;
-            min-height: 30px;
-            font-size: 0.9rem;
+            gap: 12px;
+            margin: 0 0 10px;
+            padding: 6px 8px 6px 10px;
+            border-radius: 8px;
+            background: var(--secondary-background-color);
+            font-size: 0.85rem;
+            color: var(--primary-text-color);
         }
-        .every-press-glyph {
+        .rr-glyph {
             --mdc-icon-size: 20px;
             width: 20px;
             height: 20px;
+            flex: none;
             color: var(--primary-color);
-            flex: 0 0 auto;
         }
-        .every-press-words {
+        .rr-sent {
+            flex: 1;
+            min-width: 0;
+            line-height: 1.6;
+        }
+        .rr-brow {
+            flex: none;
+            display: flex;
+        }
+        .rr-count {
+            width: 56px;
+            height: 20px;
+            vertical-align: middle;
+            margin: 0 4px;
+            position: relative;
+            top: -1px;
+            border: 1px solid var(--divider-color);
+            border-radius: 6px;
+            background-color: #161616;
+            color: var(--primary-text-color);
+            font-family: inherit;
+            font-size: 0.8rem;
+            padding: 0 18px 0 8px;
+            -webkit-appearance: none;
+            appearance: none;
+            color-scheme: dark;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%239b9b9b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 4px center;
+            background-size: 14px;
+            cursor: pointer;
+        }
+        .rr-count.empty {
+            color: #5f5f5f;
+        }
+        .rr-count:focus {
+            outline: none;
+            border-color: var(--primary-color);
+        }
+        .rr-count option {
+            background: #202020;
+            color: #e1e1e1;
+        }
+        /* Recognize: filled, as the panel's primary action. */
+        .rr-go {
+            flex: none;
+            background: var(--primary-color);
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            padding: 7px 14px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            font-family: inherit;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+        .rr-go:disabled {
+            background: #3a3a3a;
+            color: #777;
+            cursor: default;
+        }
+        /* The strip of a session: the instruction and Cancel, then one
+           tile per button with its two rows of dots. */
+        .rr-strip {
+            margin: 0 0 10px;
+            padding: 10px 12px 12px;
+            border-radius: 8px;
+            background: var(--secondary-background-color);
+            font-size: 0.85rem;
+        }
+        .rr-top {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            min-height: 28px;
+            margin-bottom: 10px;
+        }
+        .rr-instr {
+            flex: 1;
+            color: var(--primary-text-color);
+            line-height: 1.4;
+        }
+        .rr-ok {
+            --mdc-icon-size: 18px;
+            width: 18px;
+            height: 18px;
+            flex: none;
+            color: #43a047;
+        }
+        .rr-cancel {
+            flex: none;
+            background: none;
+            border: 1px solid var(--divider-color);
+            border-radius: 6px;
+            color: var(--primary-text-color);
+            font-family: inherit;
+            font-size: 0.8rem;
+            font-weight: 500;
+            padding: 4px 12px;
+            line-height: 1.3;
+            cursor: pointer;
+        }
+        .rr-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            row-gap: 10px;
+        }
+        .rr-row.many {
+            flex-wrap: nowrap;
+        }
+        .rr-marks {
+            height: 64px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 6px;
+            margin-right: 8px;
+            font-size: 0.68rem;
+            color: var(--secondary-text-color);
+            flex: none;
+        }
+        .rr-marks .sp {
+            height: 11px;
+        }
+        .rr-marks .rows {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .rr-marks .rows span {
+            height: 8px;
+            line-height: 8px;
+            transition: opacity 250ms ease;
+        }
+        .rr-marks .dim {
+            opacity: 0.3;
+        }
+        .rr-marks .soft {
+            opacity: 0.65;
+        }
+        .rr-tile {
+            position: relative;
+            width: 76px;
+            height: 64px;
+            border-radius: 10px;
+            border: 1px solid var(--divider-color);
+            background: #161616;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            flex: none;
+            transition: border-color 250ms ease, box-shadow 250ms ease, opacity 250ms ease;
+        }
+        .rr-row.many .rr-tile {
+            flex: 1 1 0;
+            width: auto;
             min-width: 0;
         }
-        .every-press-end {
-            margin-left: auto;
-            display: inline-flex;
+        .rr-tile.active {
+            border-color: #03a9f4;
+            box-shadow: 0 0 0 1px #03a9f4, 0 0 14px rgba(3, 169, 244, 0.55);
+        }
+        .rr-tile.wait {
+            opacity: 0.45;
+        }
+        .rr-lbl {
+            font-size: 0.72rem;
+            line-height: 11px;
+            height: 11px;
+            color: var(--secondary-text-color);
+            white-space: nowrap;
+        }
+        .rr-tile.active .rr-lbl {
+            color: var(--primary-text-color);
+        }
+        .rr-dots {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .rr-tile .dots i.on {
+            box-shadow: none;
+        }
+        .rr-tile.active .dots i.on {
+            box-shadow: 0 0 6px var(--primary-color);
+        }
+        .rr-tile .dots.faint i {
+            opacity: 0.25;
+        }
+        .rr-mark {
+            position: absolute;
+            top: 4px;
+            right: 4px;
+            --mdc-icon-size: 14px;
+            width: 14px;
+            height: 14px;
+        }
+        .rr-mark.ok {
+            color: #43a047;
+        }
+        .rr-mark.bad {
+            color: #f5a623;
+        }
+        .rr-chev {
+            flex: none;
+            width: 14px;
+            text-align: center;
+            color: var(--secondary-text-color);
+            opacity: 0.5;
+            font-size: 0.8rem;
+            line-height: 1;
+        }
+        .rr-gap {
+            flex: none;
+            width: 6px;
+        }
+        .rr-ret {
+            flex: none;
+            margin-left: 10px;
+            display: flex;
+            flex-direction: column;
             align-items: center;
-            gap: 8px;
-        }
-        .every-press.recognized .every-press-glyph {
-            color: var(--success-color, #43a047);
-        }
-        .every-press-label {
+            gap: 2px;
             color: var(--secondary-text-color);
+            opacity: 0.6;
+            font-size: 0.68rem;
+            transition: color 250ms ease, opacity 250ms ease;
         }
-        /* Recognize Remote: filled, as the panel's primary action. */
-        .every-press-start {
-            background: var(--primary-color);
-            color: var(--text-primary-color, #fff);
-            border: none;
-            border-radius: 4px;
-            padding: 6px 14px;
-            font-size: 0.85rem;
-            font-weight: 500;
-            font-family: inherit;
-            cursor: pointer;
-            transition: filter 150ms ease;
+        .rr-ret ha-svg-icon {
+            --mdc-icon-size: 18px;
+            width: 18px;
+            height: 18px;
         }
-        .every-press-start:hover {
-            filter: brightness(1.1);
+        .rr-ret.turn {
+            color: #03a9f4;
+            opacity: 1;
         }
-        /* No more buttons and Cancel: text buttons. */
-        .every-press-text {
-            background: none;
-            border: none;
-            padding: 4px 6px;
-            border-radius: 4px;
-            font-size: 0.9rem;
-            font-weight: 500;
-            font-family: inherit;
-            cursor: pointer;
-            color: var(--secondary-text-color);
-        }
-        .every-press-text.finish {
-            color: var(--primary-color);
-        }
-        .every-press-text:hover {
-            background: var(--divider-color);
+        @media (max-width: 600px) {
+            .rr-line {
+                flex-wrap: wrap;
+                align-items: flex-start;
+                row-gap: 8px;
+            }
+            .rr-line .every-press-x {
+                order: 1;
+                margin-top: 2px;
+            }
+            .rr-brow {
+                order: 2;
+                flex-basis: 100%;
+                justify-content: flex-end;
+            }
+            .rr-strip {
+                padding: 10px;
+            }
+            .rr-row.many {
+                flex-wrap: wrap;
+            }
+            .rr-row.many .rr-tile {
+                flex: none;
+                width: 76px;
+            }
+            /* No chevrons on a phone: the tiles keep the small gap. */
+            .rr-chev {
+                width: 6px;
+                visibility: hidden;
+            }
         }
         .every-press-x {
+            flex: none;
+            width: 20px;
+            height: 20px;
+            margin-left: 2px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
             background: none;
             border: none;
-            padding: 3px;
+            padding: 0;
             border-radius: 4px;
             cursor: pointer;
-            color: var(--disabled-text-color, #999);
-            transition: background 150ms ease, color 150ms ease;
+            color: #9b9b9b;
+            opacity: 0.6;
+            transition: background 150ms ease, opacity 150ms ease;
         }
         .every-press-x ha-svg-icon {
-            --mdc-icon-size: 18px;
+            --mdc-icon-size: 14px;
+            width: 14px;
+            height: 14px;
         }
         .every-press-x:hover {
             background: var(--divider-color);
-            color: var(--primary-text-color);
+            opacity: 1;
         }
         .pair-warn {
             color: var(--warning-color, #ffa600);

@@ -661,8 +661,9 @@ class TestThePanel:
     def test_the_line_on_a_flagged_card(self):
         line = _read("recognize-line.ts")
         assert 'card.rolling_state !== "suspected"' in line
-        assert '"sniffer.every_press_different"' in line
-        assert "this._renderRecognizeLine(device)" in _read("ir-signal-monitor.ts")
+        source = _read("ir-signal-monitor.ts")
+        assert "this._renderRecognizeLine(device)" in source
+        assert 't("recognize.detected_before")' in source
 
     def test_a_held_row_shows_only_its_trash(self):
         source = _read("ir-signal-monitor.ts")
@@ -684,12 +685,16 @@ class TestThePanel:
 
     def test_every_language_has_the_line(self):
         english = json.loads((SRC / "locales" / "en.json").read_text(encoding="utf-8"))
-        assert english["sniffer.every_press_different"] == "This code keeps changing."
+        assert english["recognize.detected_before"] == (
+            "Changing codes detected. This remote has"
+        )
         files = sorted((SRC / "locales").glob("*.json"))
         assert len(files) == 12
         for path in files:
             text = json.loads(path.read_text(encoding="utf-8"))
-            line = text.get("sniffer.every_press_different")
+            line = text.get("recognize.detected_before", "") + text.get(
+                "recognize.detected_after", ""
+            )
             assert line and "\u2014" not in line, path.name
 
 

@@ -65,24 +65,33 @@ MARKED = {"dismissed": False, "rolling_state": "suspected"}
 def _state(**kw):
     base = {
         "active": False, "round": None, "button": None, "buttons": None,
-        "presses": 0, "can_finish_list": False, "result": None,
+        "presses": 0, "count": None, "result": None,
     }
     return {**base, **kw}
 
 
-def _result(status, fingerprints=None):
+def _result(status, fingerprints=None, recognized=(), failed=()):
     return {
-        "status": status, "recognized": [], "failed": [],
+        "status": status, "recognized": list(recognized), "failed": list(failed),
         "fingerprints": fingerprints or {},
     }
 
 
+def _running(n, round_, button, presses=0):
+    return _state(active=True, round=round_, button=button, buttons=n, presses=presses,
+                  count=n)
+
+
+def _tiles(view):
+    """Each tile as (number, top dots, bottom dots, state, mark)."""
+    return [(t["n"], t["top"], t["bottom"], t["state"], t["mark"]) for t in view["tiles"]]
+
+
 class TestTheLine:
-    def test_a_marked_card_is_idle(self, call):
+    def test_a_marked_card_shows_the_closed_line(self, call):
         view = call("recognizeLine", MARKED, None)
-        assert view["kind"] == "idle"
-        assert view["text"]["key"] == "sniffer.every_press_different"
-        assert view["dots"] == 0
+        assert view["kind"] == "closed"
+        assert view["canStart"] is True
 
     def test_no_line_on_another_card(self, call):
         assert call("recognizeLine", {"rolling_state": None}, None)["kind"] == "none"
@@ -91,132 +100,144 @@ class TestTheLine:
     def test_no_line_on_a_hidden_card(self, call):
         card = {**MARKED, "dismissed": True}
         assert call("recognizeLine", card, None)["kind"] == "none"
-        active = _state(active=True, round=1, button=1)
-        assert call("recognizeLine", card, active)["kind"] == "none"
+        assert call("recognizeLine", card, _running(3, 1, 1))["kind"] == "none"
 
     def test_the_x_closes_it(self, call):
         card = {**MARKED, "rolling_notice_dismissed": True}
         assert call("recognizeLine", card, _state())["kind"] == "none"
 
-    def test_a_result_shows_even_after_the_x(self, call):
+    def test_a_session_is_the_strip_even_after_the_x(self, call):
         card = {**MARKED, "rolling_notice_dismissed": True}
-        done = _state(result=_result("not_recognized"))
-        assert call("recognizeLine", card, done)["kind"] == "not_recognized"
+        view = call("recognizeLine", card, _running(3, 1, 1))
+        assert view["kind"] == "strip" and view["canStart"] is False
 
-    def test_a_cleared_failure_goes_back_to_idle(self, call):
-        # The result's x clears the result only: the card asks again...
-        assert call("recognizeLine", MARKED, _state())["kind"] == "idle"
-        # ...unless the idle line was closed before.
-        closed = {**MARKED, "rolling_notice_dismissed": True}
-        assert call("recognizeLine", closed, _state())["kind"] == "none"
-
-    def test_a_cleared_success_has_no_line(self, call):
+    def test_a_recognized_result_is_the_strip(self, call):
         card = {**MARKED, "rf_recognized": True}
-        assert call("recognizeLine", card, _state())["kind"] == "none"
+        view = call("recognizeLine", card, _state(result=_result("recognized", recognized=[1])))
+        assert view["kind"] == "strip"
 
-    def test_a_recognized_card_with_no_result_has_no_line(self, call):
-        card = {**MARKED, "rf_recognized": True}
-        assert call("recognizeLine", card, _state())["kind"] == "none"
-
-    def test_a_recognized_card_asks_again(self, call):
-        card = {**MARKED, "rf_recognized": True, "recognize_again": True}
-        view = call("recognizeLine", card, _state())
-        assert view["kind"] == "idle"
-        assert view["text"]["key"] == "sniffer.every_press_different"
-        closed = {**card, "rolling_notice_dismissed": True}
-        assert call("recognizeLine", closed, _state())["kind"] == "none"
-        quiet = {**card, "recognize_again": False}
-        assert call("recognizeLine", quiet, _state())["kind"] == "none"
-
-    def test_a_second_result_asks_for_the_same_names(self, call):
-        card = {**MARKED, "rf_recognized": True}
-        again = {**_result("recognized"), "keep_names": True}
-        view = call("recognizeLine", card, _state(result=again))
-        assert view["kind"] == "recognized"
-        assert view["text"]["key"] == "recognize.recognized_again"
-        plain = {**_result("recognized"), "keep_names": False}
-        view = call("recognizeLine", card, _state(result=plain))
-        assert view["text"]["key"] == "recognize.recognized"
-
-    def test_a_timed_out_round(self, call):
-        view = call("recognizeLine", MARKED, _state(result={"status": "timed_out"}))
+    def test_a_failure_and_a_timeout_are_one_line(self, call):
+        view = call("recognizeLine", MARKED, _state(result=_result("not_recognized")))
+        assert view["kind"] == "not_recognized"
+        assert view["text"] == {"key": "recognize.not_recognized", "params": {}}
+        assert view["canStart"] is False
+        view = call("recognizeLine", MARKED, _state(result={"status": "timed_out"}, count=3))
         assert view["kind"] == "timed_out"
         assert view["text"] == {"key": "recognize.timed_out", "params": {}}
         assert view["canStart"] is True
-        # Shown even after the idle line's x, as other results are.
+        # Shown even after the closed line's x.
         closed = {**MARKED, "rolling_notice_dismissed": True}
-        assert call("recognizeLine", closed, _state(result={"status": "timed_out"}))[
-            "kind"] == "timed_out"
+        timed = _state(result={"status": "timed_out"})
+        assert call("recognizeLine", closed, timed)["kind"] == "timed_out"
 
-    def test_only_the_idle_line_and_a_timed_out_one_can_start(self, call):
-        assert call("recognizeLine", MARKED, _state())["canStart"] is True
-        for result in (_result("recognized"), _result("not_recognized")):
-            assert call("recognizeLine", MARKED, _state(result=result))["canStart"] is False
-        active = _state(active=True, round=1, button=1)
-        assert call("recognizeLine", MARKED, active)["canStart"] is False
+    def test_a_cleared_result_goes_back_to_the_closed_line(self, call):
+        assert call("recognizeLine", MARKED, _state(count=3))["kind"] == "closed"
+        closed = {**MARKED, "rolling_notice_dismissed": True}
+        assert call("recognizeLine", closed, _state())["kind"] == "none"
+
+    def test_a_recognized_card_has_no_line_until_it_comes_back(self, call):
+        card = {**MARKED, "rf_recognized": True}
+        assert call("recognizeLine", card, _state())["kind"] == "none"
+        again = {**card, "recognize_again": True}
+        assert call("recognizeLine", again, _state())["kind"] == "closed"
+        closed = {**again, "rolling_notice_dismissed": True}
+        assert call("recognizeLine", closed, _state())["kind"] == "none"
 
     def test_the_returned_line_wins_over_an_old_result(self, call):
         card = {**MARKED, "rf_recognized": True, "recognize_again": True}
-        old = _state(result=_result("recognized"))
-        view = call("recognizeLine", card, old)
-        assert view["kind"] == "idle" and view["canStart"] is True
-        # A session wins over everything.
-        active = _state(active=True, round=1, button=1, result=_result("recognized"))
-        assert call("recognizeLine", card, active)["kind"] == "asking"
-        # The returned line closed by its x: the old result does not come back.
+        old = _state(result=_result("recognized", recognized=[1, 2]))
+        assert call("recognizeLine", card, old)["kind"] == "closed"
+        active = {**_running(2, 1, 1), "result": _result("recognized")}
+        assert call("recognizeLine", card, active)["kind"] == "strip"
         closed = {**card, "rolling_notice_dismissed": True}
         assert call("recognizeLine", closed, old)["kind"] == "none"
-        # Without the returned line, the result shows.
         quiet = {**card, "recognize_again": False}
-        assert call("recognizeLine", quiet, old)["kind"] == "recognized"
+        assert call("recognizeLine", quiet, old)["kind"] == "strip"
 
-    def test_round_one(self, call):
-        view = call(
-            "recognizeLine", MARKED,
-            _state(active=True, round=1, button=2, presses=2),
-        )
-        assert view["kind"] == "asking"
-        assert view["text"] == {"key": "recognize.press_first", "params": {}}
-        assert view["label"] == {"key": "recognize.button", "params": {"n": "2"}}
-        assert (view["dots"], view["filled"]) == (4, 2)
-        assert view["canFinish"] is False
 
-    def test_the_list_can_end(self, call):
-        view = call(
-            "recognizeLine", MARKED,
-            _state(active=True, round=1, button=3, presses=0, can_finish_list=True),
-        )
-        assert view["canFinish"] is True
-        assert view["filled"] == 0
+class TestTheStrip:
+    def test_none_without_a_session_or_a_recognized_result(self, call):
+        assert call("recognizeStrip", _state()) is None
+        assert call("recognizeStrip", None) is None
+        assert call("recognizeStrip", _state(result=_result("not_recognized"))) is None
+        assert call("recognizeStrip", _state(result={"status": "timed_out"})) is None
 
-    @pytest.mark.parametrize("round_", [2, "retry"])
-    def test_round_two_and_a_retry(self, call, round_):
-        view = call(
-            "recognizeLine", MARKED,
-            _state(active=True, round=round_, button=1, buttons=2, presses=3),
-        )
-        assert view["text"] == {"key": "recognize.press_again", "params": {"n": "1"}}
-        assert view["label"]["params"] == {"n": "1"}
-        assert view["filled"] == 3
-        assert view["canFinish"] is False
+    def test_just_opened(self, call):
+        view = call("recognizeStrip", _running(3, 1, 1))
+        assert view["instruction"] == {"key": "recognize.press_all", "params": {}}
+        assert _tiles(view) == [
+            (1, 0, 0, "active", None), (2, 0, 0, "wait", None), (3, 0, 0, "wait", None),
+        ]
+        assert all(t["bottomFaint"] for t in view["tiles"])
+        assert (view["chevrons"], view["returnMark"], view["returnLit"]) == (True, True, False)
+        assert (view["firstMark"], view["secondMark"]) == ("full", "dim")
+        assert (view["cancel"], view["done"], view["many"]) == (True, False, False)
 
-    def test_a_session_shows_even_after_the_x(self, call):
-        card = {**MARKED, "rolling_notice_dismissed": True}
-        view = call("recognizeLine", card, _state(active=True, round=1, button=1))
-        assert view["kind"] == "asking"
+    def test_mid_first_round(self, call):
+        view = call("recognizeStrip", _running(3, 1, 2, presses=2))
+        assert _tiles(view) == [
+            (1, 4, 0, "done", None), (2, 2, 0, "active", None), (3, 0, 0, "wait", None),
+        ]
+
+    def test_the_turn(self, call):
+        view = call("recognizeStrip", _running(3, 2, 1, presses=0))
+        assert view["instruction"] == {"key": "recognize.once_more", "params": {}}
+        assert _tiles(view) == [
+            (1, 4, 0, "active", None), (2, 4, 0, "done", None), (3, 4, 0, "done", None),
+        ]
+        assert not any(t["bottomFaint"] for t in view["tiles"])
+        assert view["returnLit"] is True
+        assert (view["firstMark"], view["secondMark"]) == ("soft", "full")
+
+    def test_second_round(self, call):
+        view = call("recognizeStrip", _running(3, 2, 2, presses=3))
+        assert _tiles(view) == [
+            (1, 4, 4, "done", None), (2, 4, 3, "active", None), (3, 4, 0, "done", None),
+        ]
+        assert view["returnLit"] is False
+        # The first press of round 2 already ends the turn.
+        assert call("recognizeStrip", _running(3, 2, 1, presses=1))["returnLit"] is False
+
+    def test_a_retry(self, call):
+        view = call("recognizeStrip", _running(3, "retry", 2, presses=1))
+        assert view["instruction"] == {"key": "recognize.press_again", "params": {"n": "2"}}
+        assert _tiles(view) == [
+            (1, 4, 4, "done", None), (2, 4, 1, "active", "bad"), (3, 4, 4, "done", None),
+        ]
+        assert view["returnLit"] is False and view["cancel"] is True
+
+    def test_done(self, call):
+        result = {**_result("recognized", recognized=[1, 3], failed=[2]), "keep_names": False}
+        view = call("recognizeStrip", _state(result=result, count=3))
+        assert view["done"] is True and view["cancel"] is False
+        assert view["instruction"] == {"key": "recognize.recognized", "params": {}}
+        assert _tiles(view) == [
+            (1, 4, 4, "done", "ok"), (2, 4, 4, "done", "bad"), (3, 4, 4, "done", "ok"),
+        ]
+        again = {**result, "keep_names": True}
+        view = call("recognizeStrip", _state(result=again, count=3))
+        assert view["instruction"]["key"] == "recognize.recognized_again"
+        # Without the count, the result's own numbers say how many.
+        assert len(call("recognizeStrip", _state(result=result))["tiles"]) == 3
+
+    @pytest.mark.parametrize("n", [1, 3, 8, 9, 10])
+    def test_tile_counts(self, call, n):
+        view = call("recognizeStrip", _running(n, 1, 1, presses=1))
+        assert [t["n"] for t in view["tiles"]] == list(range(1, n + 1))
+        assert view["many"] is (n > 8)
+        assert view["chevrons"] is (n <= 8)
+        assert view["returnMark"] is (n <= 8)
+
+    def test_ten_mid_round_two(self, call):
+        view = call("recognizeStrip", _running(10, 2, 7, presses=2))
+        tiles = _tiles(view)
+        assert tiles[:6] == [(i, 4, 4, "done", None) for i in range(1, 7)]
+        assert tiles[6] == (7, 4, 2, "active", None)
+        assert tiles[7:] == [(i, 4, 0, "done", None) for i in range(8, 11)]
 
     def test_the_dots_never_overflow(self, call):
-        view = call("recognizeLine", MARKED, _state(active=True, round=1, button=1, presses=9))
-        assert view["filled"] == 4
-
-    def test_the_results(self, call):
-        card = {**MARKED, "rf_recognized": True}
-        view = call("recognizeLine", card, _state(result=_result("recognized")))
-        assert view["kind"] == "recognized"
-        assert view["text"]["key"] == "recognize.recognized"
-        view = call("recognizeLine", MARKED, _state(result=_result("not_recognized")))
-        assert view["kind"] == "not_recognized"
-        assert view["text"]["key"] == "recognize.not_recognized"
+        view = call("recognizeStrip", _running(2, 1, 1, presses=9))
+        assert view["tiles"][0]["top"] == 4
 
 
 ONCE = {"rf_suspected": True, "decoded_fingerprint": None}
@@ -272,8 +293,10 @@ class TestThePanel:
 
     def test_the_session_doors(self):
         api = (SRC / "api.ts").read_text(encoding="utf-8")
-        for door in ("start", "next", "cancel", "state"):
+        for door in ("start", "cancel", "state"):
             assert f'"hair/rf/recognize/{door}"' in api
+        assert "hair/rf/recognize/next" not in api and "rfRecognizeNext" not in api
+        assert "rfRecognizeStart(deviceId: string, buttons: number)" in api
         assert '"hair_recognize_updated"' in api
         source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
         assert "this._subscribeRecognize()" in source
@@ -304,12 +327,20 @@ class TestThePanel:
         line = (SRC / "recognize-line.ts").read_text(encoding="utf-8")
         assert "keep_names?: boolean;" in line
 
-    def test_the_start_button_follows_the_view(self):
+    def test_the_closed_line_and_the_strip(self):
         source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
         start = source.index("private _renderRecognizeLine(")
         body = source[start:source.index("private async _startRecognize(", start)]
-        assert "if (view.canStart)" in body
-        assert 'view.kind === "idle"\n                    ? this._dismissRecognizeLine' in body
+        # Recognize waits for a number; Cancel is a button; the x on the
+        # closed line closes it for good, on a result clears the result.
+        assert "?disabled=${!count}" in body
+        assert '<button class="rr-cancel"' in body
+        assert 't("common.cancel")' in body
+        assert 't("recognize.detected_before")' in body
+        assert 't("recognize.detected_after")' in body
+        assert 'view.kind === "closed"\n                    ? this._dismissRecognizeLine' in body
+        assert "recognizeStrip(" in body
+        assert "no_more" not in source and "rfRecognizeNext" not in source
 
     def test_the_press_dots_are_the_sync_dots(self):
         assert "syncDotsStyles" in (SRC / "ir-rolling-learn.ts").read_text(encoding="utf-8")
@@ -334,7 +365,7 @@ class TestThePanel:
         assert "dismissRfNotice" in method("_dismissRecognizeLine")
         clear = method("_clearRecognizeResult")
         assert "rfRecognizeCancel" in clear and "dismissRfNotice" not in clear
-        assert 'view.kind === "idle"' in source
+        assert 'view.kind === "closed"' in source
 
     def test_the_name_box_opens(self):
         alias = (SRC / "ir-signal-alias.ts").read_text(encoding="utf-8")
@@ -347,11 +378,18 @@ class TestThePanel:
         english = json.loads((SRC / "locales" / "en.json").read_text(encoding="utf-8"))
         assert {k: v for k, v in english.items() if k.startswith("recognize.")} == {
             "recognize.dismiss": "Dismiss",
-            "recognize.start": "Recognize Remote",
-            "recognize.press_first": "Press a button 4 times",
+            "recognize.start": "Recognize",
+            "recognize.detected_before": "Changing codes detected. This remote has",
+            "recognize.detected_after": "buttons that send signals.",
+            "recognize.press_all": (
+                "Press each button 4 times, one after another. Then once more round."
+            ),
+            "recognize.once_more": "Once more round, same order.",
+            "recognize.first": "1st",
+            "recognize.second": "2nd",
+            "recognize.then_again": "then again",
             "recognize.press_again": "Press button {n} 4 more times",
             "recognize.button": "Button {n}",
-            "recognize.no_more": "No more buttons",
             "recognize.recognized": "Remote recognized.",
             "recognize.recognized_again": (
                 "Remote recognized. Use the same names to keep triggers."
@@ -359,8 +397,15 @@ class TestThePanel:
             "recognize.not_recognized": "Couldn't recognize this remote.",
             "recognize.timed_out": "Recognize Remote timed out.",
         }
+        assert "sniffer.every_press_different" not in english
+        halves = ("recognize.detected_before", "recognize.detected_after")
         for path in sorted((SRC / "locales").glob("*.json")):
             text = json.loads(path.read_text(encoding="utf-8"))
             for key in [k for k in english if k.startswith("recognize.")]:
-                assert text.get(key), (path.name, key)
+                # Either half of the sentence may be empty where the
+                # language puts the number first or last.
+                assert key in text and (text[key] or key in halves), (path.name, key)
                 assert "\u2014" not in text[key], (path.name, key)
+            assert text[halves[0]] or text[halves[1]], path.name
+            assert "recognize.no_more" not in text and "recognize.press_first" not in text
+            assert "sniffer.every_press_different" not in text

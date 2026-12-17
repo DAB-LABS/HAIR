@@ -1,20 +1,19 @@
 /**
  * Recognize Remote, on a Sniffer card whose code keeps changing: what
- * the card's one line shows, and how its rows are drawn. Pure, for the
- * node tests; ir-signal-monitor draws what these return.
+ * the card's line shows, the strip of tiles during a session, and how
+ * the card's rows are drawn. Pure, for the node tests; ir-signal-monitor
+ * draws what these return.
  *
  * The line:
- * - idle: "This code keeps changing.", the Recognize Remote button and
- *   the x that closes the line;
- * - asking: "Press a button 4 times" (round 1) or "Press button {n} 4
- *   more times" (round 2 and a button asked again), four dots filled
- *   per press, "Button {n}", "No more buttons" when the list can end,
- *   and Cancel;
- * - recognized / not_recognized: the session's result and the x, which
- *   clears the result only: the card then shows what it showed before
- *   (the idle line, unless its x closed it);
+ * - closed: "Changing codes detected. This remote has [n] buttons that
+ *   send signals.", the Recognize button (waiting for a number) and the
+ *   x that closes the line;
+ * - strip: a session, or its recognized result: the instruction, Cancel
+ *   (or the x once done) and a row of tiles, one per button
+ *   (``recognizeStrip``);
+ * - not_recognized: the result and the x, which clears the result only;
  * - timed_out: the session ended with no press for two minutes, with the
- *   Recognize Remote button and the same x;
+ *   Recognize button (the same number again) and the same x;
  * - none: no line.
  *
  * The rows: a code heard once on such a card ("held") shows only its
@@ -26,15 +25,22 @@
 /** Presses of each button in each round (``RECOGNIZE_PRESSES``). */
 export const RECOGNIZE_PRESSES = 4;
 
+/** The most buttons a session asks for (``RECOGNIZE_MAX_BUTTONS``). */
+export const RECOGNIZE_MAX_BUTTONS = 10;
+
+/** More tiles than this shrink to one line, with no chevrons and no
+ *  return mark. */
+export const RECOGNIZE_ROW_TILES = 8;
+
 /** The identity prefix of a press a recognized button names. */
 const LEARNED_PREFIX = "RFL:";
 
 export interface RecognizeResult {
     status: "recognized" | "not_recognized" | "timed_out";
-    recognized: number[];
-    failed: number[];
+    recognized?: number[];
+    failed?: number[];
     /** Button number ("1", "2", ...) to the identity its row carries. */
-    fingerprints: Record<string, string>;
+    fingerprints?: Record<string, string>;
     /** The card's old buttons had names that triggers were made from:
      *  the same names keep them. */
     keep_names?: boolean;
@@ -49,7 +55,9 @@ export interface RecognizeState {
     button: number | null;
     buttons: number | null;
     presses: number;
-    can_finish_list: boolean;
+    /** The number of buttons last picked for the card, kept while
+     *  Home Assistant runs. */
+    count?: number | null;
     result: RecognizeResult | null;
 }
 
@@ -63,79 +71,168 @@ export interface RecognizeCard {
     rolling_notice_dismissed?: boolean;
 }
 
-export type LineKind =
-    | "none" | "idle" | "asking" | "recognized" | "not_recognized" | "timed_out";
+export type LineKind = "none" | "closed" | "strip" | "not_recognized" | "timed_out";
 
 export interface LineView {
     kind: LineKind;
-    /** The line's words, as a locale key and its parameters. */
+    /** The words of a one-line result, as a locale key and its parameters. */
     text: { key: string; params: Record<string, string> } | null;
-    /** The quiet label after the dots ("Button {n}"). */
-    label: { key: string; params: Record<string, string> } | null;
-    /** Dots drawn, and how many are filled. 0 when there are none. */
-    dots: number;
-    filled: number;
-    /** "No more buttons" shows. */
-    canFinish: boolean;
-    /** The Recognize Remote button shows. */
+    /** The Recognize button shows. */
     canStart: boolean;
 }
 
-const NONE: LineView = {
-    kind: "none", text: null, label: null, dots: 0, filled: 0, canFinish: false,
-    canStart: false,
-};
-
-const IDLE: LineView = {
-    ...NONE, kind: "idle", text: { key: "sniffer.every_press_different", params: {} },
-    canStart: true,
-};
+const NONE: LineView = { kind: "none", text: null, canStart: false };
+const CLOSED: LineView = { kind: "closed", text: null, canStart: true };
+const STRIP: LineView = { kind: "strip", text: null, canStart: false };
 
 /** The line a card shows. A session wins over everything. Then a
  *  recognized card whose buttons have stopped being recognized
- *  (``recognize_again``) shows the idle line again, so Recognize Remote
- *  can run again, over any old result. A result shows only otherwise. */
+ *  (``recognize_again``) shows the closed line again, over any old
+ *  result. A result shows only otherwise. */
 export function recognizeLine(
     card: RecognizeCard | null | undefined,
     state: RecognizeState | null | undefined,
 ): LineView {
     if (!card || card.dismissed) return NONE;
-    if (state?.active) {
-        const n = String(state.button ?? 1);
-        return {
-            kind: "asking",
-            text: state.round === 1
-                ? { key: "recognize.press_first", params: {} }
-                : { key: "recognize.press_again", params: { n } },
-            label: { key: "recognize.button", params: { n } },
-            dots: RECOGNIZE_PRESSES,
-            filled: Math.max(0, Math.min(RECOGNIZE_PRESSES, state.presses ?? 0)),
-            canFinish: !!state.can_finish_list,
-            canStart: false,
-        };
-    }
+    if (state?.active) return STRIP;
     if (card.rf_recognized && card.recognize_again) {
-        return card.rolling_notice_dismissed ? NONE : IDLE;
+        return card.rolling_notice_dismissed ? NONE : CLOSED;
     }
     const result = state?.result;
-    if (result?.status === "recognized") {
-        const key = result.keep_names ? "recognize.recognized_again" : "recognize.recognized";
-        return { ...NONE, kind: "recognized", text: { key, params: {} } };
-    }
+    if (result?.status === "recognized") return STRIP;
     if (result?.status === "not_recognized") {
-        return {
-            ...NONE, kind: "not_recognized", text: { key: "recognize.not_recognized", params: {} },
-        };
+        return { ...NONE, kind: "not_recognized", text: { key: "recognize.not_recognized", params: {} } };
     }
     if (result?.status === "timed_out") {
         return {
-            ...NONE, kind: "timed_out", text: { key: "recognize.timed_out", params: {} },
-            canStart: true,
+            kind: "timed_out", text: { key: "recognize.timed_out", params: {} }, canStart: true,
         };
     }
     if (card.rolling_notice_dismissed) return NONE;
     if (card.rf_recognized || card.rolling_state !== "suspected") return NONE;
-    return IDLE;
+    return CLOSED;
+}
+
+/** One tile of the strip: a button and its two rows of dots. */
+export interface TileView {
+    /** The button's number, from 1. */
+    n: number;
+    /** Dots filled in the top row (the first time round), 0 to 4. */
+    top: number;
+    /** Dots filled in the bottom row (the second time round), 0 to 4. */
+    bottom: number;
+    /** The bottom row is dim: the first time round is still going. */
+    bottomFaint: boolean;
+    /** active (glows), wait (dimmed, not reached yet) or done. */
+    state: "active" | "wait" | "done";
+    /** ok: recognized; bad: asked again or not recognized. */
+    mark: "ok" | "bad" | null;
+}
+
+export interface StripView {
+    instruction: { key: string; params: Record<string, string> };
+    tiles: TileView[];
+    /** The session is over and recognized: the x instead of Cancel. */
+    done: boolean;
+    cancel: boolean;
+    /** A faint chevron between tiles, and the return mark after them. */
+    chevrons: boolean;
+    returnMark: boolean;
+    /** The return mark is blue: the first time round has just ended. */
+    returnLit: boolean;
+    /** More than ``RECOGNIZE_ROW_TILES`` tiles: they shrink to one line. */
+    many: boolean;
+    /** The row marks at the left, "1st" and "2nd". */
+    firstMark: "full" | "soft";
+    secondMark: "full" | "dim";
+}
+
+const clamp = (n: number | null | undefined): number =>
+    Math.max(0, Math.min(RECOGNIZE_PRESSES, n ?? 0));
+
+/** The strip for a session, or for its recognized result; null for
+ *  anything else. Each tile's dots follow from the state: in the first
+ *  time round the tiles before the active one are full on top; in the
+ *  second every top row is full and the tiles before the active one are
+ *  full below too; a retry refills the bottom row of the button asked
+ *  again. */
+export function recognizeStrip(state: RecognizeState | null | undefined): StripView | null {
+    if (!state) return null;
+    const result = state.result;
+    if (!state.active && result?.status !== "recognized") return null;
+    const done = !state.active;
+    let count: number;
+    if (done) {
+        const numbers = [...(result?.recognized ?? []), ...(result?.failed ?? [])];
+        count = state.count || Math.max(0, ...numbers);
+    } else {
+        count = state.buttons ?? state.count ?? 0;
+    }
+    const round = state.round;
+    const active = (state.button ?? 1) - 1;
+    const presses = clamp(state.presses);
+    const failed = new Set(result?.failed ?? []);
+    const tiles: TileView[] = [];
+    for (let i = 0; i < count; i++) {
+        const n = i + 1;
+        if (done) {
+            tiles.push({
+                n, top: 4, bottom: 4, bottomFaint: false, state: "done",
+                mark: failed.has(n) ? "bad" : "ok",
+            });
+        } else if (round === 1) {
+            tiles.push({
+                n,
+                top: i < active ? 4 : i === active ? presses : 0,
+                bottom: 0,
+                bottomFaint: true,
+                state: i === active ? "active" : i < active ? "done" : "wait",
+                mark: null,
+            });
+        } else if (round === 2) {
+            tiles.push({
+                n, top: 4,
+                bottom: i < active ? 4 : i === active ? presses : 0,
+                bottomFaint: false,
+                state: i === active ? "active" : "done",
+                mark: null,
+            });
+        } else {
+            tiles.push({
+                n, top: 4,
+                bottom: i === active ? presses : 4,
+                bottomFaint: false,
+                state: i === active ? "active" : "done",
+                mark: i === active ? "bad" : null,
+            });
+        }
+    }
+    let instruction: StripView["instruction"];
+    if (done) {
+        instruction = {
+            key: result?.keep_names ? "recognize.recognized_again" : "recognize.recognized",
+            params: {},
+        };
+    } else if (round === 1) {
+        instruction = { key: "recognize.press_all", params: {} };
+    } else if (round === 2) {
+        instruction = { key: "recognize.once_more", params: {} };
+    } else {
+        instruction = { key: "recognize.press_again", params: { n: String(active + 1) } };
+    }
+    const many = count > RECOGNIZE_ROW_TILES;
+    return {
+        instruction,
+        tiles,
+        done,
+        cancel: !done,
+        chevrons: !many,
+        returnMark: !many,
+        returnLit: !done && round === 2 && active === 0 && presses === 0,
+        many,
+        firstMark: round === 1 && !done ? "full" : "soft",
+        secondMark: round === 1 && !done ? "dim" : "full",
+    };
 }
 
 /** What of a row the rules read. */

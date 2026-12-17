@@ -1168,19 +1168,13 @@ export class HairApi {
     }
 
     /** Recognize Remote on a card whose code keeps changing: start a
-     *  session, end round 1's list ("No more buttons"), cancel it, or
-     *  ask where it stands. */
-    rfRecognizeStart(deviceId: string): Promise<RecognizeState> {
+     *  session for the number of buttons picked, cancel it, or ask where
+     *  it stands. */
+    rfRecognizeStart(deviceId: string, buttons: number): Promise<RecognizeState> {
         return this.hass.connection.sendMessagePromise<RecognizeState>({
             type: "hair/rf/recognize/start",
             device_id: deviceId,
-        });
-    }
-
-    rfRecognizeNext(deviceId: string): Promise<RecognizeState> {
-        return this.hass.connection.sendMessagePromise<RecognizeState>({
-            type: "hair/rf/recognize/next",
-            device_id: deviceId,
+            buttons,
         });
     }
 
