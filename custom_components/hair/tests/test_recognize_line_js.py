@@ -10,6 +10,7 @@ source pins at the bottom run everywhere.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -250,6 +251,32 @@ class TestTheStrip:
         assert view["tiles"][0]["top"] == 4
 
 
+class TestTheCount:
+    """The panel's pick is pending only on the closed line; the server's
+    count is the one source once a start has gone through."""
+
+    def test_the_closed_line_takes_the_pending_pick(self, call):
+        state = _state(count=3)
+        assert call("recognizeCount", "closed", 5, state) == 5
+        # "-" picked: nothing, whatever the server says.
+        assert call("recognizeCount", "closed", 0, state) is None
+        # No pick on this tab: the server's number.
+        assert call("recognizeCount", "closed", None, state) == 3
+        assert call("recognizeCount", "closed", None, _state()) is None
+
+    def test_other_lines_take_the_servers_count(self, call):
+        timed_out = _state(result=_result("timed_out"), count=4)
+        # An old pick on this tab never reaches the timed-out line.
+        assert call("recognizeCount", "timed_out", 7, timed_out) == 4
+        assert call("recognizeCount", "timed_out", None, timed_out) == 4
+        assert call("recognizeCount", "strip", 7, _running(3, 1, 1)) == 3
+        assert call("recognizeCount", "timed_out", 7, None) is None
+
+    def test_a_start_drops_the_cards_pick(self, call):
+        assert call("afterStart", {"a": 3, "b": 5}, "a") == {"b": 5}
+        assert call("afterStart", {"b": 5}, "a") == {"b": 5}
+
+
 class TestTheGrid:
     """A strip too narrow for its tiles on one line lays them out four
     to a line, with no row marks, chevrons or return mark."""
@@ -395,6 +422,38 @@ class TestThePanel:
         # the grid rules ask about.
         assert '<div class="rr-row ${stripRowClass(strip.tiles.length)}' in body
         assert "unsafeCSS(stripGridCss())" in source
+        # The count is read through the rule, and a start drops the pick.
+        assert "recognizeCount(view.kind, this._recognizeCount[device.id], state)" in body
+        assert "this._recognizeCount = afterStart(this._recognizeCount, deviceId);" in source
+        # The dropdown says what it chooses: the sentence around it.
+        assert (
+            'aria-label=${[t("recognize.detected_before"), "...",'
+            ' t("recognize.detected_after")]'
+        ) in body
+
+    def test_the_line_and_strip_take_their_colors_from_the_theme(self):
+        source = (SRC / "ir-signal-monitor.ts").read_text(encoding="utf-8")
+        start = source.index("/* Recognize Remote's line on a card")
+        block = source[start:source.index(".pair-warn {", start)]
+        assert "color-scheme" not in block
+        # The only hex values are fallbacks inside a theme variable.
+
+        for match in re.finditer(r"#[0-9a-fA-F]{3,6}\b", block):
+            line = block[block.rfind("\n", 0, match.start()) + 1:block.find("\n", match.end())]
+            assert "var(--" in line, line
+        for surface in (
+            "background: var(--primary-background-color);",
+            "border: 1px solid var(--divider-color);",
+            "color: var(--disabled-text-color, var(--secondary-text-color));",
+            "background: var(--secondary-background-color);",
+        ):
+            assert surface in block
+        assert "color-mix(in srgb, var(--primary-color) var(--rr-glow), transparent)" in block
+        dark = (
+            ":host([dark]) {\n            --heard-alpha: 0.12;\n"
+            "            --rr-glow: 55%;\n            --rr-faint: 0.25;"
+        )
+        assert dark in source
         assert "container: rr-strip / inline-size;" in source
 
     def test_the_press_dots_are_the_sync_dots(self):

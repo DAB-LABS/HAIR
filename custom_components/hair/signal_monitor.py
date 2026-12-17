@@ -3012,6 +3012,7 @@ class SignalMonitor:
             # Evict if over buffer.
             if self._signal_store.device_count > 500:
                 self._signal_store.evict()
+                self._forget_gone_cards()
 
             # Signal caps (GH #72): bound per-device and total signal
             # counts so a noisy receiver cannot grow the store without
@@ -4274,6 +4275,22 @@ class SignalMonitor:
             # The line comes back: an old result must not cover it.
             self.recognize.clear_result(card_id)
 
+    def _forget_gone_cards(self) -> None:
+        """Drop what is kept in memory for cards no longer in the store:
+        Recognize Remote's session, result and count, and the runs
+        counted per card."""
+        store = self._signal_store
+        ids = (
+            self.recognize.card_ids()
+            | set(self._unnamed_runs)
+            | set(self._card_runs)
+        )
+        for card_id in ids:
+            if store.get_device(card_id) is None:
+                self.recognize.forget(card_id)
+                self._unnamed_runs.pop(card_id, None)
+                self._card_runs.pop(card_id, None)
+
     def unnamed_run(self, card_id: str) -> int:
         """How many codes no rule names a recognized card has heard in a
         row since one of its recognized buttons was heard. Memory only."""
@@ -5048,6 +5065,7 @@ class SignalMonitor:
             device_emptied = not unknown_device.signals
             if device_emptied:
                 self._signal_store.remove_device(device_id)
+                self._forget_gone_cards()
 
             try:
                 await self._signal_store.async_save()
@@ -5333,6 +5351,7 @@ class SignalMonitor:
         tabs each clear their own world.
         """
         self._signal_store.clear_all(source)
+        self._forget_gone_cards()
         self._signal_store.schedule_save()
 
     # -----------------------------------------------------------------
@@ -6695,6 +6714,7 @@ class SignalMonitor:
                 return {"success": False, "code": "not_sniffed",
                         "error": "Only sniffed remotes can be deleted here"}
             self._signal_store.remove_device(device_id)
+            self._forget_gone_cards()
             await self._signal_store.async_save()
         return {"success": True}
 
@@ -6715,6 +6735,7 @@ class SignalMonitor:
                 return {"success": False, "code": "not_manual",
                         "error": "Only clipped remotes can be deleted this way"}
             self._signal_store.remove_device(device_id)
+            self._forget_gone_cards()
             await self._signal_store.async_save()
         return {"success": True}
 

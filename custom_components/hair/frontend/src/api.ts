@@ -1159,7 +1159,7 @@ export class HairApi {
         });
     }
 
-    /** Close a radio card's "This code keeps changing." line. */
+    /** Close a radio card's "Changing codes detected." line. */
     dismissRfNotice(deviceId: string): Promise<{ dismissed: boolean }> {
         return this.hass.connection.sendMessagePromise<{ dismissed: boolean }>({
             type: "hair/rf/notice/dismiss",

@@ -18141,7 +18141,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             title=${De("recognize.dismiss")}
             aria-label=${De("recognize.dismiss")}
             @click=${()=>{"closed"===i.kind?this._dismissRecognizeLine(e.id):this._clearRecognizeResult(e.id)}}
-        ><ha-svg-icon .path=${mc}></ha-svg-icon></button>`,n=this._recognizeCount[e.id]??t?.count??null,s=U`<button
+        ><ha-svg-icon .path=${mc}></ha-svg-icon></button>`,n=function(e,t,i){return"closed"===e&&null!=t?t||null:i?.count||null}(i.kind,this._recognizeCount[e.id],t),s=U`<button
             class="rr-go"
             ?disabled=${!n}
             @click=${()=>n&&void this._startRecognize(e.id,n)}
@@ -18182,9 +18182,9 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             </div>`:K}return"closed"===i.kind?U`<div class="rr-line" @click=${r}>
                 <ha-svg-icon class="rr-glyph" .path=${hc}></ha-svg-icon>
                 <span class="rr-sent">${De("recognize.detected_before")}
-                    <select
+                    <span class="rr-dd"><select
                         class="rr-count ${n?"":"empty"}"
-                        aria-label=${De("recognize.start")}
+                        aria-label=${[De("recognize.detected_before"),"...",De("recognize.detected_after")].filter(e=>e).join(" ")}
                         .value=${n?String(n):""}
                         @change=${t=>this._pickRecognizeCount(e.id,t)}
                     >
@@ -18193,7 +18193,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
                             value=${String(t+1)}
                             ?selected=${n===t+1}
                         >${t+1}</option>`)}
-                    </select>
+                    </select></span>
                     ${De("recognize.detected_after")}</span>
                 <span class="rr-brow">${s}</span>
                 ${o}
@@ -18204,7 +18204,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             >
             ${i.canStart?U`<span class="rr-brow">${s}</span>`:K}
             ${o}
-        </div>`}_pickRecognizeCount(e,t){const i=Number(t.target.value);this._recognizeCount={...this._recognizeCount,[e]:i>=1&&i<=10?i:0}}async _startRecognize(e,t){try{const i=await this.api.rfRecognizeStart(e,t);this._recognize={...this._recognize,[e]:i}}catch(e){console.warn("HAIR: Recognize Remote did not start",e)}}async _recognizeCancel(e){try{await this.api.rfRecognizeCancel(e),this._recognize={...this._recognize,[e]:await this.api.rfRecognizeState(e)}}catch(e){console.warn("HAIR: Recognize Remote did not cancel",e)}}async _clearRecognizeResult(e){const t=this._recognize[e];t?.result&&(this._recognize={...this._recognize,[e]:{...t,result:null}});try{await this.api.rfRecognizeCancel(e)}catch(e){console.warn("HAIR: clearing the result failed",e)}}async _dismissRecognizeLine(e){this._expandedDevice?.id===e&&(this._expandedDevice={...this._expandedDevice,rolling_notice_dismissed:!0}),this._devices=this._devices.map(t=>t.id===e?{...t,rolling_notice_dismissed:!0}:t);try{await this.api.dismissRfNotice(e)}catch(e){console.warn("HAIR: closing the line failed",e)}}_renderExpanded(e){const t=rc(e.signals);return U`
+        </div>`}_pickRecognizeCount(e,t){const i=Number(t.target.value);this._recognizeCount={...this._recognizeCount,[e]:i>=1&&i<=10?i:0}}async _startRecognize(e,t){try{const i=await this.api.rfRecognizeStart(e,t);this._recognize={...this._recognize,[e]:i},this._recognizeCount=function(e,t){const i={...e};return delete i[t],i}(this._recognizeCount,e)}catch(e){console.warn("HAIR: Recognize Remote did not start",e)}}async _recognizeCancel(e){try{await this.api.rfRecognizeCancel(e),this._recognize={...this._recognize,[e]:await this.api.rfRecognizeState(e)}}catch(e){console.warn("HAIR: Recognize Remote did not cancel",e)}}async _clearRecognizeResult(e){const t=this._recognize[e];t?.result&&(this._recognize={...this._recognize,[e]:{...t,result:null}});try{await this.api.rfRecognizeCancel(e)}catch(e){console.warn("HAIR: clearing the result failed",e)}}async _dismissRecognizeLine(e){this._expandedDevice?.id===e&&(this._expandedDevice={...this._expandedDevice,rolling_notice_dismissed:!0}),this._devices=this._devices.map(t=>t.id===e?{...t,rolling_notice_dismissed:!0}:t);try{await this.api.dismissRfNotice(e)}catch(e){console.warn("HAIR: closing the line failed",e)}}_renderExpanded(e){const t=rc(e.signals);return U`
             <div class="expanded">
                 <div class="signal-header">
                     <span>${De("sniffer.signals_head",{count:t.length})}</span>
@@ -18458,9 +18458,15 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
            2026-10-17). The host carries a "dark" attribute from HA's theme. */
         :host {
             --heard-alpha: 0.14;
+            /* The active tile's glow is softer on a light page, and the
+               second row's faint dots a little stronger. */
+            --rr-glow: 35%;
+            --rr-faint: 0.4;
         }
         :host([dark]) {
             --heard-alpha: 0.12;
+            --rr-glow: 55%;
+            --rr-faint: 0.25;
         }
         /* The row's own rounding, taken over from the card. A
            collapsed row IS the whole card, so it rounds all four
@@ -18917,45 +18923,57 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             flex: none;
             display: flex;
         }
+        /* The dropdown and its chevron, drawn from the theme. */
+        .rr-dd {
+            position: relative;
+            display: inline-flex;
+            vertical-align: middle;
+            margin: 0 4px;
+            top: -1px;
+        }
+        .rr-dd::after {
+            content: "";
+            position: absolute;
+            right: 4px;
+            top: 3px;
+            width: 14px;
+            height: 14px;
+            pointer-events: none;
+            background: var(--secondary-text-color);
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+        }
         .rr-count {
             width: 56px;
             height: 20px;
-            vertical-align: middle;
-            margin: 0 4px;
-            position: relative;
-            top: -1px;
+            box-sizing: border-box;
             border: 1px solid var(--divider-color);
             border-radius: 6px;
-            background-color: #161616;
+            background: var(--primary-background-color);
             color: var(--primary-text-color);
             font-family: inherit;
             font-size: 0.8rem;
             padding: 0 18px 0 8px;
             -webkit-appearance: none;
             appearance: none;
-            color-scheme: dark;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%239b9b9b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: right 4px center;
-            background-size: 14px;
             cursor: pointer;
         }
         .rr-count.empty {
-            color: #5f5f5f;
+            color: var(--disabled-text-color, var(--secondary-text-color));
         }
         .rr-count:focus {
             outline: none;
             border-color: var(--primary-color);
         }
         .rr-count option {
-            background: #202020;
-            color: #e1e1e1;
+            background: var(--card-background-color);
+            color: var(--primary-text-color);
         }
         /* Recognize: filled, as the panel's primary action. */
         .rr-go {
             flex: none;
             background: var(--primary-color);
-            color: #fff;
+            color: var(--text-primary-color, #fff);
             border: none;
             border-radius: 4px;
             padding: 7px 14px;
@@ -18966,8 +18984,9 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             cursor: pointer;
         }
         .rr-go:disabled {
-            background: #3a3a3a;
-            color: #777;
+            background: var(--divider-color);
+            color: var(--secondary-text-color);
+            opacity: 0.75;
             cursor: default;
         }
         /* The strip of a session: the instruction and Cancel, then one
@@ -18997,7 +19016,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             width: 18px;
             height: 18px;
             flex: none;
-            color: #43a047;
+            color: var(--success-color, #43a047);
         }
         .rr-cancel {
             flex: none;
@@ -19057,7 +19076,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             height: 64px;
             border-radius: 10px;
             border: 1px solid var(--divider-color);
-            background: #161616;
+            background: var(--primary-background-color);
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -19073,8 +19092,9 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             min-width: 0;
         }
         .rr-tile.active {
-            border-color: #03a9f4;
-            box-shadow: 0 0 0 1px #03a9f4, 0 0 14px rgba(3, 169, 244, 0.55);
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 1px var(--primary-color),
+                0 0 14px color-mix(in srgb, var(--primary-color) var(--rr-glow), transparent);
         }
         .rr-tile.wait {
             opacity: 0.45;
@@ -19101,7 +19121,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             box-shadow: 0 0 6px var(--primary-color);
         }
         .rr-tile .dots.faint i {
-            opacity: 0.25;
+            opacity: var(--rr-faint);
         }
         /* A badge on the tile's top-right corner, ringed in the strip's
            color so it reads against the border. */
@@ -19117,10 +19137,10 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             box-shadow: 0 0 0 2px var(--secondary-background-color);
         }
         .rr-mark.ok {
-            color: #43a047;
+            color: var(--success-color, #43a047);
         }
         .rr-mark.bad {
-            color: #f5a623;
+            color: var(--warning-color, #f5a623);
         }
         .rr-chev {
             flex: none;
@@ -19153,7 +19173,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             height: 18px;
         }
         .rr-ret.turn {
-            color: #03a9f4;
+            color: var(--primary-color);
             opacity: 1;
         }
         @media (max-width: 600px) {
@@ -19193,7 +19213,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             padding: 0;
             border-radius: 4px;
             cursor: pointer;
-            color: #9b9b9b;
+            color: var(--secondary-text-color);
             opacity: 0.6;
             transition: background 150ms ease, opacity 150ms ease;
         }

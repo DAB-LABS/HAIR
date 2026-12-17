@@ -53,6 +53,8 @@ import {
     RECOGNIZE_MAX_BUTTONS,
     recognizeLine,
     recognizeStrip,
+    recognizeCount,
+    afterStart,
     stripGridCss,
     stripRowClass,
     recognizedButton,
@@ -2403,7 +2405,7 @@ export class IrSignalMonitor extends LitElement {
                     ? this._dismissRecognizeLine(device.id)
                     : this._clearRecognizeResult(device.id))}
         ><ha-svg-icon .path=${ICON_CLOSE}></ha-svg-icon></button>`;
-        const count = this._recognizeCount[device.id] ?? state?.count ?? null;
+        const count = recognizeCount(view.kind, this._recognizeCount[device.id], state);
         const go = html`<button
             class="rr-go"
             ?disabled=${!count}
@@ -2469,9 +2471,11 @@ export class IrSignalMonitor extends LitElement {
             return html`<div class="rr-line" @click=${stop}>
                 <ha-svg-icon class="rr-glyph" .path=${ICON_KEEPS_CHANGING}></ha-svg-icon>
                 <span class="rr-sent">${t("recognize.detected_before")}
-                    <select
+                    <span class="rr-dd"><select
                         class="rr-count ${count ? "" : "empty"}"
-                        aria-label=${t("recognize.start")}
+                        aria-label=${[t("recognize.detected_before"), "...", t("recognize.detected_after")]
+                            .filter((part) => part)
+                            .join(" ")}
                         .value=${count ? String(count) : ""}
                         @change=${(e: Event) => this._pickRecognizeCount(device.id, e)}
                     >
@@ -2480,7 +2484,7 @@ export class IrSignalMonitor extends LitElement {
                             value=${String(i + 1)}
                             ?selected=${count === i + 1}
                         >${i + 1}</option>`)}
-                    </select>
+                    </select></span>
                     ${t("recognize.detected_after")}</span>
                 <span class="rr-brow">${go}</span>
                 ${x}
@@ -2513,6 +2517,7 @@ export class IrSignalMonitor extends LitElement {
         try {
             const state = await this.api.rfRecognizeStart(deviceId, buttons);
             this._recognize = { ...this._recognize, [deviceId]: state };
+            this._recognizeCount = afterStart(this._recognizeCount, deviceId);
         } catch (err) {
             console.warn("HAIR: Recognize Remote did not start", err);
         }
@@ -2852,9 +2857,15 @@ export class IrSignalMonitor extends LitElement {
            2026-10-17). The host carries a "dark" attribute from HA's theme. */
         :host {
             --heard-alpha: 0.14;
+            /* The active tile's glow is softer on a light page, and the
+               second row's faint dots a little stronger. */
+            --rr-glow: 35%;
+            --rr-faint: 0.4;
         }
         :host([dark]) {
             --heard-alpha: 0.12;
+            --rr-glow: 55%;
+            --rr-faint: 0.25;
         }
         /* The row's own rounding, taken over from the card. A
            collapsed row IS the whole card, so it rounds all four
@@ -3311,45 +3322,57 @@ export class IrSignalMonitor extends LitElement {
             flex: none;
             display: flex;
         }
+        /* The dropdown and its chevron, drawn from the theme. */
+        .rr-dd {
+            position: relative;
+            display: inline-flex;
+            vertical-align: middle;
+            margin: 0 4px;
+            top: -1px;
+        }
+        .rr-dd::after {
+            content: "";
+            position: absolute;
+            right: 4px;
+            top: 3px;
+            width: 14px;
+            height: 14px;
+            pointer-events: none;
+            background: var(--secondary-text-color);
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+        }
         .rr-count {
             width: 56px;
             height: 20px;
-            vertical-align: middle;
-            margin: 0 4px;
-            position: relative;
-            top: -1px;
+            box-sizing: border-box;
             border: 1px solid var(--divider-color);
             border-radius: 6px;
-            background-color: #161616;
+            background: var(--primary-background-color);
             color: var(--primary-text-color);
             font-family: inherit;
             font-size: 0.8rem;
             padding: 0 18px 0 8px;
             -webkit-appearance: none;
             appearance: none;
-            color-scheme: dark;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%239b9b9b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: right 4px center;
-            background-size: 14px;
             cursor: pointer;
         }
         .rr-count.empty {
-            color: #5f5f5f;
+            color: var(--disabled-text-color, var(--secondary-text-color));
         }
         .rr-count:focus {
             outline: none;
             border-color: var(--primary-color);
         }
         .rr-count option {
-            background: #202020;
-            color: #e1e1e1;
+            background: var(--card-background-color);
+            color: var(--primary-text-color);
         }
         /* Recognize: filled, as the panel's primary action. */
         .rr-go {
             flex: none;
             background: var(--primary-color);
-            color: #fff;
+            color: var(--text-primary-color, #fff);
             border: none;
             border-radius: 4px;
             padding: 7px 14px;
@@ -3360,8 +3383,9 @@ export class IrSignalMonitor extends LitElement {
             cursor: pointer;
         }
         .rr-go:disabled {
-            background: #3a3a3a;
-            color: #777;
+            background: var(--divider-color);
+            color: var(--secondary-text-color);
+            opacity: 0.75;
             cursor: default;
         }
         /* The strip of a session: the instruction and Cancel, then one
@@ -3391,7 +3415,7 @@ export class IrSignalMonitor extends LitElement {
             width: 18px;
             height: 18px;
             flex: none;
-            color: #43a047;
+            color: var(--success-color, #43a047);
         }
         .rr-cancel {
             flex: none;
@@ -3451,7 +3475,7 @@ export class IrSignalMonitor extends LitElement {
             height: 64px;
             border-radius: 10px;
             border: 1px solid var(--divider-color);
-            background: #161616;
+            background: var(--primary-background-color);
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -3467,8 +3491,9 @@ export class IrSignalMonitor extends LitElement {
             min-width: 0;
         }
         .rr-tile.active {
-            border-color: #03a9f4;
-            box-shadow: 0 0 0 1px #03a9f4, 0 0 14px rgba(3, 169, 244, 0.55);
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 1px var(--primary-color),
+                0 0 14px color-mix(in srgb, var(--primary-color) var(--rr-glow), transparent);
         }
         .rr-tile.wait {
             opacity: 0.45;
@@ -3495,7 +3520,7 @@ export class IrSignalMonitor extends LitElement {
             box-shadow: 0 0 6px var(--primary-color);
         }
         .rr-tile .dots.faint i {
-            opacity: 0.25;
+            opacity: var(--rr-faint);
         }
         /* A badge on the tile's top-right corner, ringed in the strip's
            color so it reads against the border. */
@@ -3511,10 +3536,10 @@ export class IrSignalMonitor extends LitElement {
             box-shadow: 0 0 0 2px var(--secondary-background-color);
         }
         .rr-mark.ok {
-            color: #43a047;
+            color: var(--success-color, #43a047);
         }
         .rr-mark.bad {
-            color: #f5a623;
+            color: var(--warning-color, #f5a623);
         }
         .rr-chev {
             flex: none;
@@ -3547,7 +3572,7 @@ export class IrSignalMonitor extends LitElement {
             height: 18px;
         }
         .rr-ret.turn {
-            color: #03a9f4;
+            color: var(--primary-color);
             opacity: 1;
         }
         @media (max-width: 600px) {
@@ -3587,7 +3612,7 @@ export class IrSignalMonitor extends LitElement {
             padding: 0;
             border-radius: 4px;
             cursor: pointer;
-            color: #9b9b9b;
+            color: var(--secondary-text-color);
             opacity: 0.6;
             transition: background 150ms ease, opacity 150ms ease;
         }

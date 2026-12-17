@@ -293,6 +293,20 @@ class Recognizer:
     def active(self, card_id: str) -> bool:
         return card_id in self._sessions
 
+    def card_ids(self) -> set[str]:
+        """Every card this keeps something for: a session, a result or
+        a count."""
+        return set(self._sessions) | set(self._results) | set(self._counts)
+
+    def forget(self, card_id: str) -> None:
+        """Drop everything kept for a card that is gone: its session (with
+        its timer), its result and its count. Nothing is announced."""
+        session = self._sessions.pop(card_id, None)
+        if session is not None:
+            self._disarm(session)
+        self._results.pop(card_id, None)
+        self._counts.pop(card_id, None)
+
     def state(self, card_id: str, now: float | None = None) -> dict[str, Any]:
         """Where a card's session stands, in the panel's shape."""
         now = time.monotonic() if now is None else now

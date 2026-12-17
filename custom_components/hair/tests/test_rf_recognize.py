@@ -812,6 +812,31 @@ class TestTheSession:
         assert _state_of(monitor, card, clock)["count"] == 4
         assert _state_of(monitor, card, clock)["result"] is None
 
+    async def test_a_deleted_card_is_forgotten(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
+        rec = monitor.recognize
+        # A result and a count, then the card is deleted.
+        rec.start(card.id, clock.t, buttons=3)
+        clock.t += RECOGNIZE_IDLE_S
+        assert _state_of(monitor, card, clock)["result"]["status"] == STATUS_TIMED_OUT
+        assert (await monitor.delete_sniffed_remote(card.id))["success"] is True
+        assert card.id not in rec.card_ids()
+        state = rec.state(card.id, clock.t)
+        assert (state["count"], state["result"], state["active"]) == (None, None, False)
+        assert monitor.unnamed_run(card.id) == 0
+
+    async def test_a_session_ends_with_its_deleted_card(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
+        rec = monitor.recognize
+        rec.start(card.id, clock.t, buttons=2)
+        monitor.clear_all("sniffed")
+        assert rec.active(card.id) is False
+        assert card.id not in rec.card_ids()
+
     async def test_too_many_buttons_waits_then_times_out(self, fake_hass):
         buttons = BUTTONS[:2]
         remote = _Remote(counter=_good_start(buttons))

@@ -237,6 +237,30 @@ export function recognizeStrip(state: RecognizeState | null | undefined): StripV
     };
 }
 
+/** The number of buttons a line starts Recognize Remote with. The
+ *  panel's own pick (``local``, 0 for none) is a choice still pending on
+ *  the closed line, the only line with the dropdown; every other line
+ *  takes the server's ``count``, which a start on any tab sets. */
+export function recognizeCount(
+    kind: LineKind,
+    local: number | null | undefined,
+    state: RecognizeState | null | undefined,
+): number | null {
+    if (kind === "closed" && local != null) return local || null;
+    return state?.count || null;
+}
+
+/** The picks left once a start has gone through: the card's own entry
+ *  goes, so the server's count is the one source from then on. */
+export function afterStart(
+    picks: Record<string, number>,
+    cardId: string,
+): Record<string, number> {
+    const rest = { ...picks };
+    delete rest[cardId];
+    return rest;
+}
+
 /** Width the row marks take at the left of the tiles, in px. */
 const MARKS_PX = 36;
 /** A tile and the chevron after it, in px. */
