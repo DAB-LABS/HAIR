@@ -29,6 +29,12 @@ The receiver settings (`inverted: true` with a pull-up) match the config Simon S
 
 To use the extension ports, uncomment the two extra `remote_transmitter` entries and their `infrared:` entries in the YAML. GPIO43 and GPIO44 are the S3's UART0 pins; the S3's logger uses the USB port by default, so leave it there while the ports are in use.
 
+## The IR hold receiver
+
+The config has a second receiver on the IR pin, "KinCony AGv3 Hold RX". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main receiver still hears long air-conditioner presses whole. HAIR knows it by the word "hold" in its name and uses it only to time held buttons, so a press is never counted twice; the stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice, so remove it instead if you don't want it. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history.
+
+The S3 has four receive blocks of 48 symbols, and ESPHome's default gives all four to the first receiver, so the main receiver now sets `rmt_symbols: 144` and the hold receiver takes the fourth. Nothing is lost: the S3 refills its receive memory while a capture arrives, so `receive_symbols: 384` still sets the length. If you also add the board's RF433 receiver (GPIO9), every receiver needs its own `rmt_symbols` or the last one fails at boot with "out of RMT symbol memory": 96 for IR, 48 for the hold receiver and 48 for RF fill the four blocks. To remove it, delete its receiver block and its entry under `infrared:`; the main receiver's `rmt_symbols` line can then go too. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## Flashing
 
 1. Copy `kincony-kc868-agv3-minimal.yaml` to your ESPHome config directory

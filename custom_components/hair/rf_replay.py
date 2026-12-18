@@ -17,6 +17,14 @@ and fire its triggers. This check drops the simplest replay:
   can't get stuck.
 - **Security+ 1.0:** the same rule as Somfy, per remote, on its 32-bit
   rolling code.
+- **MC64:** the same rule as Somfy, on its 16-bit counter, per channel:
+  each channel of one remote keeps its own counter.
+
+Which rule a family gets is in its map (``rf_registry``): a counter
+with its size and what keeps one, or a number of recent words. A family
+whose map turns the check off (Wistar: half its 8-bit counter's range
+is 127 presses, which a remote used out of earshot soon passes) is not
+judged here; syncing the remote is what judges it.
 
 It runs once per press (a voted burst), never per frame: a press repeats
 its own word, and the repeats must not refuse the press.
@@ -33,15 +41,11 @@ import collections
 import hashlib
 from typing import Any
 
-# How many recent KeeLoq words are kept per button.
-KEELOQ_RECENT = 8
-# The Somfy counter's size, and how far ahead still counts as ahead.
-_SOMFY_MODULO = 1 << 16
-_SOMFY_AHEAD_MAX = _SOMFY_MODULO // 2 - 1
-# Security+ 1.0's rolling code is 32 bits, kept per remote (or per fixed
-# code where the remote isn't known), with the same rule as Somfy's:
-# anything ahead, up to half its range.
-_SECPLUS_MODULO = 1 << 32
+from . import rf_registry
+
+# How many recent KeeLoq words are kept per button (its map's
+# ``rolling.recent_words``).
+KEELOQ_RECENT = rf_registry.family("keeloq").recent_words
 # How many remotes the memory keeps before it forgets the oldest.
 MAX_REMOTES = 512
 # The same rolling part again within this many seconds of when it was
@@ -76,6 +80,16 @@ class RollingReplay:
         self._secplus: collections.OrderedDict[str, tuple[int, float]] = (
             collections.OrderedDict()
         )
+        # Per MC64 remote and channel: the last counter, and when.
+        self._mc64: collections.OrderedDict[str, tuple[int, float]] = (
+            collections.OrderedDict()
+        )
+        # The same memories by family, which is how the check finds them;
+        # a family a new map adds gets its own here.
+        self._words: dict[str, collections.OrderedDict] = {"keeloq": self._keeloq}
+        self._counters: dict[str, collections.OrderedDict] = {
+            "somfy_rts": self._somfy, "secplus_v1": self._secplus, "mc64": self._mc64,
+        }
 
     def check(self, identity: Any, now: float, *, record: bool = True) -> str:
         """``NEW``, ``HELD`` or ``REPLAY`` for one press, recording it.
@@ -96,41 +110,46 @@ class RollingReplay:
         rolling = getattr(identity, "rolling", None)
         if rolling is None or getattr(identity, "seed", False):
             return NEW
-        if identity.family == "keeloq":
-            return self._check_keeloq(
-                (identity.remote, identity.button), rolling, now, record
+        found = rf_registry.family(getattr(identity, "family", None))
+        if found is None:
+            return NEW
+        if found.recent_words is not None:
+            return self._check_words(
+                self._words.setdefault(found.key, collections.OrderedDict()),
+                (identity.remote, identity.button), rolling, now,
+                found.recent_words, record,
             )
-        if identity.family == "somfy_rts":
-            return self._check_counter(
-                self._somfy, identity.remote, rolling, now, _SOMFY_MODULO, record
-            )
-        if identity.family == "secplus_v1":
-            return self._check_counter(
-                self._secplus, identity.remote, rolling, now, _SECPLUS_MODULO, record
-            )
-        return NEW
+        rule = found.counter
+        if rule is None or not rule.unsynced_check:
+            return NEW
+        # A channel's remote is the address and the channel: one counter
+        # each, unless the map says the whole remote shares one.
+        remote = rf_registry.counter_key(found.key, identity.remote)
+        memory = self._counters.setdefault(found.key, collections.OrderedDict())
+        return self._check_counter(memory, remote, rolling, now, rule.modulo, record)
 
-    def _check_keeloq(
-        self, key: tuple[str, str], rolling: int, now: float, record: bool = True
+    def _check_words(
+        self, memory: collections.OrderedDict, key: tuple[str, str],
+        rolling: int, now: float, recent: int, record: bool = True,
     ) -> str:
         word = _digest(rolling)
-        entry = self._keeloq.get(key)
+        entry = memory.get(key)
         if entry is None:
-            seen: collections.deque[bytes] = collections.deque(maxlen=KEELOQ_RECENT)
+            seen: collections.deque[bytes] = collections.deque(maxlen=recent)
         else:
             seen, heard_at = entry
             if seen and seen[-1] == word and now - heard_at < HELD_S:
                 if record:
-                    self._keeloq[key] = (seen, now)
+                    memory[key] = (seen, now)
                 return HELD
             if word in seen:
                 return REPLAY
         if not record:
             return NEW
         seen.append(word)
-        self._keeloq[key] = (seen, now)
-        self._keeloq.move_to_end(key)
-        self._trim(self._keeloq)
+        memory[key] = (seen, now)
+        memory.move_to_end(key)
+        self._trim(memory)
         return NEW
 
     def _check_counter(

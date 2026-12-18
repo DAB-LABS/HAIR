@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import time
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import pluck
-from .command_templates import get_action_options, get_templates_for_device_type
+from .command_templates import (
+    NAMED_INPUT_KEY,
+    get_action_options,
+    get_templates_for_device_type,
+)
 from .const import (
     AFTER_OFF_GAP_MS_MAX,
     AFTER_OFF_GAP_MS_MIN,
@@ -29,6 +34,7 @@ from .const import (
     MEDIUM_RF,
     MIRROR_DEVICE_FP,
     PIN_MODE_EXCEPT_POWER,
+    PIN_MODE_TRACK,
     PIN_MODES,
     RF_PROTOCOL,
     RF_ROLLING_SEED,
@@ -66,6 +72,7 @@ from .models import (
     IRDevice,
     IRTrigger,
     TriggerRemote,
+    band_mhz,
     copy_rf_signal,
     is_group,
     is_on_off_entity,
@@ -130,6 +137,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_receiver_hardware)
     websocket_api.async_register_command(hass, ws_get_receivers)
     websocket_api.async_register_command(hass, ws_capture_receivers)
+    websocket_api.async_register_command(hass, ws_set_hold_for)
     websocket_api.async_register_command(hass, ws_receiver_listen)
     websocket_api.async_register_command(hass, ws_receiver_window_prefs)
     websocket_api.async_register_command(hass, ws_hardware_facts)
@@ -155,6 +163,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_unknown_devices)
     websocket_api.async_register_command(hass, ws_get_unknown_device)
     websocket_api.async_register_command(hass, ws_mirror_heard)
+    websocket_api.async_register_command(hass, ws_mirror_presses)
     websocket_api.async_register_command(hass, ws_dismiss_unknown)
     websocket_api.async_register_command(hass, ws_undismiss_unknown)
     websocket_api.async_register_command(hass, ws_assign_signal)
@@ -256,6 +265,13 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_trigger_remote_type)
     websocket_api.async_register_command(hass, ws_set_trigger_remote_power)
     websocket_api.async_register_command(hass, ws_update_trigger_remote_mapping)
+    websocket_api.async_register_command(hass, ws_rolling_pairs)
+    websocket_api.async_register_command(hass, ws_rolling_pair_clear)
+    websocket_api.async_register_command(hass, ws_rolling_pair_forget)
+    websocket_api.async_register_command(hass, ws_rolling_learn_start)
+    websocket_api.async_register_command(hass, ws_rolling_learn_status)
+    websocket_api.async_register_command(hass, ws_rolling_learn_cancel)
+    websocket_api.async_register_command(hass, ws_rolling_remote_info)
 
 
 def _get_first_entry_data(hass: HomeAssistant) -> dict[str, Any] | None:
@@ -361,18 +377,28 @@ def _augment_rf_family(rows: Any) -> None:
     per frame.
     """
     from .rf_family import family_payload, rolling_family
+    from .rf_registry import row_name
 
     for row in rows or []:
         if isinstance(row, dict) and row.get("medium") == MEDIUM_RF:
+            # The row's name where its family's map gives one ("Channel 1
+            # \u00b7 Up"), as name keys the panel has words for; else None.
+            name = row_name(row.get("decoded_fingerprint"))
+            row["rf_row_name"] = name.to_dict() if name is not None else None
             # Whether the row is a rolling code HAIR will not send, so a
             # door can say so before it is pressed. Guarded inside: a
             # decoder failure gives None, and the row stays sendable, as
             # at the send path.
-            row["rf_rolling"] = rolling_family(row.get("raw_timings"))
+            # Read with the row's own frequency: a family may be read only
+            # near its own (``rf_family.family_of``).
+            heard_hz = row.get("rf_frequency_hz")
+            row["rf_rolling"] = rolling_family(row.get("raw_timings"), frequency_hz=heard_hz)
             # A label never costs the page: a decoder failure on one row
             # is logged at debug and that row goes out with no label.
             try:
-                row["rf_family"] = family_payload(row.get("raw_timings"))
+                row["rf_family"] = family_payload(
+                    row.get("raw_timings"), frequency_hz=heard_hz
+                )
             except Exception:
                 _LOGGER.debug("Radio family label failed", exc_info=True)
                 row["rf_family"] = None
@@ -1104,7 +1130,22 @@ async def ws_update_device(
                 "Device type is fixed by its state matrix",
             )
             return
-        device.device_type = DeviceType(msg["device_type"])
+        new_type = DeviceType(msg["device_type"])
+        # The starred list means presets on an air conditioner and named
+        # inputs on a media player (GH #377): it belongs to the type that
+        # made it, so it does not cross a type change and turn one into
+        # the other.
+        if new_type != device.device_type and device.device_type in (
+            DeviceType.AC, DeviceType.MEDIA_PLAYER,
+        ):
+            device.entity_config.starred = []
+        type_changed = new_type != device.device_type
+        device.device_type = new_type
+        if type_changed:
+            # Auto-map stores only keys the type reads, so a device made
+            # with the wrong type has nothing for the right one until its
+            # commands are read again by name. Free keys only.
+            manager.auto_map_for_type(device)
 
     # Power monitoring fields validate together before anything is
     # written to ``device``: a bad sensor id or a bad threshold
@@ -1728,6 +1769,10 @@ async def ws_receiver_hardware(
 @websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): f"{WS_PREFIX}/receivers",
+    # Hold ears (hold_ear.py) are left out of every picker; the panel
+    # asks for them only where it must know every receiver entity, to
+    # tell receivers from emitters.
+    vol.Optional("include_hold", default=False): bool,
 })
 @websocket_api.async_response
 async def ws_get_receivers(
@@ -1737,8 +1782,14 @@ async def ws_get_receivers(
 ) -> None:
     """Return native IR receiver entities (HA 2026.6+).
 
-    Returns an empty list on older HA versions.
+    Returns an empty list on older HA versions. A receiver paired as
+    another's hold timing is left out unless ``include_hold``; then it
+    carries ``hold_for``, the receiver it times holds for.
     """
+    from .hold_ear import hold_ears
+
+    holds = hold_ears(hass)
+    include_hold = msg.get("include_hold", False)
     receivers: list[dict[str, Any]] = []
     try:
         from homeassistant.components.infrared import (  # type: ignore[attr-defined]
@@ -1771,6 +1822,16 @@ async def ws_get_receivers(
                 device = device_registry.async_get(entry.device_id)
                 if device is not None:
                     name = device.name_by_user or device.name or name
+            if entity_id in holds:
+                if not include_hold:
+                    continue
+                receivers.append({
+                    "entity_id": entity_id,
+                    "name": str(name),
+                    "medium": "ir",
+                    "hold_for": holds[entity_id],
+                })
+                continue
             receivers.append({
                 "entity_id": entity_id,
                 "name": str(name),
@@ -2081,6 +2142,42 @@ def ws_set_capture_switch(
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], {"entity_id": msg["entity_id"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/receivers/hold_for",
+    vol.Required("receiver_entity_id"): str,
+    # The receiver it times holds for; null unpairs it.
+    vol.Required("main_entity_id"): vol.Any(str, None),
+    # Unpairing a suggestion: the suggested receiver, so it is not
+    # suggested again.
+    vol.Optional("declined"): vol.Any(str, None),
+})
+@callback
+def ws_set_hold_for(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pair a receiver as another's hold timing, or unpair it (hold_ear.py).
+
+    Only an always-on infrared receiver on the main receiver's own
+    device; anything else is refused with ``hold_not_pairable``.
+    """
+    from .hold_ear import hold_main, set_hold_for
+
+    receiver = msg["receiver_entity_id"]
+    try:
+        set_hold_for(
+            hass, receiver, msg["main_entity_id"], declined=msg.get("declined")
+        )
+    except CaptureDeviceError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"receiver_entity_id": receiver, "hold_for": hold_main(hass, receiver)}
+    )
 
 
 @websocket_api.require_admin
@@ -2467,6 +2564,9 @@ def _unknown_device_medium(device: Any) -> dict[str, Any]:
     return {
         "medium": MEDIUM_RF,
         "rf_frequency_hz": heard[0].rf_frequency_hz if heard else None,
+        # Rows on more than one band: the header says "Mixed bands" and
+        # each row shows its own.
+        "rf_mixed": len({band_mhz(s.rf_frequency_hz) for s in heard}) > 1,
     }
 
 
@@ -2559,6 +2659,8 @@ async def ws_get_unknown_devices(
     summaries = []
     for d in devices:
         summary = _unknown_device_summary(d)
+        # A rolling remote's card: its family, address and pairing.
+        summary["rolling"] = monitor.rolling_card_info(d)
         # ONE combined, kind-tagged list (owner ruling, coding-plan.md
         # section 0 item 1): no per-kind split in the payload shape for
         # the UI to un-merge.
@@ -2615,6 +2717,7 @@ async def ws_get_unknown_device(
         connection.send_error(msg["id"], "not_found", "Unknown device not found")
         return
     result = device.to_dict()
+    result["rolling"] = monitor.rolling_card_info(device)
     _augment_rf_family(result.get("signals"))
     # Annotate each signal with its HAIR-command assignment count for the green
     # Assign dot (dots polish, v0.5.7). Non-critical enrichment: if the HAIR
@@ -2714,6 +2817,29 @@ async def ws_mirror_heard(
         {"signals": signals}, _assignment_index(store.get_all_devices())
     )
     connection.send_result(msg["id"], rows)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/mirror/presses",
+    vol.Required("trigger_id"): str,
+})
+@websocket_api.async_response
+async def ws_mirror_presses(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A heard button's recent presses, read only from Home Assistant's
+    history of its Button entity (press_history.py). Nothing is stored."""
+    from .press_history import recent_presses
+
+    try:
+        result = await recent_presses(hass, msg["trigger_id"])
+    except Exception as err:  # a recorder that cannot answer now
+        connection.send_error(msg["id"], "presses_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin
@@ -4430,6 +4556,21 @@ async def ws_update_mapping(
         if value.casefold() == command_name.casefold():
             del mapping[key]
 
+    # A media player's Named Input (GH #377) is not a key in the mapping:
+    # the command joins the input list, kept in ``starred`` (whose rename
+    # and delete rules already exist), so several commands can each be
+    # one. Any other pick, or a clear, takes the command out of it.
+    named_input = device.device_type == DeviceType.MEDIA_PLAYER
+    if named_input:
+        starred = device.entity_config.starred
+        starred[:] = [
+            name for name in starred if name.casefold() != command_name.casefold()
+        ]
+        if action_key == NAMED_INPUT_KEY:
+            command = device.get_command_by_name(command_name)
+            starred.append(command.name if command is not None else command_name)
+            action_key = None
+
     # If a new action_key is provided, also clear whatever was
     # previously mapped to that key (reassignment).
     if action_key:
@@ -4439,6 +4580,7 @@ async def ws_update_mapping(
     await manager.async_update_device(device)
     connection.send_result(msg["id"], {
         "mapping": dict(mapping),
+        "starred": list(device.entity_config.starred),
     })
 
 
@@ -4516,12 +4658,16 @@ async def ws_get_triggers(
     # A drawer trigger's own receivers that Home Assistant no longer has
     # (receiver_scope.py). A Remote's triggers hear through the Remote's
     # scope, which the Remote list reports.
+    from .press_history import button_entity_id
+
     for trigger, row in zip(triggers, rows, strict=True):
         row["receiver_ids_gone"] = (
             receivers_gone(hass, trigger.receiver_entity_ids)
             if trigger.trigger_remote_id is None
             else []
         )
+        # Its Button entity, whose last event the panel's Held mark reads.
+        row["button_entity_id"] = button_entity_id(hass, trigger.id)
     connection.send_result(msg["id"], rows)
 
 
@@ -4709,7 +4855,9 @@ async def ws_create_trigger(
         _fill_radio_trigger(data, trigger, source_cmd)
         from .rf_family import rolling_identity
 
-        rolling = rolling_identity(trigger.raw_timings)
+        rolling = rolling_identity(
+            trigger.raw_timings, frequency_hz=getattr(trigger, "rf_frequency_hz", None)
+        )
         if rolling is not None and rolling.seed:
             connection.send_error(
                 msg["id"], RF_ROLLING_SEED, RF_ROLLING_SEED_MESSAGE
@@ -5315,13 +5463,34 @@ async def ws_list_trigger_remotes(
             "follow_only_device_ids": list(remote.follow_only_device_ids),
             # The same for Track only (GH #294).
             "track_only_device_ids": list(remote.track_only_device_ids),
+            # And for Ignore echoes unchecked (GH #378).
+            "echoes_heard_device_ids": list(remote.echoes_heard_device_ids),
             "matrix": matrix_summary_block,
             # The ids in its scope Home Assistant no longer has, so the
             # card can show them as gone (receiver_scope.py).
             "receiver_scope_gone": receivers_gone(hass, remote.receiver_scope),
+            # A paired rolling remote among its buttons: the card's glyph.
+            "paired": _remote_paired(data, triggers),
             **_remote_state_payload(hass, remote),
         })
     connection.send_result(msg["id"], result)
+
+
+def _remote_paired(data: dict[str, Any], triggers: list[Any]) -> bool:
+    """Is any button of this Remote a press of a paired rolling remote?"""
+    from .rf_pairing import PAIRABLE
+
+    monitor = data.get("signal_monitor")
+    if monitor is None:
+        return False
+    for trigger in triggers:
+        parts = (getattr(trigger, "decoded_fingerprint", None) or "").split(":")
+        if (
+            len(parts) == 4 and parts[0] == "RF" and parts[1] in PAIRABLE
+            and monitor.rolling_pairs.get(parts[1], parts[2]) is not None
+        ):
+            return True
+    return False
 
 
 def _remote_state_payload(hass: HomeAssistant, remote: Any) -> dict[str, Any]:
@@ -6071,7 +6240,11 @@ async def ws_unpin_trigger_remote_device(
     vol.Required("type"): f"{WS_PREFIX}/trigger-remote/pin-mode",
     vol.Required("remote_id"): str,
     vol.Required("device_id"): str,
-    vol.Required("mode"): vol.In(PIN_MODES),
+    # Each is optional, and left as stored when omitted, so a settings
+    # dialog writes only what was changed in it (GH #378 follow-up).
+    vol.Optional("mode"): vol.In(PIN_MODES),
+    # The pin's Ignore echoes box (GH #378).
+    vol.Optional("ignore_echoes"): bool,
 })
 @websocket_api.async_response
 async def ws_set_pin_mode(
@@ -6087,6 +6260,14 @@ async def ws_set_pin_mode(
     refused on a device without one. ``track``: nothing is sent and the
     device's entity follows every press (GH #294), for a device that
     hears the remote itself. Both stored lists are written together.
+
+    ``ignore_echoes`` (GH #378), when given, checks or unchecks the pin's
+    Ignore echoes box. A Track only pin sends nothing and has no box: it
+    always reads checked, whatever is asked.
+
+    Either may be omitted and is then left as stored, so a dialog opened
+    before the other end of the pin saved writes back only what changed
+    in it.
     """
     data = _get_first_entry_data(hass)
     if data is None:
@@ -6103,7 +6284,7 @@ async def ws_set_pin_mode(
             msg["id"], "not_found", "That device is not pinned to this remote"
         )
         return
-    mode = msg["mode"]
+    mode = msg.get("mode")
     if mode == PIN_MODE_EXCEPT_POWER:
         from .send_follow import device_toggles_power
 
@@ -6114,7 +6295,12 @@ async def ws_set_pin_mode(
                 "That device has no one-button power to leave out",
             )
             return
-    if remote.set_pin_mode(device_id, mode):
+    changed = mode is not None and remote.set_pin_mode(device_id, mode)
+    if "ignore_echoes" in msg and remote.pin_mode(device_id) != PIN_MODE_TRACK:
+        changed = remote.set_ignore_echoes(
+            device_id, msg["ignore_echoes"]
+        ) or changed
+    if changed:
         from datetime import UTC, datetime
 
         remote.updated_at = datetime.now(UTC).isoformat()
@@ -6123,6 +6309,7 @@ async def ws_set_pin_mode(
     connection.send_result(msg["id"], {
         "follow_only_device_ids": list(remote.follow_only_device_ids),
         "track_only_device_ids": list(remote.track_only_device_ids),
+        "echoes_heard_device_ids": list(remote.echoes_heard_device_ids),
     })
 
 
@@ -11461,3 +11648,230 @@ async def ws_tangle_keep(
         msg["id"], {"attested": True, "target": row.id, "record": record,
                     "targets": [r.id for r in rows], "records": records,
                     "wig": await _write_through(hass, device)})
+
+
+# --- Paired rolling remotes (rf_pairing) -----------------------------------
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{WS_PREFIX}/rolling/pairs"})
+@websocket_api.async_response
+async def ws_rolling_pairs(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The paired rolling remotes, for their cards. Never a counter."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    connection.send_result(msg["id"], {"pairs": [p.to_dict() for p in pairs.all()]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/pair/clear",
+    vol.Required("family"): str,
+    vol.Required("remote"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_pair_clear(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear a paired remote's refused count and time."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    if not pairs.clear_refused(msg["family"], msg["remote"]):
+        connection.send_error(msg["id"], "not_found", "That remote is not paired")
+        return
+    connection.send_result(msg["id"], {"cleared": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/pair/forget",
+    vol.Required("family"): str,
+    vol.Required("remote"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_pair_forget(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Forget a paired remote: its presses are judged as before pairing."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    if not pairs.forget(msg["family"], msg["remote"]):
+        connection.send_error(msg["id"], "not_found", "That remote is not paired")
+        return
+    connection.send_result(msg["id"], {"forgotten": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/learn/start",
+    vol.Optional("name"): str,
+    vol.Inclusive("family", "remote"): str,
+    vol.Inclusive("remote", "remote"): str,
+    vol.Optional("receiver"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_learn_start(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Start a Learn: the panel then asks for its status until it ends.
+
+    With ``family`` and ``remote``, only that remote is learned (Learn
+    again on an existing remote's settings). With ``receiver``, only
+    presses that receiver hears are taken.
+    """
+    from .const import PAIR_LEARN_S
+
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    monitor = data["signal_monitor"]
+    pairs = monitor.rolling_pairs
+    family, remote = msg.get("family"), msg.get("remote")
+    from .rf_pairing import PAIRABLE
+
+    if family is not None and family not in PAIRABLE:
+        # A KeeLoq remote's counter can't be read, so it can't be synced.
+        connection.send_error(
+            msg["id"], "not_syncable", f"A {family} remote can't be synced"
+        )
+        return
+    seeds = None
+    if family and remote:
+        # From a remote's card: a press HAIR heard from it lately is the
+        # first of the two, so one more press pairs it.
+        from .rf_family import rolling_address
+
+        seeds = monitor.rolling_seeds(family, rolling_address(family, remote))
+    session = pairs.learn_start(
+        time.monotonic(), name=msg.get("name"),
+        family=family, remote=remote,
+        receiver=msg.get("receiver"), seeds=seeds,
+    )
+    connection.send_result(
+        msg["id"],
+        {"session_id": session.id, "timeout_s": PAIR_LEARN_S, "wants": session.wants},
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/learn/status",
+    vol.Required("session_id"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_learn_status(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Where a Learn stands: waiting, one press, paired or timed out."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    now = time.monotonic()
+    session = pairs.learn_status(msg["session_id"], now)
+    if session is None:
+        connection.send_error(msg["id"], "not_found", "No such Learn")
+        return
+    result = session.to_dict(now)
+    # The learned remote's Sniffer card: the Add dialog makes a Remote
+    # from it.
+    result["card_id"] = (
+        data["signal_monitor"].rolling_card_id(
+            session.pairing.family, session.pairing.remote
+        )
+        if session.pairing is not None else None
+    )
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/learn/cancel",
+    vol.Required("session_id"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_learn_cancel(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    pairs = data["signal_monitor"].rolling_pairs
+    connection.send_result(msg["id"], {"cancelled": pairs.learn_cancel(msg["session_id"])})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rolling/remote_info",
+    vol.Required("trigger_remote_id"): str,
+})
+@websocket_api.async_response
+async def ws_rolling_remote_info(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The rolling remotes among a Remote's triggers, each with its
+    pairing (or None), for the Pairing card in the Remote's settings."""
+    from .rf_family import FAMILIES
+    from .rf_pairing import PAIRABLE
+
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    store = data["store"]
+    if store.get_trigger_remote(msg["trigger_remote_id"]) is None:
+        connection.send_error(msg["id"], "not_found", "Remote not found")
+        return
+    monitor = data["signal_monitor"]
+    pairs = monitor.rolling_pairs
+    from .rf_family import rolling_address
+
+    seen: list[tuple[str, str]] = []
+    for trigger in store.get_triggers_for_remote(msg["trigger_remote_id"]):
+        parts = (trigger.decoded_fingerprint or "").split(":")
+        if len(parts) != 4 or parts[0] != "RF" or parts[1] not in PAIRABLE:
+            continue
+        # One entry per remote: its channels share one pairing.
+        key = (parts[1], rolling_address(parts[1], parts[2]))
+        if key not in seen:
+            seen.append(key)
+    remotes = []
+    for family, remote in seen:
+        spec = FAMILIES.get(family)
+        pairing = pairs.get(family, remote)
+        remotes.append({
+            "family": family,
+            "family_name": spec.name if spec is not None else family,
+            "remote": remote,
+            "pairing": pairing.to_dict() if pairing is not None else None,
+            "heard_by": monitor.rolling_heard_by(family, remote),
+        })
+    connection.send_result(msg["id"], {"remotes": remotes})

@@ -1,0 +1,16 @@
+# Security+ 1.0: detection only. A 32-bit rolling code that moves by 3.
+schema_version: "0.1"
+family: secplus_v1
+name: Security+
+aliases: [Chamberlain, LiftMaster, Craftsman]
+shown: false
+evidence: "US patent 6,980,655 and public write-ups (facts only); checked against a capture, not kept; detection only"
+reader: secplus_v1
+identity:
+  layouts:
+    # A remote and its button where the layout is known.
+    - {remote: [remote], button: button}
+    # Else the whole fixed code: one card and one row per button.
+    - {remote: [code]}
+rolling:
+  counter: {bits: 32, step: 3, scope: remote}

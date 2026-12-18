@@ -69,6 +69,8 @@ import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import { onArrival } from "./ir-arrivals.js";
 import "./ir-capture-switch-menu.js";
+import "./ir-hold-toggle.js";
+import { hasHoldToggle } from "./hold-toggle.js";
 import "./ir-pill-picker.js";
 import "./ir-listen-tune.js";
 import type { PickerChoice } from "./ir-pill-picker.js";
@@ -119,6 +121,9 @@ export class IrListenChip extends LitElement {
     /** Where this radio receiver listens and whether HAIR can set it
      *  (listening PR 1); null until the row has read it. */
     @property({ attribute: false }) public tuning: ReceiverTuning | null = null;
+    /** No exit arrow to the device page: inside a dialog, leaving for
+     *  another page would drop what the dialog holds. */
+    @property({ type: Boolean, attribute: "no-exit" }) public noExit = false;
 
     @state() private _bloomed = false;
     @state() private _busy = false;
@@ -261,8 +266,25 @@ export class IrListenChip extends LitElement {
     private _stop = (e: Event) => e.stopPropagation();
 
     private _renderPickers(row: CaptureReceiverRow, live: PillLive, look: PillLook) {
-        // A status pill has nothing to set.
-        if (look === "status") return [];
+        // A status pill has nothing to set, except hold timing: an
+        // always-on infrared receiver can time another's holds. The lit
+        // or grey stopwatch alone says the state.
+        if (look === "status") {
+            return hasHoldToggle(row)
+                ? [
+                      html`<ir-hold-toggle
+                          .hass=${this.hass}
+                          .api=${this.api}
+                          .row=${row}
+                      ></ir-hold-toggle>`,
+                  ]
+                : [];
+        }
+        if (look === "offline" && row.always_on && hasHoldToggle(row)) {
+            return [
+                html`<ir-hold-toggle .hass=${this.hass} .api=${this.api} .row=${row} disabled></ir-hold-toggle>`,
+            ];
+        }
         const states = this.hass?.states;
         const active = pickersActive(look) && !this._busy;
         const locked = look === "open" || look === "sweep";
@@ -425,7 +447,7 @@ export class IrListenChip extends LitElement {
                     ${word ? html`<span class="word">${word}</span>` : nothing}
                 </button>
                 <span class="pickers" @click=${this._stop}>${this._renderPickers(row, live, look)}</span>
-                ${row.ha_device_id
+                ${row.ha_device_id && !this.noExit
                     ? html`<span class="exit" @click=${this._stop}
                           >${renderExitToEntityBtn(
                               `/config/devices/device/${row.ha_device_id}`,

@@ -369,6 +369,16 @@ def resync_remote_name(
             entity.update_device_identity(remote_id, remote_name)
 
 
+def _row_attributes(trigger: IRTrigger) -> dict[str, Any] | None:
+    """A named radio button's long form ("Channel 6 \u00b7 Button 1",
+    "Channel 1 \u00b7 Up"), as an attribute of its entities, whatever the
+    button is named. None for any other button."""
+    from .rf_family import channel_button
+
+    label = channel_button(getattr(trigger, "decoded_fingerprint", None))
+    return {"channel_button": label[1]} if label else None
+
+
 class HAIRTriggerEventEntity(EventEntity):
     """A trigger's Signal entity: ``ir_command_received`` the moment the
     code is heard. Named "{name} - Signal" since the Button entity came
@@ -390,6 +400,10 @@ class HAIRTriggerEventEntity(EventEntity):
         self._device_name = device_name
         self._attr_unique_id = f"hair_trigger_{trigger.id}"
         self._attr_translation_placeholders = {"name": trigger.name}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        return _row_attributes(self._trigger)
 
     @property
     def trigger(self) -> IRTrigger:
@@ -456,6 +470,10 @@ class HAIRTriggerButtonEntity(EventEntity):
         self._device_name = device_name
         self._attr_unique_id = trigger_button_unique_id(trigger.id)
         self._attr_translation_placeholders = {"name": trigger.name}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        return _row_attributes(self._trigger)
 
     @property
     def trigger(self) -> IRTrigger:

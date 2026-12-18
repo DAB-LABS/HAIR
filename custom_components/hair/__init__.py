@@ -18,6 +18,7 @@ from .field_readers import prime_field_maps
 from .matrix_listener import MatrixListener
 from .pluckable_loader import load_pluckables
 from .power_monitor import PowerMonitor
+from .rf_registry import prime_rf_maps
 from .signal_monitor import SignalMonitor
 from .signal_store import SignalStore
 from .storage import HAIRStore
@@ -74,6 +75,10 @@ async def async_setup_entry(
     # it. Identity reads the maps now, and loading a store backfills
     # identities, so this has to come first (VM999 bench 2026-09-29).
     await hass.async_add_executor_job(prime_field_maps)
+    # The radio maps too: one YAML file per family (rf_registry). Usually
+    # already loaded by rf_family's import, which Home Assistant runs in
+    # its import executor; this keeps the read off the loop if it isn't.
+    await hass.async_add_executor_job(prime_rf_maps)
 
     store = HAIRStore(hass)
     await store.async_load()

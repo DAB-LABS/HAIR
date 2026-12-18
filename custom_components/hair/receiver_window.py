@@ -245,6 +245,13 @@ class CaptureReceiverStore:
             window = _clean_window(record.get("window"))
             if window is not None:
                 kept[entry_id]["window"] = window
+            # Hold timing (hold_ear.py): the main receiver this one times
+            # holds for, and a suggestion the user turned down. Both by
+            # registry entry id, as everything here.
+            for key in ("hold_for", "hold_declined"):
+                value = record.get(key)
+                if isinstance(value, str) and value:
+                    kept[entry_id][key] = value
         self._records = kept
         # An older build kept a per-receiver radio opt-in here
         # ("rf_listen"); every radio receiver is heard now, so the key is
@@ -257,7 +264,10 @@ class CaptureReceiverStore:
             kept_record = kept.get(entry_id)
             if kept_record is not None and not any(
                 kept_record.get(key)
-                for key in ("capture", "switch", "declared", "settings", "window")
+                for key in (
+                    "capture", "switch", "declared", "settings", "window",
+                    "hold_for", "hold_declined",
+                )
             ):
                 kept.pop(entry_id)
         if retired or len(kept) != len(records):
@@ -317,6 +327,48 @@ class CaptureReceiverStore:
         else:
             record.pop("settings", None)
         self._schedule_save()
+
+    def hold_for(self, entry_id: str | None) -> str | None:
+        """The main receiver's entry id this receiver times holds for."""
+        if not entry_id:
+            return None
+        return self._records.get(entry_id, {}).get("hold_for")
+
+    def hold_declined(self, entry_id: str | None) -> str | None:
+        """The main receiver's entry id the user said this one is not for."""
+        if not entry_id:
+            return None
+        return self._records.get(entry_id, {}).get("hold_declined")
+
+    def entry_holding_for(self, main_entry_id: str | None) -> str | None:
+        """The entry id of the receiver that times holds for this one."""
+        if not main_entry_id:
+            return None
+        for entry_id, record in self._records.items():
+            if record.get("hold_for") == main_entry_id:
+                return entry_id
+        return None
+
+    def set_hold_for(
+        self, entry_id: str, main_entry_id: str | None, *, declined: str | None = None
+    ) -> None:
+        """Pair this receiver as the main receiver's hold timing, or unpair it.
+
+        ``declined`` is the main receiver HAIR suggested and the user
+        turned down, so the suggestion is not offered again. A record
+        created here is not a capture device.
+        """
+        record = self._records.setdefault(entry_id, {"capture": False, "switch": None})
+        before = (record.get("hold_for"), record.get("hold_declined"))
+        if main_entry_id:
+            record["hold_for"] = main_entry_id
+            record.pop("hold_declined", None)
+        else:
+            record.pop("hold_for", None)
+            if declined:
+                record["hold_declined"] = declined
+        if (record.get("hold_for"), record.get("hold_declined")) != before:
+            self._schedule_save()
 
     def window_prefs(self, entry_id: str | None) -> tuple[int, str]:
         """The length and mode of a software window's next opening.
@@ -718,17 +770,26 @@ def capture_receivers(
     if include_always_on:
         listed = {row["receiver_entity_id"] for row in rows}
         rows.extend(
-            _always_on_rows(hass, [c for c in candidates if c not in listed])
+            _always_on_rows(hass, [c for c in candidates if c not in listed], store)
         )
     rows.sort(key=lambda row: (row["name"].casefold(), row["medium"] != "ir"))
     return rows
 
 
-def _always_on_rows(hass: HomeAssistant, receivers: list[str]) -> list[dict[str, Any]]:
+def _always_on_rows(
+    hass: HomeAssistant,
+    receivers: list[str],
+    store: CaptureReceiverStore | None = None,
+) -> list[dict[str, Any]]:
     """One status row per always-on infrared receiver: heard all the
     time, with no window, no switch and no settings. HAIR's own observer
-    is not a receiver anyone points a remote at, and is left out."""
+    is not a receiver anyone points a remote at, and is left out.
+
+    Each row also says what its pill's hold menu needs (hold_ear.py): the
+    receiver it times holds for, what it could time them for, and what
+    HAIR suggests."""
     from .const import TWEEZER_OBSERVER_ATTR
+    from .hold_ear import hold_row_fields
 
     registry = er.async_get(hass)
     rows: list[dict[str, Any]] = []
@@ -761,8 +822,35 @@ def _always_on_rows(hass: HomeAssistant, receivers: list[str]) -> list[dict[str,
             "window_seconds": None,
             "window_mode": None,
             **_NO_UNREAD,
+            **_hold_fields(hass, receiver, store, hold_row_fields),
         })
     return rows
+
+
+_NO_HOLD: dict[str, Any] = {
+    "hold_for": None,
+    "hold_choices": [],
+    "hold_suggested": None,
+    "hold_likely": False,
+    "hold_candidate": False,
+    "hold_ear": None,
+    "hold_hint": False,
+}
+
+
+def _hold_fields(
+    hass: HomeAssistant,
+    receiver: str,
+    store: CaptureReceiverStore | None,
+    fields: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    """A status row's hold fields; a lookup that fails offers nothing,
+    and never costs the Sniffer its row."""
+    try:
+        return fields(hass, receiver, store)
+    except Exception:
+        _LOGGER.debug("Hold fields for %s failed", receiver, exc_info=True)
+        return dict(_NO_HOLD)
 
 
 _NO_UNREAD: dict[str, Any] = {

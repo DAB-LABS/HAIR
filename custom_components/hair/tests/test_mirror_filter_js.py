@@ -14,6 +14,7 @@ node_modules); the source pins at the bottom run everywhere.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -380,7 +381,10 @@ class TestSourcePins:
 
     def test_a_link_shows_a_chevron_and_a_plain_row_does_not(self):
         src = _src("ir-mirror.ts")
-        assert '>${inner}<svg class="go"' in src
+        # A send's link carries the chevron; a heard row's caret is its
+        # own button beside the link (test_press_history_js.py).
+        flat = re.sub(r"\s+", " ", src)
+        assert '>${inner}${heardRow ? nothing : html`<svg class="go"' in flat
         assert '<div class="mrow-link">${inner}</div>' in src
         assert ".mrow.linked:hover .go {" in src
 

@@ -31,9 +31,46 @@ export function pinModeChoices(toggles: boolean): PinMode[] {
     return toggles ? ["send", "except_power", "track"] : ["send", "track"];
 }
 
+/** A pin's Ignore echoes box (GH #378): checked unless the remote lists
+ *  the device as one whose echoes it hears. A Track only pin sends
+ *  nothing and has no box. */
+export function pinIgnoresEchoes(
+    remote: { echoes_heard_device_ids?: string[] },
+    deviceId: string,
+): boolean {
+    return !(remote.echoes_heard_device_ids ?? []).includes(deviceId);
+}
+
+/** Whether a pin in this mode shows the Ignore echoes box: every mode
+ *  that sends something. */
+export function pinShowsIgnoreEchoes(mode: PinMode): boolean {
+    return mode !== "track";
+}
+
 /** The mode the menu shows: "except_power" reads as "send" on a device
  *  that doesn't toggle (unticked in this dialog, say), since leaving out
  *  a Power button it doesn't have changes nothing. */
 export function pinModeShown(mode: PinMode, toggles: boolean): PinMode {
     return mode === "except_power" && !toggles ? "send" : mode;
+}
+
+/** What to write for one pin, from either end's settings dialog: only
+ *  what was changed in that dialog, so a dialog opened before the other
+ *  end saved never writes back the other end's old value. Null when
+ *  nothing changed. The menu's choice is read as shown (a Power it
+ *  can't leave out is every press). A Track only pin has no box, so
+ *  only a pin that sends can write it; the server reads a Track only
+ *  pin as checked. */
+export function pinWrite(
+    stored: { mode: PinMode; ignoreEchoes: boolean },
+    chosen: { mode: PinMode; ignoreEchoes: boolean },
+    toggles: boolean,
+): { mode?: PinMode; ignoreEchoes?: boolean } | null {
+    const mode = pinModeShown(chosen.mode, toggles);
+    const write: { mode?: PinMode; ignoreEchoes?: boolean } = {};
+    if (mode !== stored.mode) write.mode = mode;
+    if (pinShowsIgnoreEchoes(mode) && chosen.ignoreEchoes !== stored.ignoreEchoes) {
+        write.ignoreEchoes = chosen.ignoreEchoes;
+    }
+    return write.mode === undefined && write.ignoreEchoes === undefined ? null : write;
 }

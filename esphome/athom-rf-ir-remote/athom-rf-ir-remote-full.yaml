@@ -36,6 +36,12 @@
 #     RF receiver, and a 433.92 MHz send from this board was heard whole by
 #     another receiver. IR send was not part of this run. Rolling codes are
 #     heard, never sent.
+#   - The IR hold receiver is optional here and off: the four channels
+#     already use all 512 RMT symbols. To turn it on, uncomment the hold
+#     receiver block and its infrared entry below, and make room one of two
+#     ways: remove the RF transmitter (64 + 320 + 64 + 64 = 512), or cut
+#     the IR receiver to 256 (long air-conditioner presses are cut). The
+#     minimal config has one on by default.
 #   - BLE proxy, climate IR, and improv are included. Remove any sections
 #     you do not need.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
@@ -209,6 +215,28 @@ remote_receiver:
     tolerance: 25%
     dump: all                 # chatty; remove once things work
 
+  # --- Optional: IR hold receiver (RX, same pin), off ---
+  # A second receiver on the IR pin, for button holds: it ends a capture
+  # after 10 ms, so it hands over every repeat of a held Samsung or Sony
+  # button while it is held. This board has no RMT memory to spare for it.
+  # To turn it on: uncomment this block and the hold entry under infrared:,
+  # add `allow_other_uses: true` under the IR receiver's pin above, and
+  # remove the RF transmitter and its radio_frequency entry (or set the IR
+  # receiver's two buffer lines to 256, which cuts the longest presses).
+  # HAIR knows it by the word "hold" in its name. During a hold it
+  # reports about ten captures a second; exclude its entity from the
+  # recorder if you don't want those in the history.
+  # - id: ir_hold_receiver
+  #   pin:
+  #     number: GPIO33
+  #     inverted: true
+  #     allow_other_uses: true
+  #   clock_resolution: 400000
+  #   idle: 10ms
+  #   receive_symbols: 64
+  #   rmt_symbols: 64
+  #   tolerance: 25%
+
 # =====================================================================
 # HA Native Infrared Platform
 # =====================================================================
@@ -229,6 +257,14 @@ infrared:
     id: ir_proxy_receiver
     receiver_frequency: 38kHz
     remote_receiver_id: ir_receiver
+
+  # Optional hold receiver (see the remote_receiver block). Keep the word
+  # "hold" in its name: HAIR knows a hold receiver by it.
+  # - platform: ir_rf_proxy
+  #   name: IR Hold Receiver
+  #   id: ir_proxy_hold_receiver
+  #   receiver_frequency: 38kHz
+  #   remote_receiver_id: ir_hold_receiver
 
 # =====================================================================
 # HA RF Platform (radio_frequency)

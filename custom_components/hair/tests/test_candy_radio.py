@@ -28,7 +28,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from custom_components.hair import candy_feed, rf_frames, rf_paste, rf_send
+from custom_components.hair import candy_feed, rf_burst, rf_frames, rf_paste, rf_send
 from custom_components.hair import signal_monitor as sm
 from custom_components.hair.const import (
     MEDIUM_RF,
@@ -211,7 +211,9 @@ class TestShapes:
         await _hear(fake_hass, monitor, frames, receiver=ATHOM_RX)
         await _flush_bursts(fake_hass, monitor, ATHOM_RX)
         stages = [e["stage"] for e in events]
-        assert stages == ["frame"] * len(frames) + ["press"]
+        # The press goes at its second agreeing copy; the copies after it
+        # print as they come.
+        assert stages == ["frame", "frame", "press"] + ["frame"] * (len(frames) - 2)
         frame = events[0]
         json.dumps(frame)
         assert frame["verdict"] == "unknown"
@@ -223,9 +225,9 @@ class TestShapes:
         assert (frame["gap_us"], frame["gap_source"]) == rf_frames.unmeasured_gap(frames[0])
         assert frame["gap_source"] == "family"
         # The capture's modulation, as the press carries it.
-        assert frame["modulation"] == "OOK" == events[-1]["modulation"]
-        press = events[-1]
-        assert press["frames"] == len(frames)
+        press = events[2]
+        assert frame["modulation"] == "OOK" == press["modulation"]
+        assert press["frames"] == 2
         # A burst never existed as one capture: raw is the voted frame.
         assert press["raw"] == press["frame"]
         assert len(store.get_all_devices()) == 1
@@ -242,14 +244,14 @@ class TestShapes:
     async def test_a_late_timer_releases_only_the_ended_bursts_frames(
         self, fake_hass, keyfob
     ):
-        """100.0 alone, then 100.3 past its deadline (the timer not yet
-        run), then 100.35: the first burst ends lone with its one frame;
-        the frame at 100.3 belongs to the burst that votes and prints
-        with it."""
+        """100.0 alone, then 101.1 past its deadline (a readable frame
+        waits 1 s; the timer not yet run), then 101.15: the first burst
+        ends lone with its one frame; the frame at 101.1 belongs to the
+        burst that votes and prints with it."""
         monitor, store, _ = _monitor(fake_hass)
         events = _subscribe(monitor, static=True)
         await self._hear_at(
-            fake_hass, monitor, [100.0, 100.3, 100.35], _one_frame_captures(keyfob, 3)
+            fake_hass, monitor, [100.0, 101.1, 101.15], _one_frame_captures(keyfob, 3)
         )
         await _flush_bursts(fake_hass, monitor, ATHOM_RX)
         assert [(e["stage"], e.get("reason")) for e in events] == [
@@ -268,9 +270,12 @@ class TestShapes:
         await self._hear_at(
             fake_hass, monitor, [100.0, 100.05, 100.4], _one_frame_captures(keyfob, 3)
         )
-        assert [e["stage"] for e in events] == ["frame", "frame", "press"]
+        assert [e["stage"] for e in events[:3]] == ["frame", "frame", "press"]
+        # The press filed the code at the second copy, so the frame that
+        # began the next burst reads known and prints as it comes.
+        assert [(e["stage"], e.get("verdict")) for e in events[3:]] == [("frame", "known")]
         await _flush_bursts(fake_hass, monitor, ATHOM_RX)
-        assert [(e["stage"], e.get("reason")) for e in events[3:]] == [("static", "lone")]
+        assert len(events) == 4
 
     def test_a_piece_with_a_measured_gap_keeps_it_last(self):
         """As a row stores one frame: signed, the gap last when measured."""
@@ -286,7 +291,7 @@ class TestShapes:
         await _flush_bursts(fake_hass, monitor, ATHOM_RX)
         events = _subscribe(monitor)
         await _hear(fake_hass, monitor, _one_frame_captures(keyfob, 2), receiver=ATHOM_RX)
-        assert [e["stage"] for e in events] == ["frame", "frame"]
+        assert [e["stage"] for e in events] == ["frame", "frame", "press"]
         assert events[0]["verdict"] == "known"
         assert events[0]["known_from"] == "sniffer"
         assert events[0]["known_name"].endswith("/ Signal 1")
@@ -647,6 +652,8 @@ class TestAlwaysOnNoise:
         full hold is ``short``."""
         monkeypatch.setattr(candy_feed, "CANDY_HOLD_MAX", 1)
         monkeypatch.setattr(sm, "RF_MIN_BODY_EDGES", keyfob.body_edges + 1)
+        # No vote: the hold is what's tested, not a press releasing it.
+        monkeypatch.setattr(rf_burst, "RF_MIN_FRAMES", 99)
         monitor, _, _ = _monitor(fake_hass)
         events = _subscribe(monitor, static=True)
         await _hear(fake_hass, monitor, _one_frame_captures(keyfob, 2), receiver=ATHOM_RX)
@@ -655,6 +662,8 @@ class TestAlwaysOnNoise:
     @pytest.mark.asyncio
     async def test_the_hold_is_bounded(self, fake_hass, keyfob, monkeypatch):
         monkeypatch.setattr(candy_feed, "CANDY_HOLD_MAX", 3)
+        # No vote: the hold is what's tested, not a press releasing it.
+        monkeypatch.setattr(rf_burst, "RF_MIN_FRAMES", 99)
         monitor, _, _ = _monitor(fake_hass)
         events = _subscribe(monitor, static=True)
         await _hear(fake_hass, monitor, _one_frame_captures(keyfob, 5), receiver=ATHOM_RX)

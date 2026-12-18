@@ -61,7 +61,8 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import { dialogStyles } from "./ir-dialog-styles.js";
-import { pinModeChoices, pinModeOf, pinModeShown, type PinMode } from "./pin-mode.js";
+import { pinIgnoresEchoes, pinModeOf, pinWrite, type PinMode } from "./pin-mode.js";
+import { renderPinRow } from "./ir-pin-row.js";
 import type { HairApi } from "./api.js";
 import type {
     CoverDeviceClass,
@@ -89,6 +90,7 @@ import {
     MAX_SPEED_STEPS,
     MIN_SPEED_STEPS,
     hasSpeedCycle,
+    hasSpeedSteps,
     speedStepsForSave,
 } from "./speed-cycle-settings.js";
 import { settingsSectionStyles } from "./settings-section-styles.js";
@@ -99,7 +101,12 @@ import {
 import "./ir-sensor-picker.js";
 import { sensorsOfClass, type SourceStateShape } from "./state-source.js";
 
-export type SettingsSectionId = "power" | "climate" | "speed_cycle" | "cover";
+export type SettingsSectionId =
+    | "power"
+    | "climate"
+    | "speed_cycle"
+    | "speed_steps"
+    | "cover";
 
 const POWER_ELIGIBLE_TYPES: ReadonlySet<DeviceTypeId> = new Set([
     "ac",
@@ -116,6 +123,8 @@ const POWER_ELIGIBLE_TYPES: ReadonlySet<DeviceTypeId> = new Set([
  * device's full payload carries `matrix` exactly when it has a loaded
  * climate lattice, so that field alone decides it. SPEED CYCLE (GH
  * Discussion #201) is for a fan with a Speed Cycle command mapped.
+ * SPEED STEPS is for a fan stepped by Speed Up and Down alone: only the
+ * number of speeds, so one slider step is one press.
  * COVER (GH #313) is for a screen, whatever it has mapped. */
 export function settingsSections(
     device: Pick<IRDevice, "device_type" | "matrix"> &
@@ -127,6 +136,9 @@ export function settingsSections(
     }
     if (hasSpeedCycle(device)) {
         sections.push("speed_cycle");
+    }
+    if (hasSpeedSteps(device)) {
+        sections.push("speed_steps");
     }
     if (device.matrix) {
         sections.push("climate");
@@ -173,6 +185,8 @@ export class IrDeviceSettingsDialog extends LitElement {
     @state() private _afterOffCommand = "";
     @state() private _afterOffGapMs = AFTER_OFF_GAP_DEFAULT_MS;
     @state() private _modes: Record<string, PinMode> = {};
+    // Each pin's Ignore echoes box (GH #378), by remote id.
+    @state() private _ignoreEchoes: Record<string, boolean> = {};
     @state() private _busy = false;
     @state() private _error: string | null = null;
 
@@ -194,6 +208,9 @@ export class IrDeviceSettingsDialog extends LitElement {
         this._afterOffGapMs = afterOff?.after_off_gap_ms ?? AFTER_OFF_GAP_DEFAULT_MS;
         this._modes = Object.fromEntries(
             this._pinningRemotes().map((r) => [r.id, pinModeOf(r, this.device.id)]),
+        );
+        this._ignoreEchoes = Object.fromEntries(
+            this._pinningRemotes().map((r) => [r.id, pinIgnoresEchoes(r, this.device.id)]),
         );
         this._temperatureChoice = this.device.temperature_sensor_entity_id ?? "";
         this._humidityChoice = this.device.humidity_sensor_entity_id ?? "";
@@ -222,9 +239,10 @@ export class IrDeviceSettingsDialog extends LitElement {
         );
     }
 
-    /** The speed cycle's problem, shown under its Speeds row. */
+    /** The Speeds row's problem, shown under it (speed cycle or steps). */
     private get _speedError(): string | null {
-        return settingsSections(this.device).includes("speed_cycle") &&
+        const sections = settingsSections(this.device);
+        return (sections.includes("speed_cycle") || sections.includes("speed_steps")) &&
             Number.isNaN(speedStepsForSave(this._speedSteps))
             ? t("devsettings.validation_speed_steps")
             : null;
@@ -350,20 +368,15 @@ export class IrDeviceSettingsDialog extends LitElement {
             patch.speed_cycle_includes_off = this._cycleIncludesOff;
             patch.speed_cycle_turn_on = this._cycleTurnOn;
         }
+        if (sections.includes("speed_steps")) {
+            patch.fan_speed_steps = speedStepsForSave(this._speedSteps);
+        }
         if (sections.includes("cover")) {
             patch.cover_device_class = coverClassForSave(this._coverClass);
         }
         try {
             await this.api.updateDevice(this.device.id, patch);
-            const relayChanged = await this._savePinModes();
-            if (relayChanged) {
-                this.dispatchEvent(
-                    new CustomEvent("remote-pins-changed", {
-                        bubbles: true,
-                        composed: true,
-                    }),
-                );
-            }
+            await this._savePinModes();
             // Bare event, no detail -- matches the house convention
             // (ir-device-list.ts _onExpandedDeviceChanged): the
             // ancestor always does a full refetch on device-changed
@@ -380,22 +393,45 @@ export class IrDeviceSettingsDialog extends LitElement {
             this._error = (err as Error).message;
         } finally {
             this._busy = false;
+            // Every pin that was written is told, even when a later one
+            // failed, so the Remote cards don't show a stale pin.
+            if (this._pinsWritten) {
+                this._pinsWritten = false;
+                this.dispatchEvent(
+                    new CustomEvent("remote-pins-changed", {
+                        bubbles: true,
+                        composed: true,
+                    }),
+                );
+            }
         }
     }
 
-    /** Write each pin whose mode changed; true when any did. Runs after
-     * the device's own save, so a power toggle ticked here is stored
-     * before a pin asks to leave out Power. */
+    /** Whether this save has written any pin yet. */
+    private _pinsWritten = false;
+
+    /** Write each pin whose mode or Ignore echoes box changed; true
+     * when any did. Runs after the device's own save, so a power toggle
+     * ticked here is stored before a pin asks to leave out Power. */
     private async _savePinModes(): Promise<boolean> {
         let changed = false;
         const toggles = this._toggles();
         for (const remote of this._pinningRemotes()) {
             const chosen = this._modes[remote.id];
             if (chosen === undefined) continue;
-            const mode = pinModeShown(chosen, toggles);
-            const before = pinModeOf(remote, this.device.id);
-            if (mode === before) continue;
-            await this.api.setPinMode(remote.id, this.device.id, mode);
+            const write = pinWrite(
+                {
+                    mode: pinModeOf(remote, this.device.id),
+                    ignoreEchoes: pinIgnoresEchoes(remote, this.device.id),
+                },
+                { mode: chosen, ignoreEchoes: this._ignoreEchoes[remote.id] ?? true },
+                toggles,
+            );
+            if (!write) continue;
+            await this.api.setPinMode(
+                remote.id, this.device.id, write.mode, write.ignoreEchoes,
+            );
+            this._pinsWritten = true;
             changed = true;
         }
         return changed;
@@ -434,6 +470,14 @@ export class IrDeviceSettingsDialog extends LitElement {
                 >
                     <div class="grp">${t("devsettings.speed_cycle_section_label")}</div>
                     ${this._renderSpeedCycleRows()}
+                </section>
+                <section
+                    class="group-speed-steps"
+                    ?hidden=${!this._shows("speed_steps")}
+                >
+                    <div class="grp">${t("devsettings.speed_steps_section_label")}</div>
+                    ${this._renderSpeedsRow("speed-steps-updown")}
+                    <p class="help">${t("devsettings.speed_steps_help")}</p>
                 </section>
                 <section class="group-cover" ?hidden=${!this._shows("cover")}>
                     <div class="grp">${t("devsettings.cover_title")}</div>
@@ -711,66 +755,37 @@ export class IrDeviceSettingsDialog extends LitElement {
         </span>`;
     }
 
-    /** Pinned remotes (GH #294, GH #183): one row per Remote pinning
-     * this device, its name and one menu: send every press, send every
-     * press but Power (a toggle-power device only), or track only and
-     * send nothing. What the choice does is the menu's tooltip. */
+    /** Pinned remotes (GH #294, GH #183, GH #378): one row per Remote
+     * pinning this device, the row the Remote's own settings show for
+     * the same pin (ir-pin-row.ts). */
     private _renderRelayRows() {
         const toggles = this._toggles();
-        const choices = pinModeChoices(toggles);
-        return this._pinningRemotes().map((remote) => {
-            const mode = pinModeShown(this._modes[remote.id] ?? "send", toggles);
-            return html`
-                <div class="rowc pin-row">
-                    <label class="lab pin-remote-name" for=${`pin-${remote.id}`}
-                        >${remote.name}</label
-                    >
-                    <span class="val">
-                        <span class="select-wrap">
-                            <select
-                                id=${`pin-${remote.id}`}
-                                title=${t(`devsettings.pin_mode_${mode}_desc`)}
-                                .value=${mode}
-                                @change=${(e: Event) =>
-                                    (this._modes = {
-                                        ...this._modes,
-                                        [remote.id]: (e.target as HTMLSelectElement)
-                                            .value as PinMode,
-                                    })}
-                                ?disabled=${this._busy}
-                            >
-                                ${choices.map(
-                                    (choice) => html`<option
-                                        value=${choice}
-                                        ?selected=${mode === choice}
-                                    >
-                                        ${t(`devsettings.pin_mode_${choice}`)}
-                                    </option>`,
-                                )}
-                            </select>
-                            <span class="select-chevron" aria-hidden="true"></span>
-                        </span>
-                    </span>
-                </div>
-            `;
-        });
+        return this._pinningRemotes().map((remote) =>
+            renderPinRow({
+                id: `pin-${remote.id}`,
+                name: remote.name,
+                mode: this._modes[remote.id] ?? "send",
+                ignoreEchoes: this._ignoreEchoes[remote.id] ?? true,
+                toggles,
+                busy: this._busy,
+                onMode: (mode) => (this._modes = { ...this._modes, [remote.id]: mode }),
+                onIgnoreEchoes: (ignore) =>
+                    (this._ignoreEchoes = { ...this._ignoreEchoes, [remote.id]: ignore }),
+            }),
+        );
     }
 
-    /** Fan speed cycle (GH Discussion #201): the number of speeds the
-     * one button steps through, whether off is one of them, and where
-     * turning the fan on lands when it is not. The help line is the
-     * honest part: HAIR counts presses, it does not read the speed. */
-    private _renderSpeedCycleRows() {
+    /** The number of speeds, shared by the speed cycle and the Speed
+     * Up and Down section. Each section renders its own row (both stay
+     * in the DOM behind ?hidden), so each input gets its own id. */
+    private _renderSpeedsRow(id: string) {
         const problem = this._speedError;
-        const drift = html`<p class="help">
-            ${t("devsettings.speed_cycle_drift_short")}
-        </p>`;
         return html`
             <div class="rowc">
-                <label class="lab" for="speed-steps">${t("devsettings.speeds_row")}</label>
+                <label class="lab" for=${id}>${t("devsettings.speeds_row")}</label>
                 <span class="val">
                     <input
-                        id="speed-steps"
+                        id=${id}
                         type="number"
                         min=${MIN_SPEED_STEPS}
                         max=${MAX_SPEED_STEPS}
@@ -783,6 +798,19 @@ export class IrDeviceSettingsDialog extends LitElement {
                 </span>
                 ${problem ? html`<p class="help err" role="alert">${problem}</p>` : ""}
             </div>
+        `;
+    }
+
+    /** Fan speed cycle (GH Discussion #201): the number of speeds the
+     * one button steps through, whether off is one of them, and where
+     * turning the fan on lands when it is not. The help line is the
+     * honest part: HAIR counts presses, it does not read the speed. */
+    private _renderSpeedCycleRows() {
+        const drift = html`<p class="help">
+            ${t("devsettings.speed_cycle_drift_short")}
+        </p>`;
+        return html`
+            ${this._renderSpeedsRow("speed-steps")}
             <div class="rowc">
                 <label class="lab" for="speed-off">${t("devsettings.speed_off_row")}</label>
                 <span class="val">

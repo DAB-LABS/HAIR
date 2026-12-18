@@ -1,0 +1,8 @@
+# Nexa self-learning, KlikAanKlikUit: 32 bits as 64 wire bits, fixed.
+schema_version: "0.1"
+family: nexa_sl
+name: Nexa
+aliases: [Proove, KlikAanKlikUit, COCO]
+shown: false
+evidence: "elektronikforumet wiki and RFLink-ESP descriptions; held off until a real capture"
+reader: distance_1_5

@@ -2205,8 +2205,9 @@ async def test_get_triggers_uses_ordered(fake_hass):
     store.get_all_triggers_ordered.assert_called_once()
     # A Remote's trigger (a MagicMock has a remote id) reports no gone
     # receivers of its own; the Remote list carries the scope's.
+    # No Button entity in this registry: none named.
     conn.send_result.assert_called_once_with(
-        1, [{"id": "t1", "name": "Power", "receiver_ids_gone": []}]
+        1, [{"id": "t1", "name": "Power", "receiver_ids_gone": [], "button_entity_id": None}]
     )
 
 

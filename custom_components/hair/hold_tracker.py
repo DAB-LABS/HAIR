@@ -48,6 +48,31 @@ receivers, and a code whose identity tier flips between frames).
 - **Hard stop**: Released at ``HOLD_TIMEOUT_S`` after Held, as Home
   Assistant times out; the press then stays silent until a release gap.
 
+A HOLD RECEIVER (hold_ear.py) hands over every repeat of a held button
+as it comes, ahead of the main receiver. Its frames (``Sample.ear``)
+join the main receiver's press of the same button, so Held is told
+while the button is down even for a remote the main receiver hands over
+only at the release. For such a press:
+
+- **The length is counted**: the frames the hold receiver heard, times
+  the code's repeat period, plus the last frame. The period is the main
+  capture's own (``repeat_period_us``) when it holds repeats, otherwise
+  the hold receiver's first-to-last arrival over its frames, at most
+  ``HOLD_EAR_PERIOD_MAX_S``. Single arrival gaps time nothing: they
+  jitter by tens of milliseconds, and a board can hand a long hold over
+  in bunches. Held is decided on that counted length too, never on the
+  frames' span read back from their arrivals, so frames of one tap that
+  land in different bunches stay a tap.
+- **Over** at the first of: the main receiver's capture, plus
+  ``HOLD_EAR_MAIN_GRACE_S``; or ``HOLD_EAR_QUIET_S`` with nothing from
+  the hold receiver, when that capture never comes. A frame from the
+  hold receiver within ``HOLD_EAR_CONTINUE_S`` of that capture says the
+  button is still down, and puts the end back to the quiet; a later one
+  is the next press. So a remote the main receiver hands
+  over repeat by repeat (NEC, RC5, RC6) ends a grace after its last
+  capture, as it does without a hold receiver, and a main receiver that
+  hands a full buffer over before the release does not end the hold.
+
 THE SAFETY PROPERTY. This module only reads. It never consumes, delays,
 reorders or changes a capture, and nothing it does reaches the
 Sniffer, the matrix, learning, ``ir_command_received``,
@@ -70,6 +95,10 @@ from .const import (
     BUTTON_EVENT_HELD,
     BUTTON_EVENT_PRESSED,
     BUTTON_EVENT_RELEASED,
+    HOLD_EAR_CONTINUE_S,
+    HOLD_EAR_MAIN_GRACE_S,
+    HOLD_EAR_PERIOD_MAX_S,
+    HOLD_EAR_QUIET_S,
     HOLD_FIRST_FACTOR,
     HOLD_MIN_S,
     HOLD_RELEASE_FACTOR,
@@ -102,7 +131,13 @@ class Sample:
     a repeating code, otherwise the capture itself (None: the capture
     itself). ``next_within`` is set only for a capture cut by a hold
     cap: the next one is due within that long. ``receiver`` is the
-    receiver that heard it.
+    receiver that heard it. ``ear`` marks a frame from a hold receiver
+    (hold_ear.py); ``receiver`` then names its main receiver.
+    ``release_floor`` is the least release gap
+    the press keeps, set by a caller whose receiver misses frames (a
+    radio burst); 0 leaves the gap to the timing alone. ``hold_floor``
+    is the least time on the air before the press is held, set the same
+    way; 0 leaves the threshold to the timing alone.
     """
 
     start: float
@@ -111,6 +146,9 @@ class Sample:
     next_within: float = 0.0
     unit: float | None = None
     receiver: str | None = None
+    ear: bool = False
+    release_floor: float = 0.0
+    hold_floor: float = 0.0
 
     @property
     def unit_len(self) -> float:
@@ -236,25 +274,106 @@ class _Press:
     # not the remote's repeat.
     gaps: list[float] = field(default_factory=list)
     last_merged: bool = False
+    # The largest release floor any of its captures asked for.
+    release_floor: float = 0.0
+    # The largest hold floor any of its captures asked for.
+    hold_floor: float = 0.0
     held: bool = False
     # A capture arrived after Held: the hold was heard while it lasted.
     heard_live: bool = False
     stopped: bool = False  # Released by the hard stop
+    # The end of the last frame from a receiver other than a hold
+    # receiver: the frame gaps above are measured between those alone,
+    # so the same frame heard by both ears is not a gap.
+    gap_end: float | None = None
+    # A hold receiver's frames (hold_ear.py): how many, the first and
+    # last arrival, the last frame's own length.
+    ear_frames: int = 0
+    ear_first_at: float = 0.0
+    ear_last_at: float = 0.0
+    ear_last_len: float = 0.0
+    # A capture from another receiver after the hold receiver's last
+    # frame: its arrival. The latest repeat period any of them held, and
+    # the longest of them.
+    main_at: float | None = None
+    main_unit: float | None = None
+    main_len: float = 0.0
     release_handle: Any = None
     release_at: float | None = None
     timeout_handle: Any = None
 
     @property
     def threshold(self) -> float:
-        return hold_threshold(self.first_len)
+        return max(hold_threshold(self.first_len), self.hold_floor)
+
+    @property
+    def ear_timed(self) -> bool:
+        """Timed by its hold receiver's frames (module docstring)."""
+        return self.ear_frames > 0
 
     @property
     def deadline(self) -> float:
+        if self.ear_timed:
+            if self.main_at is not None:
+                return self.main_at + HOLD_EAR_MAIN_GRACE_S
+            return self.ear_last_at + HOLD_EAR_QUIET_S + self.next_within
         # From the last ARRIVAL: a receiver hands a frame over only after
         # its own idle, so measuring from the frame's end would spend the
         # release gap on that idle.
-        gap = release_gap(self.gaps, self.first_len)
+        gap = max(release_gap(self.gaps, self.first_len), self.release_floor)
         return self.last_at + gap + self.next_within
+
+    @property
+    def duration(self) -> float:
+        """How long the button was down, as far as the frames say."""
+        if not self.ear_timed:
+            return max(0.0, self.last_end - self.start)
+        counted = self.ear_last_len
+        if self.ear_frames >= 2:
+            period = self.main_unit
+            if period is None:
+                period = min(
+                    (self.ear_last_at - self.ear_first_at) / (self.ear_frames - 1),
+                    HOLD_EAR_PERIOD_MAX_S,
+                )
+            counted = (self.ear_frames - 1) * period + self.ear_last_len
+        # A main capture can hold more than the hold receiver heard (a
+        # frame it missed); never report less than that capture's own.
+        return max(counted, self.main_len)
+
+    @property
+    def on_air(self) -> float:
+        """How long the press has been on the air, for Held: counted for a
+        press the hold receiver times, from the frames' span otherwise."""
+        if self.ear_timed:
+            return self.duration
+        return self.last_end - self.start
+
+    def continues(self, sample: Sample) -> bool:
+        """A hold receiver frame inside the grace after the main capture
+        continues this press only that soon after it (module docstring)."""
+        return (
+            not self.ear_timed
+            or not sample.ear
+            or self.main_at is None
+            or sample.at - self.main_at <= HOLD_EAR_CONTINUE_S
+        )
+
+    def hear(self, sample: Sample) -> None:
+        """Book what a capture says for a hold receiver's timing."""
+        if sample.ear:
+            if self.ear_frames == 0:
+                self.ear_first_at = sample.at
+            self.ear_frames += 1
+            self.ear_last_at = max(self.ear_last_at, sample.at)
+            self.ear_last_len = max(0.0, sample.end - sample.start)
+            self.main_at = None
+            return
+        if self.ear_frames:
+            self.main_at = sample.at
+            if sample.unit is not None:
+                self.main_unit = sample.unit
+            self.main_len = max(self.main_len, sample.end - sample.start)
 
 
 class HoldTracker:
@@ -296,7 +415,9 @@ class HoldTracker:
         press cue): the open press ends first, as its release would.
         """
         press = self._presses.get(trigger_id)
-        if press is not None and (new_press or self._now() >= press.deadline):
+        if press is not None and (
+            new_press or self._now() >= press.deadline or not press.continues(sample)
+        ):
             self._close(trigger_id, press)
             press = None
         if press is None:
@@ -308,25 +429,38 @@ class HoldTracker:
                 next_within=sample.next_within,
                 receiver=sample.receiver,
                 last_merged=sample.unit is not None,
+                gap_end=None if sample.ear else sample.end,
+                release_floor=sample.release_floor,
+                hold_floor=sample.hold_floor,
             )
             self._presses[trigger_id] = press
         else:
             if press.held:
                 press.heard_live = True
-            if sample.end > press.last_end:
-                if not press.next_within and not press.last_merged:
-                    press.gaps.append(sample.end - press.last_end)
-                press.last_end = sample.end
-            press.last_merged = sample.unit is not None
+            press.last_end = max(press.last_end, sample.end)
+            if not sample.ear:
+                if (
+                    press.gap_end is not None
+                    and sample.end > press.gap_end
+                    and not press.next_within
+                    and not press.last_merged
+                ):
+                    press.gaps.append(sample.end - press.gap_end)
+                if press.gap_end is None or sample.end > press.gap_end:
+                    press.gap_end = sample.end
+                press.last_merged = sample.unit is not None
             # A capture can arrive from a second receiver that heard the
             # press begin earlier than the first one did.
             press.start = min(press.start, sample.start)
             press.last_at = max(press.last_at, sample.at)
             press.next_within = sample.next_within
+            press.release_floor = max(press.release_floor, sample.release_floor)
+            press.hold_floor = max(press.hold_floor, sample.hold_floor)
+        press.hear(sample)
         if (
             not press.held
             and not press.stopped
-            and press.last_end - press.start >= press.threshold
+            and press.on_air >= press.threshold
         ):
             press.held = True
             self._emit(trigger_id, BUTTON_EVENT_HELD, self._info(press))
@@ -398,7 +532,7 @@ class HoldTracker:
         """What the event says about the press itself."""
         info: dict[str, Any] = {"receiver": press.receiver}
         if released:
-            info["duration_s"] = round(max(0.0, press.last_end - press.start), 1)
+            info["duration_s"] = round(press.duration, 1)
             info["heard_live"] = press.heard_live
         return info
 

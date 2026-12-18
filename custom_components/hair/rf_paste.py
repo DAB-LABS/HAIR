@@ -423,29 +423,31 @@ def validate(text: str, frequency_hz: int | None = None) -> dict[str, Any]:
         # The pill, live: the family of the
         # frame that will be stored, by the reader the saved row's pill
         # uses, so "Recognized as" while typing and after Save agree.
-        "rf_family": _family_of_stored(frame),
+        "rf_family": _family_of_stored(frame, frequency),
         # Whether it is a rolling code HAIR will never send, so the editor
         # can say so before Save; the check fails open to None.
-        "rf_rolling": rolling_family(frame),
+        "rf_rolling": rolling_family(frame, frequency),
         "sub_text": to_sub(frame, frequency, gap_us),
     }
 
 
-def rolling_family(frame: list[int]) -> str | None:
+def rolling_family(frame: list[int], frequency_hz: int | None = None) -> str | None:
     """The rolling family a stored frame reads as (``rf_family``), or None."""
     from .rf_family import rolling_family as _rolling
 
-    return _rolling(frame)
+    return _rolling(frame, frequency_hz=frequency_hz)
 
 
-def _family_of_stored(frame: list[int]) -> dict[str, Any] | None:
+def _family_of_stored(
+    frame: list[int], frequency_hz: int | None = None
+) -> dict[str, Any] | None:
     """The pill a stored frame gets, or None. A label never costs the
     paste its answer: a decoder failure is logged and gives no pill, as
     it does on a saved row."""
     from .rf_family import family_payload
 
     try:
-        return family_payload(frame)
+        return family_payload(frame, frequency_hz=frequency_hz)
     except Exception:
         _LOGGER.debug("Radio family label failed", exc_info=True)
         return None
@@ -527,7 +529,9 @@ def apply_code(row: Any, result: dict[str, Any]) -> None:
     # is that button.
     from .rf_family import rolling_identity
 
-    rolling = rolling_identity(row.raw_timings)
+    rolling = rolling_identity(
+        row.raw_timings, frequency_hz=getattr(row, "rf_frequency_hz", None)
+    )
     if rolling is not None and hasattr(row, "decoded_fingerprint"):
         row.decoded_fingerprint = rolling.fingerprint
         if hasattr(row, "decode_covers"):

@@ -42,7 +42,8 @@ export interface CandyEvent {
     verdict?: CandyVerdict;
     known_from?: "echo" | "device" | "trigger" | "sniffer" | null;
     known_name?: string | null;
-    stage?: "press" | "frame" | "static" | null;
+    /** ``hold``: a frame from a hold ear, timing only (hold_ear.py). */
+    stage?: "press" | "frame" | "static" | "hold" | null;
     // Radio
     frequency_hz?: number | null;
     frequency_source?: string | null;
@@ -54,6 +55,12 @@ export interface CandyEvent {
     frame_hash?: string | null;
     body_edges?: number | null;
     frame?: number[] | null;
+    /** A paired remote's press: in step, or a channel's first. */
+    paired?: "in_step" | "new_channel" | null;
+    /** A rolling code: no .sub is printed for it. */
+    rolling?: boolean | null;
+    /** A near miss: how late, in seconds, the lone frame's twin came. */
+    after_s?: number | null;
     /** A static summary: captures since that receiver's last summary. */
     count?: number | null;
     since?: number | null;
@@ -199,9 +206,10 @@ export function knownWords(e: CandyEvent): string | null {
     const frame = e.stage === "frame";
     if (e.verdict === "unknown") {
         if (frame) return "frame, waiting";
-        return e.ditto ? null : "new";
+        if (e.ditto) return null;
+        return e.paired ? `new, ${pairedWords(e.paired)}` : "new";
     }
-    if (e.verdict === "static") return staticWords(e.reason);
+    if (e.verdict === "static") return staticWords(e.reason, e.after_s);
     if (e.verdict !== "known") return null;
     let name: string | null = null;
     switch (e.known_from) {
@@ -216,8 +224,14 @@ export function knownWords(e: CandyEvent): string | null {
             // An echo says so in its own words; anything else, nothing.
             return null;
     }
-    if (!name) return null;
-    return frame ? `known: ${name}, frame` : `known: ${name}`;
+    if (!name) return e.paired ? pairedWords(e.paired) : null;
+    const known = frame ? `known: ${name}, frame` : `known: ${name}`;
+    return e.paired ? `${known}, ${pairedWords(e.paired)}` : known;
+}
+
+/** What a paired remote's press was, in the header. */
+export function pairedWords(paired: string): string {
+    return paired === "new_channel" ? "synced, new channel (not fired)" : "synced, in step";
 }
 
 /** A single static capture's header word (owner, 2026-11-12): hiss
@@ -225,13 +239,21 @@ export function knownWords(e: CandyEvent): string | null {
  *  (a short vote, or a lone piece under a remote's length); lone frame
  *  for frames whose burst never agreed; plain static for a reason this
  *  panel does not know. */
-export function staticWords(reason: string | null | undefined): string {
+export function staticWords(reason: string | null | undefined, afterS?: number | null): string {
     switch (reason) {
         case "no_body":
         case "short":
             return "static: hiss";
         case "lone":
             return "static: lone frame";
+        case "paired_replay":
+            return "synced, refused: old code";
+        case "near_miss":
+            return afterS != null
+                ? `static: lone frame, its twin came ${afterS.toFixed(2)} s later`
+                : "static: lone frame, its twin came too late";
+        case "out_of_step":
+            return "synced, out of step";
         default:
             return "static";
     }
@@ -292,6 +314,9 @@ function radioLine(e: CandyEvent): string {
 /** The .sub text the radio editor's copy writes for this code. */
 function subLines(e: CandyEvent): string[] {
     if (!e.frame || !e.frame.length) return [];
+    // A rolling code: a copy would only work where the real receiver
+    // missed the press, so no ready-to-replay file is printed.
+    if (e.rolling) return ["Sub: none (rolling code: a copy would only work where the real receiver missed the press)"];
     return ["Sub:", ...toSub(e.frame, e.frequency_hz ?? null, e.gap_us ?? null).trimEnd().split("\n")];
 }
 
@@ -316,6 +341,7 @@ function headerLine(e: CandyEvent, timeZone?: string): string {
     }
     const parts = [`${time}${GAP}RX${GAP}${who(e.name, e.entity_id)}`];
     if (e.ditto) parts.push("repeat frame (ditto)");
+    if (e.stage === "hold") parts.push("hold timing, not a press");
     const echo = echoLabel(e);
     if (echo) parts.push(echo);
     const known = knownWords(e);
@@ -339,7 +365,7 @@ export function formatBlock(e: CandyEvent, timeZone?: string): string {
         lines.push(rawLine(e.raw));
         return lines.join("\n");
     }
-    if (!e.ditto) {
+    if (!e.ditto && e.stage !== "hold") {
         lines.push(decodeLine(e));
         lines.push(`Pronto: ${e.pronto || "none"}`);
     }

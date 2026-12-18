@@ -1,0 +1,10 @@
+# EV1527: a 20-bit address and four data bits, fixed.
+schema_version: "0.1"
+family: ev1527
+name: EV1527
+aliases: [RT1527, FP1527, HS1527]
+shown: true
+evidence: "RT1527 and EV1527 datasheets; measured on a keyfob"
+reader: pt2262_ev1527
+# The sync: a 1 T mark and a 31 T space.
+gap_units: 31

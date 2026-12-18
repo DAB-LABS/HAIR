@@ -342,7 +342,10 @@ def _rf_family_of(device: IRDevice, command_id: str) -> dict[str, Any] | None:
             if not is_rf(command):
                 return None
             try:
-                return family_payload(command.raw_timings)
+                return family_payload(
+                    command.raw_timings,
+                    frequency_hz=getattr(command, "rf_frequency_hz", None),
+                )
             except Exception:
                 _LOGGER.debug("Radio family label failed", exc_info=True)
                 return None

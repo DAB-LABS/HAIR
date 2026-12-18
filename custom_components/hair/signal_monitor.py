@@ -20,10 +20,11 @@ import contextlib
 import copy
 import logging
 import math
+import re
 import time
 import types
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
@@ -55,6 +56,8 @@ from .const import (
     EVENT_SIGNAL_REMOVED,
     EVENT_SIGNAL_UPDATED,
     HEARD_BY_PRESS_S,
+    HOLD_RADIO_HOLD_MIN_S,
+    HOLD_RADIO_RELEASE_MIN_S,
     LEGACY_ESPHOME_IR_EVENT,
     MAX_DITTO_COUNT,
     MAX_SEND_COUNT,
@@ -91,6 +94,7 @@ from .const import (
 )
 from .entity_names import entity_display_name
 from .event_parser import EventParser
+from .hold_ear import HoldEarSuggester, hold_main
 from .hold_tracker import Sample, sample_from_timings
 from .identity import (
     SignalIdentity,
@@ -109,6 +113,7 @@ from .models import (
     is_rf,
     upgrade_rf_fields,
 )
+from .pin_echo import current_no_claim_on, may_claim
 from .press_cues import PressCue, PressCueTracker
 from .pronto_validator import normalized_pronto, validate_pronto
 from .protocol_decode import (
@@ -124,6 +129,10 @@ _LOGGER = logging.getLogger(__name__)
 # How long after the last press that filled a radio row its save waits,
 # so a burst of presses is one write (radio trigger fix).
 RADIO_FILL_SAVE_DELAY_S = 2.0
+# How many rolling remotes the per-remote memory keeps (who heard each
+# one last, its latest press's receivers, its last new press); the
+# oldest goes first.
+ROLLING_REMOTES_KEPT = 256
 
 
 def _rf_modulation(signal: Any) -> str:
@@ -237,10 +246,34 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
     wins every match, so each press of one button is the same code
     although part of the frame changes on every press.
     """
-    from .rf_family import rolling_identity
+    from .rf_family import fixed_identity, read_by_a_family, rolling_identity
+    from .rf_format import format_key
 
     analysis = parsed.rf
-    rolling = rolling_identity(parsed.raw_timings)
+    # The frequency it was heard on, where known: a family may be read
+    # only near its own (``rf_family.family_of``).
+    heard_hz = getattr(parsed, "rf_frequency_hz", None)
+    rolling = rolling_identity(parsed.raw_timings, frequency_hz=heard_hz)
+    # A fixed code whose family's map gives it an identity (a card per
+    # remote, a row per button). It is no rolling code: nothing that
+    # judges or refuses a rolling press sees it.
+    fixed = None if rolling else fixed_identity(parsed.raw_timings, frequency_hz=heard_hz)
+    # The card a frame nobody has filed goes on. A rolling remote's is
+    # its remote. A frame a reader reads, and the address-first kind
+    # (whose key ends in its address), keep the key their shape gives.
+    # Any other frame is keyed by what kind of code it is, where that
+    # can be told, so a code whose pulse count follows its data is one
+    # card and not one per count.
+    if rolling:
+        card = rolling.device_key
+    elif fixed:
+        card = fixed.device_key
+    elif analysis.device_key.count(":") > 3 or read_by_a_family(
+        parsed.raw_timings, frequency_hz=heard_hz
+    ):
+        card = analysis.device_key
+    else:
+        card = format_key(parsed.raw_timings) or analysis.device_key
     return NormalizedSignal(
         protocol=parsed.protocol,
         code=None,
@@ -248,18 +281,34 @@ def _normalize_rf(parsed: Any) -> NormalizedSignal:
         frequency=getattr(parsed, "frequency", DEFAULT_CARRIER_FREQUENCY),
         sig_fp=analysis.fingerprint,
         device_address=None,
-        dev_fp=rolling.device_key if rolling else analysis.device_key,
+        dev_fp=card,
         byte_hash=analysis.frame_hash,
         decoded_protocol=None,
         decoded_address=None,
         decoded_command=None,
-        decoded_fingerprint=rolling.fingerprint if rolling else None,
+        decoded_fingerprint=(rolling or fixed).fingerprint if (rolling or fixed) else None,
         decoded_extras=None,
         norm_fp=None,
         decode_covers=True if rolling else None,
         rf=analysis,
-        rf_frequency_hz=getattr(parsed, "rf_frequency_hz", None),
+        rf_frequency_hz=heard_hz,
     )
+
+
+def unread_kind(frame: list[int] | None, frequency_hz: int | None = None) -> str | None:
+    """The card key a stored radio frame would get now when it is a code
+    no reader reads (``DEV:RF:fmt:...``), else whatever key it gets, or
+    None when it has no body. The same rule ``_normalize_rf`` files a
+    new code by, with the row's own frequency."""
+    from .rf_frames import identity_of_frame
+
+    analysis = identity_of_frame(list(frame or []))
+    if analysis is None:
+        return None
+    return _normalize_rf(types.SimpleNamespace(
+        protocol=RF_PROTOCOL, raw_timings=list(frame or []), rf=analysis,
+        rf_frequency_hz=frequency_hz,
+    )).dev_fp
 
 
 def normalize(parsed: Any) -> NormalizedSignal:
@@ -621,6 +670,22 @@ def _mint_plucked_signal(
     )
 
 
+_REMOTE_LABEL = re.compile(r"Remote (\d+)")
+
+
+def next_remote_label(devices: Iterable[Any]) -> str:
+    """The name of a new Sniffer card: "Remote N", one more than the
+    highest "Remote N" in use. Counting cards instead would hand out a
+    number a card still shows once another card is removed. Names people
+    typed don't count."""
+    highest = 0
+    for device in devices:
+        match = _REMOTE_LABEL.fullmatch(getattr(device, "label", None) or "")
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"Remote {highest + 1}"
+
+
 class SignalMonitor:
     """Core always-on IR signal listener.
 
@@ -683,6 +748,9 @@ class SignalMonitor:
         from .rf_window import RfAlwaysOn
 
         self.rf_always_on = RfAlwaysOn(hass)
+        # Hold ears (hold_ear.py): notices a receiver that looks like
+        # one, so its Sniffer pill can offer the pairing.
+        self.hold_suggester = HoldEarSuggester(hass)
         self._rf_bursts: dict[str, Any] = {}
         # --- The Mirror (v0.6.6): send expectations + emitter beacons ---
         # Expectations for HAIR's OWN sends: full identity known.
@@ -727,6 +795,10 @@ class SignalMonitor:
         # (monotonic), so captures of one press by several receivers
         # gather into one ``last_heard_by`` (the Mirror's heard rows).
         self._heard_by_stamped: dict[str, float] = {}
+        # Each row's latest counted press: when it began and the
+        # receivers that heard it, so another receiver's copy of it adds
+        # no hit (``_new_press``). Memory only.
+        self._row_press: dict[str, tuple[float, set[str]]] = {}
         # Rolling-code presses already heard, in memory only (rf_replay).
         from .rf_replay import RollingReplay
 
@@ -734,6 +806,27 @@ class SignalMonitor:
         # When each radio code was last recognized on each receiver, for
         # the receiver callback's answer to a press's later frames.
         self._rf_recognized_at: dict[tuple[str, str], float] = {}
+        # The rolling remotes a user paired, with their stored counters
+        # (rf_pairing). Loaded in async_start; a paired remote's presses
+        # are judged there, every other remote's by _rf_replay.
+        from .rf_pairing import RollingPairs
+
+        self.rolling_pairs = RollingPairs(hass)
+        self._rolling_pairs_loaded = False
+        # The receiver that last heard each rolling remote, for the Learn
+        # picker on a Remote's settings. Memory only.
+        self._rolling_heard_by: dict[tuple[str, str], str] = {}
+        # The receivers that heard each rolling remote's latest press. The
+        # replay check is shared, so another receiver's copy of that press
+        # reads as HELD; it still counts as heard there. Memory only.
+        self._rolling_press_heard: dict[tuple[str, str], set[str]] = {}
+        # Each rolling remote's last new press, per channel: its counter
+        # and when, so pairing from its card can take that press as the
+        # first of two (``rolling_seeds``). Memory only, never logged.
+        self._rolling_last_new: dict[tuple[str, str], tuple[int, float]] = {}
+        # When each receiver last voted a burst, on the monotonic clock
+        # (``_rf_quiet``). Memory only.
+        self._rf_last_vote: dict[str, float] = {}
         # Security+ 1.0's two half-words, put back together per receiver
         # when they arrive as separate bursts (``rf_secplus``).
         from .rf_secplus import HalfHolder
@@ -860,6 +953,9 @@ class SignalMonitor:
         """
         if not self._signal_store.loaded:
             await self._signal_store.async_load()
+        if not self._rolling_pairs_loaded:
+            await self.rolling_pairs.async_load()
+            self._rolling_pairs_loaded = True
 
         # The Mirror (v0.6.6): every platform send flips its emitter's
         # state to the send timestamp (core's @final bookkeeping), so a
@@ -1229,6 +1325,8 @@ class SignalMonitor:
             fill_save.cancel()
             self._radio_fill_save = None
             await self._hair_store.async_save()
+        # A paired remote's counter still waiting for its delayed save.
+        await self.rolling_pairs.async_flush()
         for entity_id in list(self._receiver_subs):
             self._release_receiver(entity_id)
         if self._receiver_watch_unsub is not None:
@@ -1377,6 +1475,9 @@ class SignalMonitor:
             "heard_future": heard_future,
             "claim_budget": max(1, math.ceil(plan.air_s / RF_BURST_HOLD_S)),
             "claims_left": {},
+            # A pin's relay with Ignore echoes unchecked (GH #378): the
+            # receivers this ticket may not claim on. None: any.
+            "no_claim_on": current_no_claim_on(),
             "garble_left": {},
             "emitters": emitter_ids,
             "armed_at": None,
@@ -1669,6 +1770,14 @@ class SignalMonitor:
             # the Mirror's heard_by stays complete.
             "claim_budget": claim_budget,
             "claims_left": {},
+            # IGNORE ECHOES UNCHECKED (GH #378). A pin's relay sent with
+            # its box unchecked carries its remote's receivers (or every
+            # receiver, for a remote with no scope), and this ticket is
+            # never claimed on them, by budget, guard or garble: the
+            # user says they cannot hear the emitter, so what they hear
+            # of this identity is the handset pressed again. None, for
+            # every other send: any receiver may claim, as before.
+            "no_claim_on": current_no_claim_on(),
             # The garbled-echo swallow's own per-receiver allowance,
             # the same size as the clean budget and spent separately.
             "garble_left": {},
@@ -1892,6 +2001,11 @@ class SignalMonitor:
             # from spending the echo's ticket.
             if exp.get("armed_at") is None:
                 continue
+            # Not on a receiver its pin said cannot hear the emitter
+            # (GH #378). Before the identity test, so neither the budget
+            # nor the guard below ever sees this ticket for it.
+            if not may_claim(exp.get("no_claim_on"), receiver_entity_id):
+                continue
             # A ticket claims only captures of its own medium. For radio
             # the identity below reduces to the exact fingerprint: radio
             # has no decoded or receiver-tolerant tier and its tickets
@@ -2053,6 +2167,12 @@ class SignalMonitor:
                     # either (Track 3a): the same reasoning as the
                     # clean-claim loop above.
                     if exp.get("armed_at") is None:
+                        continue
+                    # Nor on a receiver its pin said cannot hear the
+                    # emitter (GH #378).
+                    if not may_claim(
+                        exp.get("no_claim_on"), receiver_entity_id
+                    ):
                         continue
                     # ITS OWN ALLOWANCE, not the clean budget (QA on
                     # VM999, 2026-09-12). A garbled echo and a clean one
@@ -2509,7 +2629,11 @@ class SignalMonitor:
         # triggers can match and the payload carries receiver + area
         # (v0.5.7).
         fired: list[str] = []
-        if self._trigger_manager is not None:
+        if self._trigger_manager is not None and getattr(
+            parsed, "rf_baseline", False
+        ) is not True:
+            # Not a paired remote's new channel at its first press: that
+            # one is filed as the channel's baseline and fires nothing.
             fired = self._trigger_manager.on_signal_captured(
                 sig_fp, parsed.protocol, parsed.code, dev_fp,
                 receiver_entity_id, byte_hash, decoded_fingerprint,
@@ -2570,6 +2694,22 @@ class SignalMonitor:
             # event payload, the ditto anchor. Point them at the group
             # this capture is actually going to.
             dev_fp = filed_device.fingerprint
+        elif n.rf is not None and dev_fp:
+            # A new code of a kind HAIR already has a card for joins that
+            # card, though its unit reads a little off the card's (a
+            # dismissed card too, so a dismissed kind stays dismissed).
+            # With no card of its kind yet, it joins the one radio card
+            # whose codes are of its kind: a remote filed by pulse count
+            # before cards were keyed by kind keeps one card.
+            from .rf_format import PREFIX, nearest_card
+
+            if dev_fp.startswith(PREFIX):
+                cards = self._signal_store.card_keys()
+                dev_fp = nearest_card(dev_fp, cards)
+                if dev_fp not in cards:
+                    dev_fp = (
+                        self._signal_store.card_of_kind(dev_fp, unread_kind) or dev_fp
+                    )
 
         # Step 3.6: the software Listen window (always-on radio
         # receivers). The trigger check above has already run, so a
@@ -2596,6 +2736,7 @@ class SignalMonitor:
             software
             and filed is None
             and not self.rf_always_on.window_open(receiver_entity_id or "")
+            and not self._rolling_card_kept(decoded_fingerprint, dev_fp)
         ):
             self.rf_always_on.count(receiver_entity_id, "new_window_closed")
             return
@@ -2619,10 +2760,13 @@ class SignalMonitor:
                 self._note_heard(receiver_entity_id)
                 stamp = datetime.now(UTC).isoformat()
                 async with self._lock:
-                    filed_signal.hit_count += 1
+                    new_press = self._new_press(filed_signal, receiver_entity_id)
+                    if new_press:
+                        filed_signal.hit_count += 1
                     filed_signal.last_seen = stamp
                     self._stamp_heard_by(filed_signal, receiver_entity_id)
-                    filed_device.hit_count += 1
+                    if new_press:
+                        filed_device.hit_count += 1
                     filed_device.last_seen = stamp
                 self._signal_store.schedule_save()
             if self._check_dismiss_push_rate(dev_fp):
@@ -2656,12 +2800,11 @@ class SignalMonitor:
             if device is None:
                 device = self._signal_store.get_device_by_fingerprint(dev_fp)
             if device is None:
-                next_num = len(self._signal_store.get_all_devices()) + 1
                 device = UnknownDevice(
                     fingerprint=dev_fp,
                     protocol=parsed.protocol,
                     device_address=device_address,
-                    label=f"Remote {next_num}",
+                    label=next_remote_label(self._signal_store.get_all_devices()),
                     first_seen=now_iso,
                     last_seen=now_iso,
                     hit_count=0,
@@ -2710,10 +2853,13 @@ class SignalMonitor:
                 upgrade_rf_fields(signal, parsed)
             self._signal_store.index_signal(device, signal)
 
-            signal.hit_count += 1
+            new_press = self._new_press(signal, receiver_entity_id)
+            if new_press:
+                signal.hit_count += 1
             signal.last_seen = now_iso
             self._stamp_heard_by(signal, receiver_entity_id)
-            device.hit_count += 1
+            if new_press:
+                device.hit_count += 1
             device.last_seen = now_iso
 
             # Evict if over buffer.
@@ -2783,9 +2929,11 @@ class SignalMonitor:
             from .rf_family import family_payload, rolling_family
 
             # Guarded inside, as at the send path (rolling-code guard).
-            summary["rf_rolling"] = rolling_family(signal.raw_timings)
+            # Read with the row's own frequency (``rf_family.family_of``).
+            heard_hz = signal.rf_frequency_hz
+            summary["rf_rolling"] = rolling_family(signal.raw_timings, frequency_hz=heard_hz)
             try:
-                summary["rf_family"] = family_payload(signal.raw_timings)
+                summary["rf_family"] = family_payload(signal.raw_timings, frequency_hz=heard_hz)
             except Exception:
                 _LOGGER.debug("Radio family label failed", exc_info=True)
                 summary["rf_family"] = None
@@ -2857,6 +3005,92 @@ class SignalMonitor:
         return {"heard": dict(self._last_heard_at), "sent": dict(self._last_sent_at)}
 
     # -----------------------------------------------------------------
+    # Hold ears (hold_ear.py)
+    # -----------------------------------------------------------------
+
+    def _hold_ear_capture(
+        self, signal: Any, receiver_entity_id: str | None, arrived_at: float
+    ) -> bool:
+        """True when the capture came from a paired hold ear, which is
+        then done with: the Candy Drawer prints it, and its timing goes to
+        the Button entities (``_hold_ear_feed``). Nothing else reads it.
+
+        Any other infrared capture is offered to the suggester, which
+        only watches. Neither may ever stop a capture: an error here
+        means "not a hold ear".
+        """
+        if not receiver_entity_id:
+            return False
+        try:
+            main = hold_main(self._hass, receiver_entity_id)
+        except Exception:
+            _LOGGER.debug("Hold ear lookup failed", exc_info=True)
+            main = None
+        timings = getattr(signal, "timings", None)
+        if main is None:
+            with contextlib.suppress(Exception):
+                self.hold_suggester.observe(receiver_entity_id, timings)
+            return False
+        if self._candy:
+            with _candy_guard("hold"):
+                modulation = getattr(signal, "modulation", None)
+                self._candy_emit(candy_feed.hold_event(
+                    ts=arrived_at,
+                    entity_id=receiver_entity_id,
+                    name=self._candy_name(receiver_entity_id),
+                    raw=EventParser.timings_to_raw(timings),
+                    carrier_hz=int(modulation) if modulation else None,
+                ))
+        self._hold_ear_feed(signal, receiver_entity_id, main, arrived_at)
+        return True
+
+    def _hold_ear_feed(
+        self, signal: Any, ear: str, main: str, arrived_at: float
+    ) -> None:
+        """A hold ear's frame, to the Button entities' press tracker only.
+
+        Decoded read only and matched by identity under its main
+        receiver (trigger_manager.on_hold_ear_frame); a ditto continues
+        its own last frame's press. A frame that is HAIR's own send asks
+        the echo claim read only (``_echo_recognized``), so the main
+        receiver's claim is never spent here, and continues nothing.
+        Never raises: the capture is already done with.
+        """
+        manager = self._trigger_manager
+        if manager is None:
+            return
+        try:
+            at = self._hold_now(arrived_at)
+            if EventParser.is_native_repeat(signal):
+                manager.on_hold_ear_ditto(
+                    ear, main,
+                    sample_from_timings(EventParser.timings_to_raw(signal.timings), at),
+                )
+                return
+            parsed = EventParser.parse_received_signal(signal)
+            if parsed is None:
+                return
+            n = normalize(parsed)
+            if self._echo_recognized(n, ear, main=main):
+                manager.hold_ear_echo(ear)
+                return
+            raw = n.raw_timings or parsed.raw_timings
+            if not raw:
+                return
+            manager.on_hold_ear_frame(
+                ear, main, n.sig_fp,
+                protocol=n.protocol,
+                code=n.code,
+                byte_hash=n.byte_hash,
+                decoded_fingerprint=n.decoded_fingerprint,
+                norm_fp=n.norm_fp,
+                decode_covers=n.decode_covers,
+                sample=sample_from_timings(list(raw), at),
+            )
+        except Exception:
+            _LOGGER.debug("No hold timing for a hold ear's frame", exc_info=True)
+
+    # -----------------------------------------------------------------
     # Native receiver callback (HA 2026.6+)
     # -----------------------------------------------------------------
 
@@ -2925,7 +3159,11 @@ class SignalMonitor:
         return False
 
     def _echo_recognized(
-        self, n: NormalizedSignal, receiver_entity_id: str | None
+        self,
+        n: NormalizedSignal,
+        receiver_entity_id: str | None,
+        *,
+        main: str | None = None,
     ) -> bool:
         """Would ``_match_echo`` claim this capture as HAIR's own send?
 
@@ -2937,10 +3175,18 @@ class SignalMonitor:
         heard-by, no Mirror row. Another integration's send window is not
         HAIR's code and does not count, and neither does the garbled-echo
         swallow: a mangled capture answers by the other look-ups.
+
+        ``main``, for a hold ear's frame: the receiver the ear hears for.
+        A pin's no-claim list (GH #378) names receivers, never their
+        ears, so an ear answers as its receiver would.
         """
         now = monotonic()
         for exp in self._echo_expectations:
             if now > exp["expires"] or exp.get("armed_at") is None:
+                continue
+            if not may_claim(
+                exp.get("no_claim_on"), main or receiver_entity_id
+            ):
                 continue
             if (exp.get("medium") or "ir") != n.medium:
                 continue
@@ -3041,8 +3287,15 @@ class SignalMonitor:
         already answered. Every capture still goes down the pipeline,
         recognized or not.
         """
-        rid_key = receiver_entity_id or "__legacy__"
         arrived_at = time.time()
+        # A paired hold ear says only how long a button stays down. Its
+        # captures leave here, before anything else reads them: no ditto
+        # anchor, no echo claim, no Sniffer row, no fire, no code. Only
+        # their timing goes on, to the Button entities.
+        # It answers False: none of what HAIR answers for is in it.
+        if self._hold_ear_capture(signal, receiver_entity_id, arrived_at):
+            return False
+        rid_key = receiver_entity_id or "__legacy__"
         # NEC ditto (short repeat frame): attribute it to the most recent main
         # frame on the SAME receiver instead of dropping it (v0.5.5/0.5.7).
         if EventParser.is_native_repeat(signal):
@@ -3135,11 +3388,141 @@ class SignalMonitor:
                 on_lone=lambda fp, rid=receiver_entity_id: (
                     self._rf_burst_lone(rid, fp)
                 ),
+                on_more=lambda fp, opened, last, rid=receiver_entity_id: (
+                    self._rf_burst_more(rid, fp, opened, last)
+                ),
+                on_going_on=lambda fp, opened, last, analysis, rid=receiver_entity_id: (
+                    self._rf_burst_going_on(rid, fp, opened, last, analysis)
+                ),
+                on_near_miss=lambda fp, gap, rid=receiver_entity_id: (
+                    self._rf_near_miss(rid, fp, gap)
+                ),
+                patience=lambda frame, rid=receiver_entity_id: self._rf_patience(frame, rid),
                 call_at=loop.call_at,
                 now=loop.time,
             )
             self._rf_bursts[receiver_entity_id] = assembler
         return assembler
+
+    def _rf_patience(
+        self, frame: Any, receiver_entity_id: str | None = None
+    ) -> float | tuple[float, bool]:
+        """How long a burst holding this one frame waits for its twin:
+        ``RF_LONE_WAIT_S`` for a frame worth it, the burst silence
+        otherwise. Worth it:
+
+        - a frame a family reader knows (a whole frame, or one Security+
+          1.0 half), always;
+        - a frame no reader knows that looks like a deliberate code
+          (``rf_frames.looks_deliberate``), only while the receiver has
+          voted nothing for ``RF_LONE_WAIT_S``, and strictly: its wait
+          ends if a press votes meanwhile. During and just after a press,
+          a lone frame like that is a damaged copy of it, and waiting
+          would pair two damaged copies into a second press.
+
+        Read only; anything that raises keeps the silence."""
+        from .const import RF_LONE_WAIT_S
+        from .rf_family import family_of
+        from .rf_frames import capture_of_piece, looks_deliberate
+        from .rf_secplus import read_half
+
+        try:
+            piece, parts = frame
+            edges = capture_of_piece(piece, parts).frame
+            if family_of(edges) is not None or read_half(edges) is not None:
+                return RF_LONE_WAIT_S
+            if looks_deliberate(parts) and self._rf_quiet(receiver_entity_id):
+                # Strict: it stops waiting if a press votes meanwhile.
+                return (RF_LONE_WAIT_S, True)
+        except Exception:
+            _LOGGER.debug("No patience for this frame", exc_info=True)
+        return RF_BURST_SILENCE_S
+
+    def _rf_quiet(self, receiver_entity_id: str | None) -> bool:
+        """No press voted on this receiver for ``RF_LONE_WAIT_S``."""
+        from .const import RF_LONE_WAIT_S
+
+        last = self._rf_last_vote.get(receiver_entity_id or "")
+        return last is None or time.monotonic() - last > RF_LONE_WAIT_S
+
+    def _rf_burst_more(self, rid: str, fingerprint: str, opened_at: float, last_at: float) -> None:
+        """Another frame of a press that already voted: it prints, and the
+        Button entities hear the press is still on the air. Nothing else:
+        the press was filed and fired at its vote."""
+        if self._candy:
+            with _candy_guard("held frames"):
+                self._candy_release(
+                    rid, fingerprint, voted=True, reason=candy_feed.STATIC_LONE
+                )
+        if self._trigger_manager is None:
+            return
+        try:
+            from .hold_tracker import Sample
+
+            self._trigger_manager.on_more(
+                rid,
+                Sample(
+                    start=opened_at, end=last_at, at=self._hold_now(None),
+                    release_floor=HOLD_RADIO_RELEASE_MIN_S,
+                    hold_floor=HOLD_RADIO_HOLD_MIN_S,
+                ),
+            )
+        except Exception:
+            _LOGGER.debug("No hold timing for this frame", exc_info=True)
+
+    def _rf_burst_going_on(
+        self, rid: str, fingerprint: str, opened_at: float, last_at: float,
+        analysis: Any,
+    ) -> None:
+        """A burst that is a held key's press going on (the hold cap cut
+        the burst before it with the key still down): more of that press.
+        It prints and continues the Button entities' hold as any later
+        frame does; it fires nothing, files nothing and counts no hit.
+
+        The receiver is still hearing a press, and a rolling remote's
+        held-press memory is kept fresh as each burst of the hold kept it
+        before, so a hold that loses a moment of air later on is still
+        heard as held."""
+        self._rf_last_vote[rid] = time.monotonic()
+        try:
+            self._rf_keep_held(analysis)
+        except Exception:
+            _LOGGER.debug("No held-press memory for this burst", exc_info=True)
+        self._rf_burst_more(rid, fingerprint, opened_at, last_at)
+
+    def _rf_keep_held(self, analysis: Any) -> None:
+        """Refresh a rolling remote's held press, only where the check
+        already says held: nothing here can accept or move a counter."""
+        from .rf_family import rolling_identity
+        from .rf_replay import HELD
+
+        rolling = rolling_identity(analysis.frame)
+        if rolling is None:
+            return
+        now = time.monotonic()
+        now_iso = datetime.now(UTC).isoformat()
+        verdict = self.rolling_pairs.check(rolling, now, now_iso, record=False)
+        if verdict is not None:
+            if verdict == HELD:
+                self.rolling_pairs.check(rolling, now, now_iso)
+            return
+        if self._rf_replay.check(rolling, now, record=False) == HELD:
+            self._rf_replay.check(rolling, now)
+
+    def _rf_near_miss(self, rid: str, fingerprint: str, gap: float) -> None:
+        """A lone frame's fingerprint came back too late to vote: counted
+        on the receiver and printed, so a remote too slow for the burst
+        rule is seen by name. Not while a press is going on: a damaged
+        copy of it coming back is no slow remote."""
+        if not self._rf_quiet(rid):
+            return
+        self.rf_always_on.count(rid, "near_miss")
+        if self._candy:
+            with _candy_guard("near miss"):
+                self._candy_static_hit(
+                    rid, None, candy_feed.STATIC_NEAR_MISS, after_s=round(gap, 3),
+                    count=False,
+                )
 
     def _secplus_half_dropped(self, receiver_entity_id: str, _analysis: Any) -> None:
         """A Security+ half whose other half never came: a lone frame."""
@@ -3176,6 +3559,7 @@ class SignalMonitor:
                 self._candy_release(
                     rid, fingerprint, voted=not short, reason=candy_feed.STATIC_SHORT
                 )
+        self._rf_last_vote[rid] = time.monotonic()
         self._emit_rf(
             analysis, signal, rid, frames=frames,
             hold_span=self._rf_burst_span(rid, analysis),
@@ -3215,7 +3599,12 @@ class SignalMonitor:
         return self._hair_window_open(receiver_entity_id)
 
     def _rf_answer(
-        self, analysis: Any, receiver_entity_id: str, *, frames: int | None = None
+        self,
+        analysis: Any,
+        receiver_entity_id: str,
+        *,
+        frames: int | None = None,
+        signal: Any = None,
     ) -> bool:
         """Is this press, or this one frame of it, meant for HAIR?
 
@@ -3227,13 +3616,16 @@ class SignalMonitor:
         - a press whose identity HAIR knows (``recognizes`` without its
           window rule: the echo of HAIR's own send, a trigger in scope, a
           Device's command);
+        - a press of a rolling remote the user paired, in step with its
+          stored counter (``rf_pairing``), trigger or not;
         - a frame with at least ``RF_UNREAD_MIN_EDGES`` body edges while
           a window HAIR opened is open on that receiver
           (``_rf_window_open``), because the user asked HAIR to listen.
           That bar is the whole noise rule inside a window: noise that
           long answers True there, as an unread code does.
 
-        False for a rolling code heard before (a recording), a code only
+        False for a rolling code heard before (a recording), a paired
+        remote's press behind its counter or out of step, a code only
         the Sniffer knows, a shorter frame or a new code with no HAIR
         window open, and noise outside a window.
 
@@ -3253,18 +3645,31 @@ class SignalMonitor:
         Anything that raises answers False.
         """
         from .rf_family import rolling_identity
+        from .rf_pairing import BASELINE, OUT_OF_STEP
         from .rf_replay import REPLAY
 
         try:
             if frames is not None and frames < RF_MIN_FRAMES:
                 return False
             now = time.monotonic()
-            rolling = rolling_identity(analysis.frame)
-            if rolling is not None and self._rf_replay.check(
-                rolling, now, record=False
-            ) == REPLAY:
-                return False
-            if (
+            heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
+            rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
+            paired = None
+            if rolling is not None:
+                # The press's own checks, asked so that they remember
+                # nothing: a paired remote against its stored counter,
+                # any other remote against what HAIR heard before.
+                verdict = self.rolling_pairs.check(rolling, now, "", record=False)
+                if verdict is None:
+                    verdict = self._rf_replay.check(rolling, now, record=False)
+                if verdict in (REPLAY, OUT_OF_STEP, BASELINE):
+                    # A new channel's first press is filed, never fired.
+                    return False
+                paired = self.rolling_pairs.get(rolling.family, rolling.remote)
+            if paired is not None:
+                # A remote the user paired with HAIR, pressed in step.
+                recognized = True
+            elif (
                 analysis.body_edges >= RF_UNREAD_MIN_EDGES
                 and self._rf_window_open(receiver_entity_id)
             ):
@@ -3272,6 +3677,7 @@ class SignalMonitor:
             else:
                 n = _normalize_rf(types.SimpleNamespace(
                     protocol=RF_PROTOCOL, raw_timings=list(analysis.frame), rf=analysis,
+                    rf_frequency_hz=heard_hz,
                 ))
                 # The infrared callback's read-only identity look-ups,
                 # without its window rule: an echo of HAIR's own send, a
@@ -3293,8 +3699,25 @@ class SignalMonitor:
             )
             return False
 
+    def _rf_heard_hz(self, receiver_entity_id: str, signal: Any) -> int | None:
+        """The frequency a radio capture was heard on, as a press filed
+        from it would get (``rf_receive.frequency_of``), or None when it
+        can't be told. Read only; anything that raises gives None."""
+        from .rf_receive import frequency_of
+
+        try:
+            return frequency_of(self._hass, receiver_entity_id, signal)[0]
+        except Exception:
+            _LOGGER.debug("No frequency for a radio capture", exc_info=True)
+            return None
+
     def _rf_frame_answer(
-        self, piece: Any, parts: Any, receiver_entity_id: str, frames: int
+        self,
+        piece: Any,
+        parts: Any,
+        receiver_entity_id: str,
+        frames: int,
+        signal: Any = None,
     ) -> bool:
         """``_rf_answer`` for one frame held for a burst, read as a press
         of its own. Guarded: a frame that cannot be read answers False and
@@ -3303,7 +3726,8 @@ class SignalMonitor:
 
         try:
             return self._rf_answer(
-                capture_of_piece(piece, parts), receiver_entity_id, frames=frames
+                capture_of_piece(piece, parts), receiver_entity_id, frames=frames,
+                signal=signal,
             )
         except Exception:
             _LOGGER.debug(
@@ -3390,7 +3814,7 @@ class SignalMonitor:
             # window (a one-frame-per-capture receiver) cancels it.
             self.rf_always_on.note_unread(receiver_entity_id, readable=False)
         if analysis is not None:
-            answer = self._rf_answer(analysis, receiver_entity_id)
+            answer = self._rf_answer(analysis, receiver_entity_id, signal=signal)
             try:
                 self._emit_rf(
                     analysis, signal, receiver_entity_id,
@@ -3405,17 +3829,25 @@ class SignalMonitor:
             assembler = self._rf_assembler(receiver_entity_id)
             if self._candy:
                 # The drawer's token for this capture: [frames held,
-                # printed, any held piece long enough to be a remote's].
-                capture: list[Any] = [0, False, False]
+                # printed, any held piece long enough to be a remote's,
+                # counted as static].
+                capture: list[Any] = [0, False, False, False]
                 for piece, parts in bodied:
-                    # Add first: ``add`` can end an earlier burst of the
-                    # same key whose deadline passed before its timer ran,
-                    # and that burst must release only its own frames.
-                    assembler.add(frame_fingerprint(parts), (piece, parts), signal)
-                    with _candy_guard("radio frame"):
-                        self._candy_rf_frame(
-                            receiver_entity_id, piece, parts, signal, timings, capture
-                        )
+                    # Held from inside ``add``: after an earlier burst of
+                    # the same key whose deadline passed has ended (it
+                    # releases only its own frames), before this frame
+                    # can vote or continue a voted press.
+                    def _hold(piece=piece, parts=parts) -> None:
+                        with _candy_guard("radio frame"):
+                            self._candy_rf_frame(
+                                receiver_entity_id, piece, parts, signal,
+                                timings, capture,
+                            )
+
+                    assembler.add(
+                        frame_fingerprint(parts), (piece, parts), signal,
+                        on_join=_hold,
+                    )
             else:
                 for piece, parts in bodied:
                     assembler.add(frame_fingerprint(parts), (piece, parts), signal)
@@ -3424,7 +3856,7 @@ class SignalMonitor:
             answer = any(
                 self._rf_frame_answer(
                     piece, parts, receiver_entity_id,
-                    assembler.frames_of(frame_fingerprint(parts)),
+                    assembler.frames_of(frame_fingerprint(parts)), signal,
                 )
                 for piece, parts in bodied
             )
@@ -3449,8 +3881,9 @@ class SignalMonitor:
         never existed as one capture). Only the Candy Drawer reads them.
         """
         from .rf_family import fits_two_shapes, rolling_identity
+        from .rf_pairing import BASELINE, OUT_OF_STEP
         from .rf_receive import frequency_of
-        from .rf_replay import HELD, REPLAY
+        from .rf_replay import HELD, NEW, REPLAY
 
         word, held_with, passthrough = self._secplus_halves.offer(
             receiver_entity_id, analysis, (signal, frames, raw), time.monotonic()
@@ -3461,6 +3894,7 @@ class SignalMonitor:
                 return
             analysis = word
             signal, frames, raw = held_with
+        heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
         if analysis.body_edges >= RF_MIN_BODY_EDGES and self._rf_listening(
             receiver_entity_id
         ):
@@ -3468,16 +3902,69 @@ class SignalMonitor:
             # read" line for it.
             self.rf_always_on.note_unread(
                 receiver_entity_id, readable=True,
-                ambiguous=fits_two_shapes(analysis.frame),
+                ambiguous=fits_two_shapes(analysis.frame, frequency_hz=heard_hz),
             )
-        rolling = rolling_identity(analysis.frame)
-        verdict = (
-            self._rf_replay.check(rolling, time.monotonic())
-            if rolling is not None else None
-        )
+        rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
+        verdict = None
+        paired = None
+        if rolling is not None:
+            # A paired remote is judged against its stored counter; any
+            # other remote by today's in-memory check.
+            verdict = self.rolling_pairs.check(
+                rolling, time.monotonic(), datetime.now(UTC).isoformat()
+            )
+            if verdict is not None:
+                paired = self.rolling_pairs.get(rolling.family, rolling.remote)
+            else:
+                verdict = self._rf_replay.check(rolling, time.monotonic())
         if verdict == HELD:
-            # More of a press just heard: the button is held down.
+            # More of a press just heard: the button is held down, or
+            # another receiver heard the same press. The press is filed and
+            # fired once; a receiver that hadn't heard it yet is stamped as
+            # hearing it too.
+            heard = self._rolling_press_heard.setdefault(
+                (rolling.family, rolling.remote), set()
+            )
+            if receiver_entity_id and receiver_entity_id not in heard:
+                heard.add(receiver_entity_id)
+                self._hass.async_create_task(
+                    self._rolling_also_heard(rolling.fingerprint, receiver_entity_id)
+                )
             return
+        if rolling is not None:
+            key = (rolling.family, rolling.remote)
+            if verdict in (NEW, BASELINE):
+                self._rolling_press_heard[key] = {receiver_entity_id}
+                if len(self._rolling_press_heard) > ROLLING_REMOTES_KEPT:
+                    self._rolling_press_heard.pop(next(iter(self._rolling_press_heard)))
+                if rolling.rolling is not None:
+                    self._rolling_last_new[key] = (int(rolling.rolling), time.monotonic())
+                    if len(self._rolling_last_new) > ROLLING_REMOTES_KEPT:
+                        self._rolling_last_new.pop(next(iter(self._rolling_last_new)))
+            # Last heard goes last, so a remote named by its address finds
+            # its latest channel (``rolling_heard_by``).
+            self._rolling_heard_by.pop(key, None)
+            self._rolling_heard_by[key] = receiver_entity_id
+            if len(self._rolling_heard_by) > ROLLING_REMOTES_KEPT:
+                self._rolling_heard_by.pop(next(iter(self._rolling_heard_by)))
+        if verdict == OUT_OF_STEP:
+            # A paired remote far ahead of its counter: nothing fires
+            # until its next press. No values are logged.
+            _LOGGER.warning(
+                "Radio press from paired remote %s ignored: it is out of "
+                "step; its next press brings it back", paired.name,
+            )
+            if self._candy:
+                with _candy_guard("static"):
+                    self._candy_static_hit(
+                        receiver_entity_id, None, candy_feed.STATIC_OUT_OF_STEP
+                    )
+            return
+        if verdict == REPLAY and paired is not None:
+            _LOGGER.warning(
+                "Radio press from paired remote %s refused: an old code, "
+                "played back", paired.name,
+            )
         if verdict == REPLAY:
             # A rolling code this button already sent: a recording, not a
             # press. No values are logged.
@@ -3488,9 +3975,19 @@ class SignalMonitor:
             if self._candy:
                 with _candy_guard("static"):
                     self._candy_static_hit(
-                        receiver_entity_id, None, candy_feed.STATIC_REPLAY
+                        receiver_entity_id, None,
+                        candy_feed.STATIC_PAIRED_REPLAY
+                        if paired is not None else candy_feed.STATIC_REPLAY,
                     )
             return
+        if self.rolling_pairs.learning(time.monotonic()):
+            # A Learn is waiting: a fresh press (never a held one or a
+            # replay) is offered to it. The press goes on as usual.
+            self.rolling_pairs.learn_offer(
+                rolling, time.monotonic(), datetime.now(UTC).isoformat(),
+                name_for=self._rolling_remote_name,
+                receiver=receiver_entity_id,
+            )
         frequency_hz, source = frequency_of(
             self._hass, receiver_entity_id, signal
         )
@@ -3514,9 +4011,116 @@ class SignalMonitor:
         parsed.rf_capture_raw = raw  # type: ignore[attr-defined]
         # The burst's span, for the Button entities only (hold_tracker).
         parsed.hold_span = hold_span  # type: ignore[attr-defined]
+        # What the pairing made of the press, for the Candy Drawer only.
+        parsed.rf_paired = (  # type: ignore[attr-defined]
+            None if paired is None or verdict not in (NEW, BASELINE)
+            else "new_channel" if verdict == BASELINE else "in_step"
+        )
+        # A paired remote's new channel, first press: filed, fires nothing.
+        parsed.rf_baseline = verdict == BASELINE  # type: ignore[attr-defined]
         self._hass.async_create_task(
             self._process_parsed_signal(parsed, receiver_entity_id, time.time())
         )
+
+    async def _rolling_also_heard(
+        self, fingerprint: str, receiver_entity_id: str
+    ) -> None:
+        """Another receiver heard a rolling press HAIR already took: stamp
+        its row as heard by this receiver too and let the receiver bloom.
+        Nothing is counted or fired again. A row HAIR doesn't have (the
+        press was dropped) is left alone."""
+        found = self._signal_store.find_filed_signal(
+            SignalIdentity(fingerprint, None, None)
+        )
+        if found is None:
+            return
+        _device, row = found
+        async with self._lock:
+            self._stamp_heard_by(row, receiver_entity_id)
+        self._signal_store.schedule_save()
+        self._note_heard(receiver_entity_id)
+        if self.rf_always_on.attached(receiver_entity_id):
+            self.rf_always_on.count(receiver_entity_id, "matched")
+
+    def rolling_heard_by(self, family: str, remote: str) -> str | None:
+        """The receiver that last heard this rolling remote, if any did
+        since HA started."""
+        heard = self._rolling_heard_by.get((family, remote))
+        if heard is not None:
+            return heard
+        # A remote named by its address: whichever channel was heard last.
+        from .rf_family import rolling_address
+
+        for (fam, channel), receiver in reversed(self._rolling_heard_by.items()):
+            if fam == family and rolling_address(fam, channel) == remote:
+                return receiver
+        return None
+
+    def rolling_card_id(self, family: str, remote: str) -> str | None:
+        """The Sniffer card a rolling remote's presses are filed on."""
+        from .rf_family import rolling_device_key
+
+        card = self._signal_store.get_device_by_fingerprint(
+            rolling_device_key(family, remote)
+        )
+        return getattr(card, "id", None) if card is not None else None
+
+    def rolling_seeds(self, family: str, address: str) -> dict[str, tuple[int, float]]:
+        """The last new press HAIR heard on each channel of one remote, for
+        a Learn started from its card (``RollingPairs.learn_start``)."""
+        from .rf_family import rolling_address
+
+        return {
+            remote: seen
+            for (fam, remote), seen in self._rolling_last_new.items()
+            if fam == family and rolling_address(fam, remote) == address
+        }
+
+    def rolling_card_info(self, card: Any) -> dict[str, Any] | None:
+        """What a Sniffer card says about its rolling remote, or None for
+        a card that isn't one: the family, the address, and the pairing
+        (never a counter). Only families that can be paired count."""
+        from .rf_family import FAMILIES
+        from .rf_pairing import PAIRABLE
+
+        parts = str(getattr(card, "fingerprint", "") or "").split(":")
+        if len(parts) != 4 or parts[:2] != ["DEV", "RF"] or parts[2] not in PAIRABLE:
+            return None
+        family, address = parts[2], parts[3]
+        spec = FAMILIES.get(family)
+        pairing = self.rolling_pairs.get(family, address)
+        return {
+            "family": family,
+            "family_name": spec.name if spec is not None else family,
+            "remote": address,
+            "paired": pairing is not None,
+            "pairing": pairing.to_dict() if pairing is not None else None,
+        }
+
+    def _rolling_card_kept(self, decoded_fingerprint: str | None, dev_fp: str | None) -> bool:
+        """A rolling remote whose Sniffer card exists keeps its new buttons
+        and channels with Listen closed: the card shows the
+        user listened for it on purpose."""
+        from .rf_family import ROLLING_FAMILIES
+
+        parts = (decoded_fingerprint or "").split(":")
+        if len(parts) != 4 or parts[0] != "RF" or parts[1] not in ROLLING_FAMILIES:
+            return False
+        return bool(dev_fp) and self._signal_store.get_device_by_fingerprint(dev_fp) is not None
+
+    def _rolling_remote_name(self, family: str, remote: str) -> str:
+        """A learned remote's name when none was given: its Sniffer card's
+        label, else the family's name and the remote's ID."""
+        from .rf_family import FAMILIES, rolling_device_key
+
+        card = self._signal_store.get_device_by_fingerprint(
+            rolling_device_key(family, remote)
+        )
+        label = getattr(card, "label", None) if card is not None else None
+        if isinstance(label, str) and label.strip():
+            return label.strip()
+        spec = FAMILIES.get(family)
+        return f"{spec.name if spec is not None else family} {remote}"
 
     @staticmethod
     def _hold_now(arrived_at: float | None) -> float:
@@ -3543,7 +4147,9 @@ class SignalMonitor:
                 # soon the next is due when the hold cap cut it.
                 start, end, next_within, unit = span
                 return Sample(
-                    start=start, end=end, at=at, next_within=next_within, unit=unit
+                    start=start, end=end, at=at, next_within=next_within, unit=unit,
+                    release_floor=HOLD_RADIO_RELEASE_MIN_S,
+                    hold_floor=HOLD_RADIO_HOLD_MIN_S,
                 )
             raw = getattr(parsed, "rf_capture_raw", None) or getattr(
                 n, "raw_timings", None
@@ -3654,6 +4260,37 @@ class SignalMonitor:
     # -----------------------------------------------------------------
     # Rate limiting
     # -----------------------------------------------------------------
+
+    def _new_press(
+        self, signal: UnknownSignal, receiver_entity_id: str | None
+    ) -> bool:
+        """Is this capture a new press of the row, to count as a hit?
+
+        Hits count presses, not receptions: a
+        capture within ``HEARD_BY_PRESS_S`` of the press the row last
+        counted, from a receiver that hasn't heard that press yet, is
+        another receiver's copy of it. It still joins "heard by"
+        (``_stamp_heard_by``), but adds no hit. A capture from a receiver
+        that already heard the press, or after the window, is a new
+        press; so is one naming no receiver. One receiver alone counts
+        exactly as before.
+        """
+        now = time.monotonic()
+        if receiver_entity_id:
+            press = self._row_press.get(signal.id)
+            if (
+                press is not None
+                and now - press[0] < HEARD_BY_PRESS_S
+                and receiver_entity_id not in press[1]
+            ):
+                press[1].add(receiver_entity_id)
+                return False
+        self._row_press[signal.id] = (
+            now, {receiver_entity_id} if receiver_entity_id else set()
+        )
+        if len(self._row_press) > 1024:
+            self._row_press.pop(next(iter(self._row_press)))
+        return True
 
     def _stamp_heard_by(
         self, signal: UnknownSignal, receiver_entity_id: str | None
@@ -5631,11 +6268,18 @@ class SignalMonitor:
             if remote is None:
                 return {"success": False, "code": "target_not_found",
                         "error": "Target remote not found"}
+            from .rf_family import channel_button
+
             triggers: list[IRTrigger] = []
             for i, signal in enumerate(unknown.signals, start=1):
+                # The row's own name first; a row whose family names its
+                # rows is named as its Sniffer row shows it, "Channel 6
+                # \u00b7 Button 1", not by its raw identity.
+                label = channel_button(signal.decoded_fingerprint)
                 name = (
                     (signal.alias or "").strip()
                     or (signal.plucked_command_name or "").strip()
+                    or (label[1] if label else "")
                     or (signal.decoded_fingerprint or "").strip()
                     or f"Signal {i}"
                 )
@@ -5924,6 +6568,7 @@ class SignalMonitor:
                 frequency_source=getattr(parsed, "rf_frequency_source", None),
                 modulation=getattr(parsed, "rf_modulation", None),
                 verdict=verdict,
+                paired=getattr(parsed, "rf_paired", None),
                 **echo_fields,
             ))
             return
@@ -6045,7 +6690,10 @@ class SignalMonitor:
         if printed:
             capture[1] = True
             self._candy_emit(event)
-        elif capture[0] <= 0 and not capture[1]:
+        elif capture[0] <= 0 and not capture[1] and not capture[3]:
+            # Once: a piece can end lone (pushed out of a full assembler)
+            # before a later piece of the same capture is held.
+            capture[3] = True
             if (
                 reason == candy_feed.STATIC_LONE and not capture[2]
             ):
@@ -6053,10 +6701,18 @@ class SignalMonitor:
             self._candy_static_hit(rid, event.get("raw"), reason)
 
     def _candy_static_hit(
-        self, receiver_entity_id: str, raw: list[int] | None, reason: str
+        self,
+        receiver_entity_id: str,
+        raw: list[int] | None,
+        reason: str,
+        *,
+        after_s: float | None = None,
+        count: bool = True,
     ) -> None:
         """Count one static capture toward the receiver's summary, and
-        print it to the listeners that asked for every one."""
+        print it to the listeners that asked for every one. ``after_s``
+        is a near miss's gap. A near miss is not counted (``count``
+        False): its frame was counted when it ended lone."""
         if self._candy_static:
             self._candy_send(self._candy_static, candy_feed.rf_static_capture_event(
                 ts=time.time(),
@@ -6064,7 +6720,10 @@ class SignalMonitor:
                 name=self._candy_name(receiver_entity_id),
                 raw=raw,
                 reason=reason,
+                after_s=after_s,
             ))
+        if not count:
+            return
         window = self._candy_static_window.get(receiver_entity_id)
         if window is None:
             handle = self._hass.loop.call_later(

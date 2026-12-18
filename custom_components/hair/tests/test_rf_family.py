@@ -330,10 +330,10 @@ class TestWhereItTravels:
         bad = _frame(0x950E4B)
         real = rf_family.family_payload
 
-        def payload(frame):
+        def payload(frame, **kwargs):
             if frame == bad:
                 raise ZeroDivisionError
-            return real(frame)
+            return real(frame, **kwargs)
 
         monkeypatch.setattr(rf_family, "family_payload", payload)
         rows = [
@@ -423,7 +423,7 @@ class TestWhereItTravels:
 
         from .test_candy_radio import _command
 
-        def payload(frame):
+        def payload(frame, **kwargs):
             raise ZeroDivisionError
 
         monkeypatch.setattr(rf_family, "family_payload", payload)

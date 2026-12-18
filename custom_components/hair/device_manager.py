@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from .command_templates import ACTION_OPTIONS
 from .const import (
     ASSIGN_SERVICE_TIMEOUT_S,
     DEFAULT_CARRIER_FREQUENCY,
@@ -116,6 +117,8 @@ AUTO_MAP_RULES: dict[str, str] = {
     "speed 9 (reverse)": "speed_9_reverse",
     "speed 10 (reverse)": "speed_10_reverse",
     "swing toggle": "swing_toggle",
+    "swing on": "swing_on",
+    "swing off": "swing_off",
     "timer": "timer",
     # Light
     "on": "turn_on",
@@ -134,6 +137,12 @@ AUTO_MAP_RULES: dict[str, str] = {
     "pause": "pause",
     "rewind": "rewind",
     "fast forward": "fast_forward",
+    # One button that both plays and pauses, and the track keys.
+    "play/pause": "play_pause",
+    "play pause": "play_pause",
+    "next": "next",
+    "previous": "previous",
+    "prev": "previous",
     # Names other code sets give the same buttons. Each maps to a key
     # above; a name that could mean more than one button is left out
     # (Exit, Enter, Home, Setup, an "Input HDMI 1"-style input, Swing,
@@ -177,7 +186,141 @@ AUTO_MAP_RULES: dict[str, str] = {
     "fan speed up": "speed_up",
     "fan speed down": "speed_down",
     "oscillation": "oscillate",
+    # Names from other code sets, read after spacing and punctuation are
+    # folded (``_compact``): "Vol+" and "VOL_UP" are "vol up", and a
+    # trailing + or - is up or down. Flipper's universal remotes write
+    # "Vol_dn" and "Ch_next"; their "Ch_prev" is left out, because on a
+    # TV remote "Ch Prev" is the last channel, not Channel Down.
+    # Each name maps only on a type that offers its key (the type
+    # filter in ``auto_map_feature``), so "Skip >>" is never a fan key.
+    "vol dn": "volume_down",
+    "ch up": "channel_up",
+    "ch down": "channel_down",
+    "ch next": "channel_up",
+    "volume mute toggle": "mute",
+    "power on/off": "power_toggle",
+    "on/off": "power_toggle",
+    "speed dn": "speed_down",
+    "ff": "fast_forward",
+    "ff>>": "fast_forward",
+    "fast fwd": "fast_forward",
+    "rew": "rewind",
+    "rew<<": "rewind",
+    "scan>>": "fast_forward",
+    "scan<<": "rewind",
+    "scan forward": "fast_forward",
+    "scan back": "rewind",
+    "skip>>": "next",
+    "skip<<": "previous",
+    "skip forward": "next",
+    "skip back": "previous",
+    "track>>": "next",
+    "track<<": "previous",
+    "track forward": "next",
+    "track back": "previous",
+    "track +": "next",
+    "track -": "previous",
+    "cursor step up": "navigate_up",
+    "cursor step down": "navigate_down",
+    "cursor step left": "navigate_left",
+    "cursor step right": "navigate_right",
+    "channel/program +": "channel_up",
+    "channel/program -": "channel_down",
+    "home": "home",
+    "info": "info",
+    "info/display": "info",
+    "info/recall": "info",
+    "sleep timer": "timer",
+    "input scroll": "select_source",
+    "input select/scroll": "select_source",
+    "cursor enter/select": "navigate_select",
 }
+
+# Words a locale uses for an action that another language's remotes use
+# for something else: Dutch "Start" is Home, but a disc player's Start
+# is Play; French "Bas" is Down, but an audio remote's Bas is bass.
+# Left out of the localized lookup, which reads every locale, except on
+# a screen, where Down can only be the shade's Close (GH #313).
+_LOCALIZED_LEFT_OUT: frozenset[str] = frozenset({"start", "bas"})
+
+# Prefixes some code sets put before every name: LIRC's "KEY_POWER" and
+# a device prefix such as "tv-vol+". Dropped before the lookup.
+_NAME_PREFIXES: tuple[str, ...] = ("key_", "tv-")
+
+_SPACES = re.compile(r"[\s_]+")
+_ARROWS = re.compile(r"(>>+|<<+)")
+
+
+def _spaced(name: str) -> str:
+    """A name casefolded, its known prefix dropped, underscores read as
+    spaces and runs of spaces as one, with nothing at either end."""
+    folded = name.casefold().strip()
+    for prefix in _NAME_PREFIXES:
+        if folded.startswith(prefix) and len(folded) > len(prefix):
+            folded = folded[len(prefix):]
+            break
+    return _SPACES.sub(" ", folded).strip()
+
+
+def _compact(name: str) -> str:
+    """``_spaced`` without spaces or word hyphens, and an arrow run as
+    two: "Fast-Forward", "FastForward" and "fast forward" are one name,
+    as are "FF>>>" and "ff >>". A hyphen at the end stays, as minus."""
+    spaced = _spaced(name)
+    body, minus = (spaced[:-1], "-") if spaced.endswith("-") else (spaced, "")
+    body = _ARROWS.sub(lambda m: m.group(1)[:2], body.replace("-", " "))
+    return body.replace(" ", "") + minus
+
+
+def _compact_rules() -> dict[str, str]:
+    table: dict[str, str] = {}
+    for name, key in AUTO_MAP_RULES.items():
+        table.setdefault(_compact(name), key)
+    return table
+
+
+_COMPACT_RULES: dict[str, str] = _compact_rules()
+
+
+def _compact_feature(name: str) -> str | None:
+    """The English rules after folding: the name itself, then a trailing
+    + or - read as up or down ("Channel +", "Vol-")."""
+    compact = _compact(name)
+    feature = _COMPACT_RULES.get(compact)
+    if feature is None and len(compact) > 1 and compact[-1] in "+-":
+        word = "up" if compact[-1] == "+" else "down"
+        feature = _COMPACT_RULES.get(compact[:-1] + word)
+    return feature
+
+
+def _key_held(device: IRDevice, key: str) -> bool:
+    """A key mapped to a command the device still has."""
+    name = device.entity_config.command_mapping.get(key)
+    return bool(name) and device.get_command_by_name(name) is not None
+
+
+def _command_mapped(device: IRDevice, name: str) -> bool:
+    """The command already holds a key its type offers (any key, on a
+    type with no action list)."""
+    offered = _offered(device.device_type)
+    folded = name.casefold()
+    return any(
+        value and value.casefold() == folded
+        and (offered is None or key in offered)
+        for key, value in device.entity_config.command_mapping.items()
+    )
+
+
+def _offered(device_type: str | None) -> frozenset[str] | None:
+    """The keys a type offers, or None for a type with no list (Other,
+    or none), which keeps every key as before."""
+    try:
+        options = ACTION_OPTIONS.get(DeviceType(device_type)) if device_type else None
+    except ValueError:
+        return None
+    if not options:
+        return None
+    return frozenset(key for key, _ in options)
 
 
 # The table above gives a name one key for every type, so a few names a
@@ -228,7 +371,7 @@ _REVERSE_WORDS = frozenset({"winter", "reverse"})
 
 def _fan_feature(name: str) -> str | None:
     """A fan-only name's action key, or None (GH #349)."""
-    folded = name.casefold().strip()
+    folded = _spaced(name)
     own = _FAN_NAMES.get(folded)
     if own is not None:
         return own
@@ -247,19 +390,22 @@ def auto_map_feature(name: str, device_type: str | None) -> str | None:
     """The action key a command or button NAME maps to, or None.
 
     The one lookup behind auto-map: the English rules, then the
-    localized synonyms every shipped locale adds (vocabulary.py), then,
-    on an air conditioner, the "Temp 24" pattern. On a fan, the names
-    and the "Winter Fan Speed 3" pattern that mean direction there
-    first (``_fan_feature``, GH #349). On a screen, the few
-    keys that belong to another type's action are translated to the
-    cover's own (``_SCREEN_ACTIONS``, ``_SCREEN_NAMES``). Pure, so a
+    localized synonyms every shipped locale adds (vocabulary.py), then
+    the English rules again with spacing and punctuation folded
+    (``_compact_feature``), then, on an air conditioner, the "Temp 24"
+    pattern. On a fan, the names and the "Winter Fan Speed 3" pattern
+    that mean direction there first (``_fan_feature``, GH #349). On a
+    screen, the few keys that belong to another type's action are
+    translated to the cover's own (``_SCREEN_ACTIONS``,
+    ``_SCREEN_NAMES``). Last, a key the type does not offer is dropped
+    (``_offered``), so a TV never stores a fan's speed. Pure, so a
     Device's commands (``DeviceManager._auto_map_command``) and a typed
     Remote's buttons (``remote_state.fill_mapping``, round 2a) map the
     same name to the same key.
     """
     folded = name.casefold()
     if device_type == DeviceType.SCREEN:
-        own = _SCREEN_NAMES.get(folded.strip())
+        own = _SCREEN_NAMES.get(_spaced(name))
         if own is not None:
             return own
     if device_type == DeviceType.FAN:
@@ -268,13 +414,24 @@ def auto_map_feature(name: str, device_type: str | None) -> str | None:
             return own
     feature = AUTO_MAP_RULES.get(folded)
     if feature is None:
-        feature = localized_auto_map(AUTO_MAP_RULES).get(folded)
+        localized = localized_auto_map(AUTO_MAP_RULES)
+        spaced = _spaced(name)
+        if device_type == DeviceType.SCREEN or spaced not in _LOCALIZED_LEFT_OUT:
+            feature = localized.get(folded) or localized.get(spaced)
+    if feature is None:
+        feature = _compact_feature(name)
     if feature is None and device_type == DeviceType.AC:
-        match = _TEMP_COMMAND_PATTERN.fullmatch(name.strip())
+        match = _TEMP_COMMAND_PATTERN.fullmatch(_spaced(name))
         if match is not None:
-            feature = f"temp_{int(match.group(1))}"
+            # A temperature is not in the action list: it is the
+            # thermostat's own step, so the type filter lets it through.
+            return f"temp_{int(match.group(1))}"
     if feature is not None and device_type == DeviceType.SCREEN:
         feature = _SCREEN_ACTIONS.get(feature, feature)
+    offered = _offered(device_type)
+    if feature is not None and offered is not None and feature not in offered:
+        # A key this type never reads: a TV does not store "Speed 3".
+        return None
     return feature
 
 
@@ -2145,6 +2302,11 @@ class DeviceManager:
         feature = auto_map_feature(command.name, device.device_type)
         if feature is None:
             return
+        # Only a free key, and only for a command that has none: a key
+        # someone mapped is never taken, and a command keeps the one
+        # action it holds, as the Map action menu keeps it to one.
+        if _key_held(device, feature) or _command_mapped(device, command.name):
+            return
         device.entity_config.command_mapping[feature] = command.name
         if (
             device.device_type == DeviceType.AC
@@ -2187,6 +2349,14 @@ class DeviceManager:
                 if token not in modes:
                     modes.append(token)
                     device.entity_config.fan_modes = modes
+
+    def auto_map_for_type(self, device: IRDevice) -> None:
+        """After a type change: map the device's commands by name into the
+        new type's free keys. Run in the same save as the change. What is
+        already mapped stays; a command that holds one of the new type's
+        keys keeps it."""
+        for command in list(device.commands):
+            self._auto_map_command(device, command)
 
     def _unmap_command(self, device: IRDevice, command: IRCommand) -> None:
         # A deleted after-off pick falls back to the device's Off.

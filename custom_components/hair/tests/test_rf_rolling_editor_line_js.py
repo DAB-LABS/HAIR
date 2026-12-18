@@ -39,7 +39,7 @@ class TestTheValidateAnswer:
 
     def test_the_server_returns_it_from_validate(self):
         source = (COMPONENT / "rf_paste.py").read_text(encoding="utf-8")
-        assert '"rf_rolling": rolling_family(frame),' in source
+        assert '"rf_rolling": rolling_family(frame, frequency),' in source
 
 
 class TestTheLine:

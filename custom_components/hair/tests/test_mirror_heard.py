@@ -133,7 +133,9 @@ class TestLastHeardBy:
         await _press(hass, monitor, candle, DEN)
         row = _only_row(store)
         assert row.last_heard_by == [DEN]
-        assert row.hit_count == 3
+        # Two presses: the den's copy of the first adds no hit
+        # (hits count presses).
+        assert row.hit_count == 2
 
     async def test_a_capture_naming_no_receiver_leaves_the_list(self, rig, clock, candle):
         hass, store, monitor = rig

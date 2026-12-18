@@ -284,17 +284,31 @@ def _modal(
 ) -> list[tuple[FramePiece, FrameParts]]:
     if not candidates:
         return []
-    counts = Counter(len(piece.edges) for piece, _ in candidates)
+    counts = Counter(_frame_edges(piece) for piece, _ in candidates)
     modal = max(counts.items(), key=lambda item: (item[1], item[0]))[0]
-    return [(piece, parts) for piece, parts in candidates if len(piece.edges) == modal]
+    return [
+        (piece, parts) for piece, parts in candidates
+        if _frame_edges(piece) == modal
+    ]
+
+
+def _frame_edges(piece: FramePiece) -> int:
+    """A piece's length without the gap that closed it.
+
+    The last copy in a capture is closed by the capture's end, not by a
+    gap, so it holds one edge fewer than the copies before it and is
+    just as whole. Counted with the gap, it never matched them: a press
+    of two copies had one of each length, and did not vote.
+    """
+    return len(piece.edges) - (1 if piece.gap is not None else 0)
 
 
 def whole_frames(pieces: list[FramePiece]) -> list[tuple[FramePiece, FrameParts]]:
     """The pieces that are whole frames: a body, and the common length.
 
-    Of the pieces with a body, those of the most common edge count; a
-    tie goes to the longer count, since a cut frame is shorter than a
-    whole one, never longer.
+    Of the pieces with a body, those of the most common edge count, the
+    closing gap not counted; a tie goes to the longer count, since a cut
+    frame is shorter than a whole one, never longer.
     """
     return _modal(bodied_pieces(pieces))
 
@@ -598,3 +612,55 @@ def identity_of_frame(frame: list[int] | None) -> RfCapture | None:
         short_mark_us=None,
         sl_pattern="".join("L" if label else "S" for label in labels),
     )
+
+
+def looks_deliberate(parts: FrameParts) -> bool:
+    """Does a frame no reader knows look like a remote's code?
+
+    Enough body edges, and its widths fall into a few clean clusters, as
+    a code of two or three widths does and noise rarely does. Measured on
+    HAIR's two noise hours (30,515 bodied frames): none passes. It only
+    decides how long a lone frame waits for its twin (rf_burst); the
+    twin still has to agree.
+    """
+    from statistics import median
+
+    from .const import (
+        RF_DELIBERATE_MIN_EDGES,
+        RF_DELIBERATE_SPLIT,
+        RF_DELIBERATE_SPREAD,
+        RF_DELIBERATE_WIDTHS,
+    )
+
+    body = [abs(int(v)) for v in parts.body]
+    if len(body) < RF_DELIBERATE_MIN_EDGES or min(body) <= 0:
+        return False
+    widths = sorted(body)
+    clusters = [[widths[0]]]
+    for width in widths[1:]:
+        if width > clusters[-1][-1] * RF_DELIBERATE_SPLIT:
+            if len(clusters) == RF_DELIBERATE_WIDTHS:
+                return False
+            clusters.append([width])
+        else:
+            clusters[-1].append(width)
+    for cluster in clusters:
+        middle = median(cluster)
+        if any(abs(width - middle) > RF_DELIBERATE_SPREAD * middle for width in cluster):
+            return False
+    return True
+
+
+def twins(a: FrameParts, b: FrameParts) -> bool:
+    """Do two frames match edge for edge? The proof a twin found after
+    the burst's silence needs (rf_burst): the fingerprint's two-level
+    labels alone are too coarse that far apart."""
+    from .const import RF_TWIN_FLOOR_US, RF_TWIN_TOLERANCE
+
+    if len(a.body) != len(b.body) or len(a.header) != len(b.header):
+        return False
+    for x, y in zip((*a.header, *a.body), (*b.header, *b.body), strict=True):
+        x, y = abs(int(x)), abs(int(y))
+        if abs(x - y) > max(RF_TWIN_FLOOR_US, RF_TWIN_TOLERANCE * max(x, y)):
+            return False
+    return True

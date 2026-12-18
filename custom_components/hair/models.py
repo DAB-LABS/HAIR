@@ -1824,6 +1824,8 @@ _KNOWN_REMOTE = frozenset({
     "follow_only_device_ids",
     # Track only (GH #294).
     "track_only_device_ids",
+    # Ignore echoes unchecked (GH #378).
+    "echoes_heard_device_ids",
     # A typed Remote's state source.
     "power_sensor_entity_id", "power_off_below_w", "power_on_above_w",
     "power_settle_s",
@@ -1915,6 +1917,19 @@ class TriggerRemote:
     # the user; a new pin never starts in it. A subset of
     # ``pinned_device_ids``: unpin and delete drop an id from all three.
     track_only_device_ids: list[str] = field(default_factory=list)
+    # PINS WHOSE IGNORE ECHOES BOX IS UNCHECKED (GH #378). Checked, the
+    # default and what every pin did before this field, a relay's echo
+    # ticket may be claimed on any receiver, so the remote never hears
+    # its own relay and repeats it; the price is that a second press of
+    # the same button inside the ticket's two seconds or so is swallowed
+    # too. A pinned device in this list is one whose emitter the user
+    # says this remote's receivers cannot hear, so its relays are not
+    # claimed on them (``pin_echo``) and a repeated press relays at once.
+    # The loop breaker still watches it (``pin_retransmit``). Meaningless
+    # for a Track only pin, which sends nothing: setting Track only drops
+    # the id, and load drops it when it is there too. A subset of
+    # ``pinned_device_ids``: unpin and delete drop an id from all four.
+    echoes_heard_device_ids: list[str] = field(default_factory=list)
     # THE HEAR-SIDE LATTICE (signpost 4, Track M). The exact mirror of
     # IRDevice.climate_matrix, and a boolean for the same reason: the
     # matrix itself lives in its own file at
@@ -1977,6 +1992,10 @@ class TriggerRemote:
         # The same for Track only (GH #294).
         if self.track_only_device_ids:
             out["track_only_device_ids"] = list(self.track_only_device_ids)
+        # And for Ignore echoes unchecked (GH #378): a remote whose pins
+        # all ignore echoes stores exactly what it stored before.
+        if self.echoes_heard_device_ids:
+            out["echoes_heard_device_ids"] = list(self.echoes_heard_device_ids)
         # Omitted while unset, so an untyped Remote stores exactly what
         # it stored before round 2a.
         if self.device_type is not None:
@@ -2038,9 +2057,27 @@ class TriggerRemote:
         ]
         if mode == PIN_MODE_TRACK:
             self.track_only_device_ids.append(device_id)
+            # A pin that sends nothing has no echoes to ignore (GH #378).
+            self.set_ignore_echoes(device_id, True)
         elif mode == PIN_MODE_EXCEPT_POWER:
             self.follow_only_device_ids.append(device_id)
         return before != mode
+
+    def ignores_echoes(self, device_id: str) -> bool:
+        """The pin's Ignore echoes box (GH #378): checked unless the user
+        unchecked it."""
+        return device_id not in self.echoes_heard_device_ids
+
+    def set_ignore_echoes(self, device_id: str, ignore: bool) -> bool:
+        """Check or uncheck one pin's Ignore echoes box. True when it
+        changed."""
+        before = self.ignores_echoes(device_id)
+        self.echoes_heard_device_ids = [
+            d for d in self.echoes_heard_device_ids if d != device_id
+        ]
+        if not ignore:
+            self.echoes_heard_device_ids.append(device_id)
+        return before != ignore
 
     def drop_pin_mode(self, device_id: str) -> None:
         """Forget how a pin behaves: it goes with the pin."""
@@ -2049,6 +2086,9 @@ class TriggerRemote:
         ]
         self.follow_only_device_ids = [
             d for d in self.follow_only_device_ids if d != device_id
+        ]
+        self.echoes_heard_device_ids = [
+            d for d in self.echoes_heard_device_ids if d != device_id
         ]
 
     @classmethod
@@ -2076,6 +2116,13 @@ class TriggerRemote:
             # Absent on every remote written before Track only (GH #294):
             # no pin tracks only. Track only wins over the follow list.
             track_only_device_ids=track_only,
+            # Absent on every remote written before Ignore echoes (GH
+            # #378): every pin ignores echoes, as every pin did. A Track
+            # only pin has nothing to ignore, so it is dropped here.
+            echoes_heard_device_ids=[
+                str(d) for d in (data.get("echoes_heard_device_ids") or [])
+                if isinstance(d, str) and d not in track_only
+            ],
             # Absent on every remote written before signpost 4, and on
             # any remote pinned during signpost 3's dark period --
             # both resolve to {} and are filled by the load-time

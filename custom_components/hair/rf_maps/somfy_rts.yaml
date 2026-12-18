@@ -1,0 +1,13 @@
+# Somfy RTS: detection only. One 16-bit counter for the remote.
+schema_version: "0.1"
+family: somfy_rts
+name: Somfy RTS
+shown: false
+evidence: "PushStack write-up (one source); held off until a real capture; detection only"
+radio: {frequency_hz: 433420000, modulation: ook}
+reader: manchester_somfy
+identity:
+  layouts:
+    - {remote: [address], button: command}
+rolling:
+  counter: {bits: 16, step: 1, scope: remote}

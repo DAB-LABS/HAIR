@@ -16,7 +16,7 @@
 # Hardware purchase: https://www.athom.tech/
 # GPIO map:
 #   GPIO25           IR TX (remote_transmitter)
-#   GPIO33           IR RX (remote_receiver, inverted)
+#   GPIO33           IR RX (two remote_receivers, inverted: IR and IR hold)
 #   GPIO18           RF TX (433 MHz, not configured here)
 #   GPIO19           RF RX (remote_receiver, 433 MHz, inverted)
 #   GPIO27           Status LED (not configured here)
@@ -35,6 +35,13 @@
 #     and captive_portal blocks were the tester's own): HAIR heard an IR
 #     remote on the IR receiver and a 433.92 MHz remote on the RF receiver.
 #     IR send was not part of this run. Rolling codes it hears are never sent.
+#   - The IR hold receiver (a second receiver on the IR pin, 10 ms idle)
+#     lets HAIR see a held button while it is held. HAIR knows it by the
+#     word "hold" in its name and only times held buttons with it. This
+#     layout ran on the hardware on 2026-12-04 (ESPHome 2026.11.2, HA
+#     2026.12.0b2): a held Samsung code came through the hold receiver one
+#     repeat at a time, and a 293-pair Daikin press came through the IR
+#     receiver whole.
 #   - Needs ESPHome 2026.9.1 or later, which `min_version` enforces. OTA
 #     updates are encrypted with the `api` key (`ota: encryption:`), which
 #     ESPHome added in 2026.9.0; 2026.9.1 keeps that key in safe mode, so
@@ -50,6 +57,9 @@
 substitutions:
   name: athom-rf-ir-remote
   friendly_name: Athom RF IR Remote
+  # Name of the IR hold receiver's entity. HAIR knows a hold receiver
+  # by the word "hold" in this name, so keep that word if you rename it.
+  hold_receiver_name: IR Hold Receiver
 
 esphome:
   name: ${name}
@@ -100,17 +110,38 @@ remote_receiver:
     pin:
       number: GPIO33
       inverted: true          # most receiver modules idle high; flip this if nothing ever decodes
+      allow_other_uses: true  # the hold receiver below reads the same pin
     clock_resolution: 400000  # 2.5us ticks; exact conversion, and it keeps the RMT divider legal on every ESP32
     idle: 80ms                # silence that ends a capture; clears every air-conditioner gap we know (Daikin ~35ms); 81.9ms is the cap on C3/S3
-    receive_symbols: 384      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
-    rmt_symbols: 384          # original ESP32 only: the capture ends when this RMT memory is full; 6 of the 8 shared blocks of 64
+    receive_symbols: 320      # room for the longest press HAIR reads (Daikin 152, 293 pairs); ESPHome's default 192 cuts it
+    rmt_symbols: 320          # original ESP32 only: the capture ends when this RMT memory is full; 5 of the 8 shared blocks of 64
     tolerance: 25%
     dump: all                 # chatty; remove once things work
+
+  # --- IR hold receiver (RX, same pin) ---
+  # A second receiver on the IR pin, for button holds. The receiver above
+  # waits for 80 ms of silence, so a held Samsung or Sony button reaches
+  # Home Assistant as one capture after release. This one ends a capture
+  # after 10 ms, so it hands over every repeat while the button is down.
+  # HAIR knows it by the word "hold" in its name and only times held
+  # buttons with it. Turned off in HAIR, it hears every press twice.
+  # Remove this block and the hold receiver entry below if you don't
+  # want it, and give the 64 symbols back to the receiver above (384).
+  - id: ir_hold_receiver
+    pin:
+      number: GPIO33
+      inverted: true
+      allow_other_uses: true
+    clock_resolution: 400000
+    idle: 10ms                # longer than any space inside a frame (4.5 ms NEC leader), shorter than the gap between repeats
+    receive_symbols: 64       # one frame of a TV remote; longer frames are cut, which timing doesn't mind
+    rmt_symbols: 64           # one block of 64
+    tolerance: 25%
 
   # --- RF 433 MHz Receiver (RX) ---
   # Registered with HA through the radio_frequency: platform below.
   # One block of RMT memory: the original ESP32 has 512 symbols for all
-  # channels, and IR takes the rest (64 IR TX + 384 IR RX + 64 RF RX = 512).
+  # channels (64 IR TX + 320 IR RX + 64 IR hold + 64 RF RX = 512).
   # A 433 MHz fixed-code frame is about 25 pairs, so 64 holds it at least
   # twice, and the default 10 ms idle ends a capture between frames.
   - id: rf_receiver
@@ -133,6 +164,11 @@ infrared:
     id: ir_proxy_receiver
     receiver_frequency: 38kHz
     remote_receiver_id: ir_receiver
+  - platform: ir_rf_proxy
+    name: ${hold_receiver_name}  # set in substitutions
+    id: ir_proxy_hold_receiver
+    receiver_frequency: 38kHz
+    remote_receiver_id: ir_hold_receiver
 
 # --- HA RF Platform (radio_frequency) ---
 # Registers the 433 MHz receiver as a radio_frequency entity (HA 2026.12+).

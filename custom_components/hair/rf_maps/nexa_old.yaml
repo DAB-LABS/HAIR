@@ -1,0 +1,10 @@
+# Old Nexa, KAKU and Intertechno: a PT2262 word with a house and a unit.
+schema_version: "0.1"
+family: nexa_old
+name: Nexa
+aliases: [Proove]
+shown: false
+evidence: "elektronikforumet wiki (one community description); held off until a real capture"
+reader: pt2262_ev1527
+# The page gives 32 T where the PT2262 datasheet gives 31.
+gap_units: 32
