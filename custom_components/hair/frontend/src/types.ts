@@ -896,6 +896,9 @@ export type CoverDeviceClass =
 export interface TriggerRemoteInfo {
     id: string;
     name: string;
+    /** A button of it is a press of a paired rolling remote: the card's
+     *  clock glyph. */
+    paired?: boolean;
     receiver_scope: string[];
     // The ids in receiver_scope that Home Assistant no longer has
     // (receiver-scope.ts). The list call only; absent reads as none.
@@ -924,6 +927,10 @@ export interface TriggerRemoteInfo {
     // Track only (GH #294): pinned devices sent nothing; their state
     // follows every press. Wins over the list above.
     track_only_device_ids?: string[];
+    // Ignore echoes unchecked (GH #378): pinned devices whose relays
+    // are not claimed as echoes on this remote's receivers. Absent from
+    // the list = the box is checked, as on every pin before it.
+    echoes_heard_device_ids?: string[];
     pin_map: Record<string, PinMapEntry[]>;
     // Where this remote came from. Both are backend fields the payload
     // has always carried; they are declared here as of signpost 4,
@@ -1276,6 +1283,9 @@ export interface ReceiverInfo {
     name: string;
     /** What the receiver hears; hair/receivers always sends it. */
     medium?: Medium;
+    /** A hold ear (listed only when asked for): the receiver it times
+     *  holds for. Never offered in a picker. */
+    hold_for?: string;
 }
 
 /** Error codes the receiver doors send with a reason of their own, so
@@ -1423,6 +1433,21 @@ export interface CaptureReceiverRow {
     /** As on RfReceiverItem: codes two family shapes fit. 0 / null for IR. */
     ambiguous_radio: number;
     ambiguous_window_opened_at: string | null;
+    /** Hold timing (hold_ear.py), on an always-on infrared receiver's
+     *  status row: the receiver it times holds for (chosen or
+     *  recognized), what it could time them for, what HAIR suggests,
+     *  whether HAIR thinks it is a hold receiver that is off (the cue),
+     *  and, on a main receiver, the receiver timing its holds. */
+    hold_for?: string | null;
+    hold_choices?: { entity_id: string; name: string }[];
+    hold_suggested?: string | null;
+    hold_likely?: boolean;
+    /** Its pill shows the stopwatch: it is, or could be, a hold receiver. */
+    hold_candidate?: boolean;
+    hold_ear?: string | null;
+    /** The grey hint: an ESPHome receiver with no hold receiver on its
+     *  board (hold_ear.py). */
+    hold_hint?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1469,6 +1494,9 @@ export interface UnknownSignal {
      *  null. HAIR never sends a rolling code it heard, so such a row cannot be a
      *  device command. Infrared rows carry no key. */
     rf_rolling?: "keeloq" | "somfy_rts" | null;
+    /** Radio rows only: the row's name where its family names its rows
+     *  ("Channel 1 · Up"), as name keys (rolling-channel.ts), or null. */
+    rf_row_name?: import("./rolling-channel.js").RowName | null;
     rf_frame_gap_us?: number | null;
     rf_frame_gap_source?: string | null;
     /** How many agreeing frames one press carried (RF hear round 1);
@@ -1581,6 +1609,27 @@ export interface UnknownDeviceSummary {
      *  of the most recently heard signal that has one. */
     medium?: Medium;
     rf_frequency_hz?: number | null;
+    /** Its radio rows are on more than one band ("Mixed bands"). */
+    rf_mixed?: boolean;
+    /** A rolling remote's card: its family, address and
+     *  pairing. Null or absent for any other card. */
+    rolling?: RollingCardInfo | null;
+}
+
+/** What a Sniffer card says about its rolling remote. Never a counter. */
+export interface RollingCardInfo {
+    family: string;
+    family_name: string;
+    /** The remote's address: what is paired. */
+    remote: string;
+    paired: boolean;
+    pairing: {
+        name: string;
+        learned_at: string;
+        refused: number;
+        last_refused: string | null;
+        out_of_step: boolean;
+    } | null;
 }
 
 export interface UnknownDevice {
@@ -1598,6 +1647,7 @@ export interface UnknownDevice {
     order?: number;
     vendor_entity_id?: string | null;
     appliance?: string | null;
+    rolling?: RollingCardInfo | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1910,6 +1960,9 @@ export interface DismissActivityEvent {
 export interface IRTrigger {
     id: string;
     name: string;
+    /** Its Button entity, whose last event the Held mark reads
+     *  (hair/triggers; press_history.py). */
+    button_entity_id?: string | null;
     signal_fingerprint: string;
     /** "rf" on a radio trigger; absent on infrared (RF hear round 1). */
     medium?: Medium;

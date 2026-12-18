@@ -468,6 +468,7 @@ class HAIRStore:
                 or remote.bindings
                 or remote.follow_only_device_ids
                 or remote.track_only_device_ids
+                or remote.echoes_heard_device_ids
             ):
                 changed = self._prune_dangling_pins(remote) or changed
             if not remote.pinned_device_ids:
@@ -522,7 +523,15 @@ class HAIRStore:
         untracked = len(track) != len(remote.track_only_device_ids)
         if untracked:
             remote.track_only_device_ids = track
-        return bool(dangling or stale or unfollowed or untracked)
+        # Nor does an unchecked Ignore echoes box (GH #378).
+        heard = [
+            device_id for device_id in remote.echoes_heard_device_ids
+            if device_id in remote.pinned_device_ids
+        ]
+        unheard = len(heard) != len(remote.echoes_heard_device_ids)
+        if unheard:
+            remote.echoes_heard_device_ids = heard
+        return bool(dangling or stale or unfollowed or untracked or unheard)
 
     def _backfill_trigger_decoded(self) -> bool:
         """Decode stored trigger codes into ``decoded_fingerprint`` in place.

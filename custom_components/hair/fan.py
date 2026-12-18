@@ -29,7 +29,13 @@ from homeassistant.util.percentage import (
 
 from .after_off import async_after_off
 from .const import DOMAIN, DeviceType
-from .models import SPEED_CYCLE_TURN_ON_SPEED_1, EntityConfig, IRDevice, TriggerRemote
+from .models import (
+    SPEED_CYCLE_TURN_ON_SPEED_1,
+    EntityConfig,
+    IRDevice,
+    TriggerRemote,
+    valid_fan_speed_steps,
+)
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
 from .remote_state import RemoteStateMixin, register_remote_platform
 from .send_follow import (
@@ -46,6 +52,10 @@ from .send_signal import ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
 _LOGGER = logging.getLogger(__name__)
 
 SPEED_COUNT = 10
+# A fan driven by Speed Up and Down alone has this many speeds unless
+# ``fan_speed_steps`` says otherwise: the four steps HAIR has always
+# assumed for one press.
+UP_DOWN_DEFAULT_SPEEDS = 4
 SPEED_KEYS = [f"speed_{i}" for i in range(1, SPEED_COUNT + 1)]
 # Fan direction (GH #349). A reverse speed is its forward twin's key with
 # REVERSE_SUFFIX: a remote whose every speed code carries its direction.
@@ -205,8 +215,32 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         return (
             len(self._mapped_speed_steps(mapping))
             or self._cycle_speeds()
+            or self._up_down_speeds()
             or SPEED_COUNT
         )
+
+    def _up_down_speeds(self) -> int | None:
+        """N for a fan driven by Speed Up and Down alone, so one slider
+        step is one press: ``fan_speed_steps`` when set, else four. None
+        when named speeds or the speed cycle drive the speed."""
+        config = self._entity_config
+        mapping = config.command_mapping
+        if not (mapping.get("speed_up") or mapping.get("speed_down")):
+            return None
+        if (
+            self._mapped_speed_steps(mapping)
+            or self._mapped_reverse_steps(mapping)
+            or self._cycle_speeds() is not None
+        ):
+            return None
+        steps = config.fan_speed_steps
+        return steps if valid_fan_speed_steps(steps) else UP_DOWN_DEFAULT_SPEEDS
+
+    def _step_position(self, speeds: int) -> int:
+        """Where the percentage sits among ``speeds`` even steps. A
+        percentage between steps (one saved by an older build) counts
+        as the nearest."""
+        return max(0, min(speeds, round((self._percentage or 0) * speeds / 100)))
 
     @staticmethod
     def _mapped_speed_steps(mapping: dict[str, str]) -> list[str]:
@@ -506,8 +540,11 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             self._direction = _flipped(self._direction)
         step = one_of(keys, "speed_up", "speed_down")
         if step is not None:
-            delta = 25 if step == "speed_up" else -25
-            self._percentage = max(0, min(100, (self._percentage or 0) + delta))
+            # One press is one of the fan's speeds.
+            speeds = self.speed_count
+            position = self._step_position(speeds)
+            position = min(speeds, position + 1) if step == "speed_up" else max(0, position - 1)
+            self._percentage = round(position * 100 / speeds)
         if "oscillate" in keys:
             self._oscillating = not self._oscillating
         if power is not False:
@@ -582,28 +619,24 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             await self._send_speed_step(speed_steps, step)
             return
 
-        target = percentage
-        current = self._percentage or 0
-        # Step toward target using speed_up / speed_down.
-        delta = target - current
+        # Step toward the target with speed_up / speed_down, one press
+        # per speed, so the slider's steps and the presses agree.
+        speeds = self.speed_count
+        current = self._step_position(speeds)
+        target = round(percentage * speeds / 100)
+        if percentage > 0 and target == 0:
+            target = 1
         sent = False
-        if delta > 0:
-            steps = max(1, delta // 25)
-            for _ in range(steps):
-                if not await self._send("speed_up"):
-                    break
-                sent = True
-        elif delta < 0:
-            steps = max(1, abs(delta) // 25)
-            for _ in range(steps):
-                if not await self._send("speed_down"):
-                    break
-                sent = True
+        key = "speed_up" if target > current else "speed_down"
+        for _ in range(abs(target - current)):
+            if not await self._send(key):
+                break
+            sent = True
         # A speed press runs the fan (GH #343). A step down to 0 says
         # nothing about power, so it leaves on/off as it was.
         if sent and target > 0:
             self._is_on = True
-        self._percentage = target
+        self._percentage = round(target * 100 / speeds)
         self.async_write_ha_state()
 
     async def _send_speed_step(self, speed_steps: list[str], step: str) -> None:
@@ -697,7 +730,10 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         )
 
     async def async_oscillate(self, oscillating: bool) -> None:
-        await self._send("oscillate")
+        # Oscillate is a toggle: sent only when the fan is not already
+        # where it is asked to be, or it would undo itself.
+        if oscillating != self._oscillating:
+            await self._send("oscillate")
         self._oscillating = oscillating
         self.async_write_ha_state()
 

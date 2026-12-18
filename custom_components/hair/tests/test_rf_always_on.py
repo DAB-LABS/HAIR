@@ -28,7 +28,6 @@ import pytest
 from custom_components.hair import rf_frames
 from custom_components.hair.const import (
     MEDIUM_RF,
-    RF_BURST_HOLD_S,
     RF_BURST_SILENCE_S,
     RF_FREQUENCY_SOURCE_RECEIVER,
     RF_FREQUENCY_SOURCE_SIGNAL,
@@ -257,18 +256,20 @@ class TestBurstAssembler:
         )
         return assembler, bursts, failed
 
-    def test_frames_of_one_press_vote_once_the_press_is_over(self, frame_parts):
+    def test_frames_of_one_press_vote_once_at_the_second_copy(self, frame_parts):
         loop = FakeLoop()
         assembler, bursts, failed = self._assembler(loop)
         fp = rf_frames.frame_fingerprint(frame_parts[1])
-        for index in range(6):
+        loop.advance_to(1_000.0)
+        assembler.add(fp, frame_parts, "sig")
+        assert bursts == []
+        for index in range(1, 6):
             loop.advance_to(1_000.0 + index * FRAME_PERIOD_S)
             assembler.add(fp, frame_parts, "sig")
-        assert bursts == []  # still open
         loop.advance_to(loop.now + RF_BURST_SILENCE_S + 0.001)
         assert len(bursts) == 1 and failed == []
         analysis, signal = bursts[0]
-        assert analysis.votes == 6 and signal == "sig"
+        assert analysis.votes == 2 and signal == "sig"
         # Never read from a join: the family gap, not a measured one.
         assert analysis.gap_source == RF_GAP_FAMILY
 
@@ -289,10 +290,10 @@ class TestBurstAssembler:
             assembler.add(fp, frame_parts)
             assembler.add(f"noise-{index}", noise)
         loop.advance_to(1_000.3 + RF_BURST_SILENCE_S + 0.001)
-        assert [a.votes for a, _ in bursts] == [4]
+        assert [a.votes for a, _ in bursts] == [2]
         assert len(failed) == 4
 
-    def test_a_held_key_becomes_a_burst_every_hold(self, frame_parts):
+    def test_a_held_key_is_one_press(self, frame_parts):
         loop = FakeLoop()
         assembler, bursts, _failed = self._assembler(loop)
         fp = rf_frames.frame_fingerprint(frame_parts[1])
@@ -301,7 +302,9 @@ class TestBurstAssembler:
             loop.advance_to(1_000.0 + index * FRAME_PERIOD_S)
             assembler.add(fp, frame_parts)
         loop.advance_to(loop.now + 1.0)
-        assert len(bursts) == round(3.0 / RF_BURST_HOLD_S)
+        # A burst every RF_BURST_HOLD_S, and each after the first is the
+        # same press going on.
+        assert len(bursts) == 1
 
     def test_the_pending_map_is_bounded(self, frame_parts):
         loop = FakeLoop()
@@ -324,8 +327,7 @@ class TestBurstAssembler:
     def test_discard_drops_unvoted(self, frame_parts):
         loop = FakeLoop()
         assembler, bursts, failed = self._assembler(loop)
-        assembler.add("fp", frame_parts)
-        assembler.add("fp", frame_parts)
+        assembler.add("fp", frame_parts)  # one frame: not voted yet
         assembler.discard()
         loop.advance_to(loop.now + 5.0)
         assert bursts == [] and failed == [] and assembler.open_count == 0
@@ -636,8 +638,10 @@ class TestReplay:
         assert store.get_all_devices() == []
         counters = monitor.rf_always_on.counters(RID)
         assert counters["minted"] == 0
-        # The noise captures, plus the five voted scraps (4 to 6 edges).
-        assert counters["noise"] == 475 + 5
+        # The noise captures and the voted scraps (bodies too short to be
+        # a remote's). Three more scraps vote now that the last copy in a
+        # capture counts; none becomes a row.
+        assert counters["noise"] == 475 + 5 + 3
 
     @pytest.mark.asyncio
     async def test_noise_hour_with_filter_symbols(self, fake_hass):

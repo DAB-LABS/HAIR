@@ -437,15 +437,48 @@ disagree on the on/off bit; the state follows elektronikforumet (0 is
 on), recorded as such, until a real capture of a known press (plan
 answer 2026-11-14). The unit is shown as its 4-bit number, since the
 sources number units differently.
+
+SPEC TABLE: MC64 (SmartWave RE606)
+==================================
+
+Source: no datasheet or published description was found. The layout
+is read from presses of a SmartWave RE606 remote, one button fast, one
+button slow and a second button slow. The presses were not kept; every
+value in the tests is made up. "MC64" is
+HAIR's own name for the code: Manchester, 64 bits.
+
+| Fact | MC64 |
+|---|---|
+| Coding | Manchester, a half-symbol of about 650 us |
+| Bit | high then low is 1, low then high is 0 |
+| Before the bits | about 118 pulses of 300 us, then a run of about 6.8 ms |
+| Athom (6 ms idle) | hears one high half, then the bits |
+| CC1101 (10 ms idle) | hears it all, its levels the other way up |
+| Bits | 64, 8 bytes, the first bit sent as the most significant |
+| Byte 0, 5, 6 | the same on every press: the remote's address |
+| Byte 1 | the button (0x01, 0x02, 0x04, 0x12 and 0x13 heard) |
+| Bytes 2, 3 | a 16-bit counter, in the clear |
+| Byte 4 | the channel: each keeps its own counter, its buttons share it |
+| Byte 7 | the sum of bytes 0 to 6, plus 0xAA, mod 256 |
+| Counter step | +1 to +6 a press, as measured (+6 a normal press) |
+
+What follows (derived): the counter is in the clear, so there is no key,
+but it moves on every press, so the code is rolling for HAIR's rules and
+a captured one is never sent. A press is filed by the address, the
+channel and the button; the card is the address, so the channels and
+buttons of one remote are rows on one card. The bits start after the
+last long run; the last half of the last bit can run into the silence
+after them, so a stream one half short gets it back as the other level.
 """
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from statistics import median
 from typing import Any
 
+from . import rf_generic, rf_registry
 from .identity import canonical_edges
 
 _LOGGER = logging.getLogger(__name__)
@@ -462,11 +495,11 @@ CERTAINTY_AMBIGUOUS = "ambiguous"
 # The families
 # ---------------------------------------------------------------------------
 #
-# One row per family. A family is READ by its waveform shape's decoder
-# (several families can share a shape) and SHOWN only when ``shown`` is
-# True: turning one on is a one-line change here, with the real capture
-# that confirmed it named in ``evidence`` (owner ruling 2026-11-14). A
-# family that is off is built and tested like any other, never adds a
+# One map file per family (``rf_maps/``, loaded by ``rf_registry``). A
+# family is READ by its waveform shape's decoder (several families can
+# share a shape) and SHOWN only when its map says ``shown: true``, with
+# the real capture or datasheet that confirmed it named in ``evidence``.
+# A family that is off is built and tested like any other, never adds a
 # name or an alias to a label, and still counts when the certainty is
 # worked out, so a frame another family we know of also fits is never
 # called ``decoded``.
@@ -483,97 +516,13 @@ class FamilySpec:
     evidence: str = ""
 
 
+# The label side of every map, by family.
 FAMILIES: dict[str, FamilySpec] = {
-    spec.key: spec for spec in (
-        FamilySpec(
-            "pt2262", "PT2262",
-            aliases=("SC2262", "HX2262", "SC5262", "PT2260", "PT2264"),
-            shown=True,
-            evidence="Princeton PT2272 V3.9, HX2262, PT2260 V1.5 datasheets; "
-                     "the bench keyfob (2026-11-12)",
-        ),
-        FamilySpec(
-            "ev1527", "EV1527",
-            aliases=("RT1527", "FP1527", "HS1527"),
-            shown=True,
-            evidence="RT1527 and EV1527 datasheets; the bench keyfob "
-                     "(2026-11-12)",
-        ),
-        FamilySpec(
-            "ht12e", "HT12E",
-            shown=True,
-            evidence="Holtek HT12A/HT12E datasheet Rev. 1.20 (shown on the "
-                     "datasheet alone, ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "ht6p20", "HT6P20",
-            aliases=("HT6P20B2", "HT6P20D2", "HT6P20F2"),
-            shown=True,
-            evidence="Holtek HT6P20B2/D2/F2 datasheet Rev 1.10 (shown on the "
-                     "datasheet alone, ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "came", "CAME",
-            aliases=("CAME TOP-432", "CAME TAM-432"),
-            shown=False,
-            evidence="Flipper forum measurements, rtl_433 CAME-TOP432.conf, "
-                     "Flipper-lineage came.c (facts only); held off until a "
-                     "real capture (ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "nice_flo", "Nice FLO",
-            shown=False,
-            evidence="Flipper-lineage nice_flo.c (one lineage, facts only); "
-                     "held off until a real capture (ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "nexa_old", "Nexa",
-            # The page's own title: "The NEXA/PROOVE Remote Protocol".
-            aliases=("Proove",),
-            shown=False,
-            evidence="elektronikforumet wiki (one community description); "
-                     "held off until a real capture (ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "keeloq", "KeeLoq",
-            aliases=("HCS200", "HCS300", "HCS301"),
-            shown=True,
-            evidence="Microchip HCS301 DS21143B, HCS200 DS40138C, HCS300 "
-                     "DS21137G (shown on the datasheets alone, ruling "
-                     "2026-11-14); detection only",
-        ),
-        FamilySpec(
-            "somfy_rts", "Somfy RTS",
-            shown=False,
-            evidence="PushStack write-up (one source); held off until a "
-                     "real capture (ruling 2026-11-14); detection only",
-        ),
-        FamilySpec(
-            "secplus_v1", "Security+",
-            aliases=("Chamberlain", "LiftMaster", "Craftsman"),
-            shown=False,
-            evidence="US patent 6,980,655 and public write-ups (facts "
-                     "only); checked against a bench capture, not kept; "
-                     "detection only",
-        ),
-        FamilySpec(
-            "dooya", "Dooya",
-            shown=False,
-            evidence="ESPHome dooya_protocol.cpp (facts only), Flipper forum "
-                     "and MySensors forum measurements; held off until a "
-                     "real capture (ruling 2026-11-14)",
-        ),
-        FamilySpec(
-            "nexa_sl", "Nexa",
-            # Proove: elektronikforumet's title. KlikAanKlikUit and COCO:
-            # RFLink-ESP's ("KlikAanKlikUit (KAKU, COCO)"). Neither page
-            # names Nexa; the label word waits on a ruling.
-            aliases=("Proove", "KlikAanKlikUit", "COCO"),
-            shown=False,
-            evidence="elektronikforumet wiki and RFLink-ESP descriptions; "
-                     "held off until a real capture",
-        ),
+    key: FamilySpec(
+        key, found.name, aliases=found.aliases, shown=found.shown,
+        evidence=found.evidence,
     )
+    for key, found in rf_registry.families().items()
 }
 
 
@@ -623,13 +572,18 @@ class RfFamily:
         }
 
 
-def family_payload(frame: list[int] | tuple[int, ...] | None) -> dict[str, Any] | None:
+Frame = list[int] | tuple[int, ...] | None
+
+
+def family_payload(
+    frame: Frame, *, frequency_hz: int | None = None
+) -> dict[str, Any] | None:
     """``family_of`` as the panel receives it: the object, or None."""
-    result = family_of(frame)
+    result = family_of(frame, frequency_hz=frequency_hz)
     return result.to_dict() if result is not None else None
 
 
-def family_slots(frame: list[int] | tuple[int, ...] | None) -> dict[str, Any]:
+def family_slots(frame: Frame, *, frequency_hz: int | None = None) -> dict[str, Any]:
     """The Candy Drawer's two keys for a radio event: ``protocol`` (the
     label) and ``family_fields`` (the fields as name and value).
 
@@ -637,7 +591,7 @@ def family_slots(frame: list[int] | tuple[int, ...] | None) -> dict[str, Any]:
     at debug and the event goes out with no label.
     """
     try:
-        result = family_of(frame)
+        result = family_of(frame, frequency_hz=frequency_hz)
     except Exception:
         _LOGGER.debug("Radio family label failed", exc_info=True)
         result = None
@@ -650,9 +604,14 @@ def family_slots(frame: list[int] | tuple[int, ...] | None) -> dict[str, Any]:
 
 
 def family_of(
-    frame: list[int] | tuple[int, ...] | None, *, include_hidden: bool = False
+    frame: Frame, *, include_hidden: bool = False, frequency_hz: int | None = None
 ) -> RfFamily | None:
     """The family of one voted frame, or None when no family fits.
+
+    ``frequency_hz`` is the frequency the frame was heard on, where it is
+    known: a map may claim a frame only when it was heard near the map's
+    own frequency (``on_bits.within_hz``). Every function here that reads
+    a frame takes it the same way.
 
     ``include_hidden`` reads every family as if it were shown, for the
     tests that hold the families that are off to the same standard. No
@@ -660,11 +619,32 @@ def family_of(
     """
     if not frame:
         return None
-    return _family_of(tuple(int(v) for v in frame), include_hidden)
+    return _family_of(tuple(int(v) for v in frame), include_hidden, _near(frequency_hz))
 
 
-def _fitting_reads(frame: tuple[int, ...]) -> tuple[_ShapeRead, ...]:
-    """Every shape that fits the frame, in ``_SHAPES`` order.
+def _near(frequency_hz: Any) -> frozenset[str]:
+    """The families whose map claims a frame only when it was heard near
+    the map's frequency (``on_bits.within_hz``), and that this frequency
+    is near. It is all the readers use of a frame's frequency, so the
+    caches are keyed on it and not on the frequency: with no such map it
+    is always empty."""
+    return frozenset(
+        key for key, found in rf_registry.families().items()
+        if found.on_bits is not None and found.on_bits.within_hz is not None
+        and found.heard_near(frequency_hz)
+    )
+
+
+def _fitting_reads(
+    frame: tuple[int, ...], *, frequency_hz: int | None = None
+) -> tuple[_ShapeRead, ...]:
+    """Every shape that fits the frame heard at ``frequency_hz``."""
+    return _reads(frame, _near(frequency_hz))
+
+
+def _reads(frame: tuple[int, ...], near: frozenset[str]) -> tuple[_ShapeRead, ...]:
+    """Every shape that fits the frame, in ``_SHAPES`` order. ``near``
+    is ``_near`` of the frame's frequency.
 
     One walk shared by the label, the rolling check and the rolling
     identity, each of which caches its own answer. Hidden families
@@ -693,30 +673,63 @@ def _fitting_reads(frame: tuple[int, ...]) -> tuple[_ShapeRead, ...]:
                 getattr(decode, "__name__", decode), exc_info=True,
             )
             continue
+        if read is not None:
+            read = _with_map_fits(decode, read, near)
         if read is not None and read.fits:
             reads.append(read)
-    return tuple(reads)
+    return _stand_down(reads)
 
 
-# The gap each fixed-code family's next word makes, in the family's own
-# unit (the T or lambda its reader measures on the frame), from the spec
-# tables above: PT2262 and EV1527 send a 1 T sync mark and a 31 T space;
-# old Nexa's page says 32; HT12E's pilot is 12 bit-times (36 T), as are
-# CAME's and Nice FLO's (at least 36 T, about 36 T); HT6P20's pilot is
-# 23 lambda low. A family not here (rolling ones, and Dooya and the
-# others, whose sources give no gap) gives none.
-_SYNC_GAP_UNITS = {
-    "pt2262": 31,
-    "ev1527": 31,
-    "nexa_old": 32,
-    "ht12e": 36,
-    "came": 36,
-    "nice_flo": 36,
-    "ht6p20": 23,
-}
+def _with_map_fits(decode: Any, read: _ShapeRead, near: frozenset[str]) -> _ShapeRead:
+    """The read, with a fit for each family whose map claims this frame
+    of the reader as its own (``on_bits``): a remote built on a chip. A
+    map that asks for a frame heard near its frequency claims it only
+    when ``near`` names it."""
+    bits = dict(read.shared).get("bits")
+    if bits is None:
+        return read
+    name = getattr(decode, "__name__", "").lstrip("_")
+    fits = list(read.fits)
+    for key, found in rf_registry.families().items():
+        if found.on_bits is None or found.reader != name or key not in FAMILIES:
+            continue
+        if found.on_bits.within_hz is not None and key not in near:
+            continue
+        fields = found.on_bits.read(bits, read.unit_us)
+        if fields is not None:
+            fits.append(_Fit(key, fields))
+    return replace(read, fits=tuple(fits)) if len(fits) != len(read.fits) else read
 
 
-def family_gap_us(frame: list[int] | tuple[int, ...] | None) -> int | None:
+def _stand_down(reads: list[_ShapeRead]) -> tuple[_ShapeRead, ...]:
+    """A map that names a remote wins over a map that names its chip:
+    the families a fitting map is ``specific_to`` leave the frame to it."""
+    down = {
+        other
+        for read in reads for fit in read.fits
+        for other in getattr(rf_registry.family(fit.key), "specific_to", ())
+    }
+    if not down:
+        return tuple(reads)
+    kept = []
+    for read in reads:
+        fits = tuple(fit for fit in read.fits if fit.key not in down)
+        if fits:
+            kept.append(replace(read, fits=fits))
+    return tuple(kept)
+
+
+def _gap_units(family: str) -> int | None:
+    """The gap a fixed-code family's next word makes, in the family's
+    own unit (the T or lambda its reader measures on the frame), from its
+    map: a PT2262's sync is a 1 T mark and a 31 T space, an HT12E's pilot
+    12 bit-times (36 T). A rolling family, and one whose sources give no
+    gap, has none."""
+    found = rf_registry.family(family)
+    return found.gap_units if found is not None else None
+
+
+def family_gap_us(frame: Frame, *, frequency_hz: int | None = None) -> int | None:
     """The gap the family a frame reads as puts before its next word.
 
     For a row whose gap no capture held: a receiver whose idle is shorter
@@ -733,39 +746,57 @@ def family_gap_us(frame: list[int] | tuple[int, ...] | None) -> int | None:
     if not frame:
         return None
     try:
-        reads = _fitting_reads(tuple(int(v) for v in frame))
+        reads = _fitting_reads(tuple(int(v) for v in frame), frequency_hz=frequency_hz)
     except Exception:
         _LOGGER.warning("Radio family gap failed", exc_info=True)
         return None
     if len(reads) != 1:
         return None
     (read,) = reads
-    units = {_SYNC_GAP_UNITS.get(fit.key) for fit in read.fits}
+    units = {_gap_units(fit.key) for fit in read.fits}
     if len(units) != 1 or None in units or read.unit_us <= 0:
         return None
     (multiple,) = units
     return round(multiple * read.unit_us)
 
 
-def fits_two_shapes(frame: list[int] | tuple[int, ...] | None) -> bool:
+def fits_two_shapes(frame: Frame, *, frequency_hz: int | None = None) -> bool:
     """True when more than one shape fits the frame: HAIR can't tell
     which kind of remote sent it, so it gets no family, no rolling
     identity, and counts as rolling. Fails to False, logged at warning."""
     if not frame:
         return False
     try:
-        return len(_fitting_reads(tuple(int(v) for v in frame))) > 1
+        return len(
+            _fitting_reads(tuple(int(v) for v in frame), frequency_hz=frequency_hz)
+        ) > 1
     except Exception:
         _LOGGER.warning("Radio family check failed", exc_info=True)
         return False
 
 
+def read_by_a_family(frame: Frame, *, frequency_hz: int | None = None) -> bool:
+    """True when any reader fits the frame, its family shown or not: the
+    frame is one HAIR reads, so its Sniffer card is not keyed by its
+    kind (``rf_format``). Fails to True, logged at warning: a frame
+    then keeps the card key it always had."""
+    if not frame:
+        return False
+    try:
+        return bool(_fitting_reads(tuple(int(v) for v in frame), frequency_hz=frequency_hz))
+    except Exception:
+        _LOGGER.warning("Radio family check failed", exc_info=True)
+        return True
+
+
 @lru_cache(maxsize=1024)
-def _family_of(frame: tuple[int, ...], include_hidden: bool) -> RfFamily | None:
+def _family_of(
+    frame: tuple[int, ...], include_hidden: bool, near: frozenset[str] = frozenset()
+) -> RfFamily | None:
     # One shape that fits gives the label, even when all it fits are
     # hidden families. Two shapes that fit give none: no pill rather
     # than a guess.
-    reads = _fitting_reads(frame)
+    reads = _reads(frame, near)
     if len(reads) != 1:
         return None
     return _label(reads[0], include_hidden)
@@ -1311,23 +1342,70 @@ def _secplus_v1(frame: tuple[int, ...]) -> _ShapeRead | None:
     return _ShapeRead(500, (_Fit(FAMILY, fields, rolling),))
 
 
-_SHAPES = (
+# ---------------------------------------------------------------------------
+# Families read from their map alone (the generic reader)
+# ---------------------------------------------------------------------------
+
+
+def _generic_reader(key: str):
+    """The shape reader of a family whose map is its reader: the frame
+    as ``rf_generic`` reads it by that map. The counter is the rolling
+    part, never a field. MC64 and the Wistar RE30x are read this way
+    (MC64's spec table is above; the Wistar's is in ``rf_wistar``, which
+    builds and reads its frames for the tests)."""
+
+    def decode(frame: tuple[int, ...]) -> _ShapeRead | None:
+        found = rf_registry.family(key)
+        if found is None or found.generic is None:
+            return None
+        read = rf_generic.read(frame, found.generic)
+        if read is None:
+            return None
+        if key not in FAMILIES:
+            return _ShapeRead(read.unit_us, ())
+        shown = tuple(
+            (name, value) for name, value in read.fields
+            if name not in found.generic.hidden
+        )
+        return _ShapeRead(read.unit_us, (_Fit(key, shown, read.counter),))
+
+    decode.__name__ = decode.__qualname__ = f"_{key}"
+    return decode
+
+
+# One reader per generic map, each also reachable by its name
+# (``_mc64``, ``_wistar``), as the code readers are.
+_GENERIC = {
+    key: _generic_reader(key)
+    for key, found in rf_registry.families().items()
+    if found.generic is not None
+}
+globals().update({decode.__name__: decode for decode in _GENERIC.values()})
+
+
+_CODE_SHAPES = (
     _secplus_v1,
     _pt2262_ev1527, _space_first_1_2, _mark_first_1_2, _manchester_somfy,
     _header_mark_first_1_2, _distance_1_5,
 )
+# The readers written as code, by the name a family's map calls them.
+READERS = {decode.__name__.lstrip("_"): decode for decode in _CODE_SHAPES}
+# Every reader a frame is tried against: the code readers, then one per
+# map read by the generic reader.
+_SHAPES = (*_CODE_SHAPES, *_GENERIC.values())
 
 
 # ---------------------------------------------------------------------------
 # Captured rolling codes: never sent
 # ---------------------------------------------------------------------------
 
-# The families whose code changes on every press. HAIR never sends one it
-# heard: a saved one won't work a second time.
-ROLLING_FAMILIES = frozenset({"keeloq", "somfy_rts", "secplus_v1"})
+# The families whose code changes on every press (a map with an
+# ``identity``). HAIR never sends one it heard: a saved one won't work a
+# second time.
+ROLLING_FAMILIES = rf_registry.rolling_families()
 
 
-def rolling_family(frame: list[int] | tuple[int, ...] | None) -> str | None:
+def rolling_family(frame: Frame, *, frequency_hz: int | None = None) -> str | None:
     """The rolling family a frame reads as, or None.
 
     Hidden families count: a frame is refused for what it is, not for
@@ -1343,7 +1421,7 @@ def rolling_family(frame: list[int] | tuple[int, ...] | None) -> str | None:
     if not frame:
         return None
     try:
-        return _rolling_family(tuple(int(v) for v in frame))
+        return _rolling_family(tuple(int(v) for v in frame), _near(frequency_hz))
     except Exception:
         _LOGGER.warning(
             "Radio rolling-code check failed; the code is treated as fixed",
@@ -1353,10 +1431,10 @@ def rolling_family(frame: list[int] | tuple[int, ...] | None) -> str | None:
 
 
 @lru_cache(maxsize=1024)
-def _rolling_family(frame: tuple[int, ...]) -> str | None:
+def _rolling_family(frame: tuple[int, ...], near: frozenset[str] = frozenset()) -> str | None:
     # Rolling if any shape that fits reads it as rolling, so a frame two
     # shapes fit is refused when either says it changes on every press.
-    for read in _fitting_reads(frame):
+    for read in _reads(frame, near):
         for fit in read.fits:
             if fit.key in ROLLING_FAMILIES:
                 return fit.key
@@ -1367,17 +1445,12 @@ def _rolling_family(frame: tuple[int, ...]) -> str | None:
 # Rolling codes: identity from the fixed part
 # ---------------------------------------------------------------------------
 
-# The fixed fields of each rolling family, in identity order: who sent it
-# and which button, one pair per layout the family may use, tried in
-# turn. KeeLoq's low battery and repeat bits sit in the clear part too but
-# change between presses, so they are left out.
-_ROLLING_FIXED = {
-    "keeloq": (("serial", "buttons"),),
-    "somfy_rts": (("address", "command"),),
-    # A remote and its button where the layout is known, else the whole
-    # fixed code with no button: one card and one row per button.
-    "secplus_v1": (("remote", "button"), ("code", None)),
-}
+# A rolling family's map names its fixed fields (``identity.layouts``):
+# who sent it and which button, one pair per layout the family may use,
+# tried in turn, and the field that keys the card where it isn't the
+# whole remote (an MC64 remote's channels are rows on one card).
+# KeeLoq's low battery and repeat bits sit in the clear part too but
+# change between presses, so its map leaves them out.
 # What a KeeLoq word with all four buttons carries: a seed, sent to pair a
 # receiver, in place of the encrypted part.
 KEELOQ_SEED_BUTTONS = "all (seed)"
@@ -1398,6 +1471,9 @@ class RollingIdentity:
     remote: str
     button: str
     rolling: int | None = field(default=None, repr=False, compare=False)
+    # The card's key where it isn't ``remote`` (an MC64 remote's address,
+    # whose channels each count on their own).
+    card: str | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -1406,7 +1482,7 @@ class RollingIdentity:
     @property
     def device_key(self) -> str:
         """The Sniffer card: one per remote."""
-        return f"DEV:RF:{self.family}:{self.remote}"
+        return f"DEV:RF:{self.family}:{self.card or self.remote}"
 
     @property
     def seed(self) -> bool:
@@ -1414,8 +1490,33 @@ class RollingIdentity:
         return self.family == "keeloq" and self.button == KEELOQ_SEED_BUTTONS
 
 
+def rolling_address(family: str, remote: str) -> str:
+    """The remote as a person holds it: the address alone for an MC64
+    remote, whose ``remote`` is the address and a channel; the remote
+    itself for every other family. A pairing and a Sniffer card are
+    both keyed by it."""
+    return rf_registry.remote_address(family, remote)
+
+
+def channel_button(decoded_fingerprint: str | None) -> tuple[str, str] | None:
+    """A named row in words, short and long: ("C2\u00b7B1", "Channel 2
+    \u00b7 Button 1") for an MC64 row, ("C1\u00b7Up", "Channel 1 \u00b7
+    Up") for a Wistar one. The names are the family's map's
+    (``rf_registry.row_name``), the ones the panel is sent with the row.
+    None for a row whose family names nothing."""
+    name = rf_registry.row_name(decoded_fingerprint)
+    return (name.short, name.text) if name is not None else None
+
+
+def rolling_device_key(family: str, remote: str) -> str:
+    """The Sniffer card of a rolling remote known by its family and
+    remote (a pairing, a trigger's identity): the address alone for an
+    MC64 remote, whose remote is the address and a channel."""
+    return f"DEV:RF:{family}:{rolling_address(family, remote)}"
+
+
 def rolling_identity(
-    frame: list[int] | tuple[int, ...] | None,
+    frame: Frame, *, frequency_hz: int | None = None
 ) -> RollingIdentity | None:
     """The fixed-part identity of a rolling-code frame, or None.
 
@@ -1427,7 +1528,7 @@ def rolling_identity(
     if not frame:
         return None
     try:
-        return _rolling_identity(tuple(int(v) for v in frame))
+        return _rolling_identity(tuple(int(v) for v in frame), _near(frequency_hz))
     except Exception:
         _LOGGER.warning(
             "Radio rolling-code identity failed; the code keeps its frame identity",
@@ -1437,23 +1538,67 @@ def rolling_identity(
 
 
 @lru_cache(maxsize=1024)
-def _rolling_identity(frame: tuple[int, ...]) -> RollingIdentity | None:
+def _rolling_identity(
+    frame: tuple[int, ...], near: frozenset[str] = frozenset()
+) -> RollingIdentity | None:
+    found = _identity(frame, near)
+    return found if found is not None and found.family in ROLLING_FAMILIES else None
+
+
+def fixed_identity(
+    frame: Frame, *, frequency_hz: int | None = None
+) -> RollingIdentity | None:
+    """The identity of a fixed-code frame whose family's map gives one
+    (a card per remote, a row per button), or None. Never a rolling
+    frame's: that is ``rolling_identity``, and everything that judges a
+    press as rolling asks that one. Its ``rolling`` is None. Fails open
+    to None, logged at warning: the frame keeps its frame identity.
+
+    A family whose map claims only frames heard near its frequency gives
+    no identity to a frame whose ``frequency_hz`` is not known."""
+    if not frame:
+        return None
+    try:
+        return _fixed_identity(tuple(int(v) for v in frame), _near(frequency_hz))
+    except Exception:
+        _LOGGER.warning(
+            "Radio identity failed; the code keeps its frame identity", exc_info=True,
+        )
+        return None
+
+
+@lru_cache(maxsize=1024)
+def _fixed_identity(
+    frame: tuple[int, ...], near: frozenset[str] = frozenset()
+) -> RollingIdentity | None:
+    found = _identity(frame, near)
+    return found if found is not None and found.family not in ROLLING_FAMILIES else None
+
+
+def _identity(frame: tuple[int, ...], near: frozenset[str]) -> RollingIdentity | None:
     # Only when exactly one shape fits: a frame two shapes fit keeps the
     # identity every other radio frame has (and is still never sent).
-    reads = _fitting_reads(frame)
+    reads = _reads(frame, near)
     if len(reads) != 1:
         return None
     read = reads[0]
-    if len(read.fits) != 1 or read.fits[0].key not in _ROLLING_FIXED:
+    if len(read.fits) != 1:
         return None
     fit = read.fits[0]
+    found = rf_registry.family(fit.key)
+    if found is None or found.identity is None:
+        return None
     values = dict(fit.fields)
-    for remote_name, button_name in _ROLLING_FIXED[fit.key]:
-        if remote_name in values and (button_name is None or button_name in values):
+    card_name = found.identity.card
+    for layout in found.identity.layouts:
+        if all(name in values for name in layout.remote) and (
+            layout.button is None or layout.button in values
+        ):
             return RollingIdentity(
                 family=fit.key,
-                remote=values[remote_name],
-                button=values[button_name] if button_name else "",
+                remote="-".join(values[name] for name in layout.remote),
+                button=values[layout.button] if layout.button else "",
                 rolling=fit.rolling,
+                card=values.get(card_name) if card_name else None,
             )
     return None

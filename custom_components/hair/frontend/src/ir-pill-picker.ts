@@ -102,6 +102,9 @@ export class IrPillPicker extends LitElement {
     private _onKey(e: KeyboardEvent): void {
         e.stopPropagation();
         if (e.key === "Escape") {
+            // An open menu takes Escape, so a dialog around the pill (the
+            // Learn tab) stays open.
+            if (this._menu !== null) e.preventDefault();
             this._close();
             return;
         }

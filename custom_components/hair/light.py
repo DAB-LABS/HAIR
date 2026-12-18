@@ -115,9 +115,10 @@ class HAIRLightEntity(RestoreEntity, LightEntity):
 
     @property
     def color_mode(self) -> ColorMode:
-        mapping = self._entity_config.command_mapping
-        if "brightness_up" in mapping or "brightness_down" in mapping:
-            return ColorMode.BRIGHTNESS
+        """On and off only. Brightness Up and Down are steps from an
+        unknown level: HAIR can neither set a brightness nor say what it
+        is, so a brightness slider would move without changing the
+        light. The commands stay as buttons."""
         return ColorMode.ONOFF
 
     @property

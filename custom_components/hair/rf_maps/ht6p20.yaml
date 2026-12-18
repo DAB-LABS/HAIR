@@ -1,0 +1,10 @@
+# HT6P20: 24 bits and a 0101 end code, fixed.
+schema_version: "0.1"
+family: ht6p20
+name: HT6P20
+aliases: [HT6P20B2, HT6P20D2, HT6P20F2]
+shown: true
+evidence: "Holtek HT6P20B2/D2/F2 datasheet Rev 1.10 (shown on the datasheet alone)"
+reader: space_first_1_2
+# The pilot: 23 lambda low.
+gap_units: 23

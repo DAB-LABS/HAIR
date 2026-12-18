@@ -113,7 +113,8 @@ ready and green means it is listening; a click starts or stops it. The chip
 drains over the window and glows each time a code is heard.
 
 **Mirror.** A log of every IR and RF command Home Assistant sends,
-whether anything heard it or not. Useful for working out whether a send
+whether anything heard it or not, and of every button on a Remote or in HAIR
+Triggers that your house has heard. Useful for working out whether a send
 actually went out and through which emitter or transmitter. It is also a way
 to get codes into HAIR: press a button in a vendor app, and if a receiver
 hears it, the code lands here.
@@ -307,7 +308,9 @@ travel with a wig.
 
 **Family.** The chip a radio remote is built on, such as EV1527 or PT2262. When HAIR recognizes it, a radio row's protocol pill names it and its tooltip shows the code's fields. A radio code HAIR does not recognize shows no pill.
 
-**Rolling code.** A remote that sends a different code on every press, as most car keys and modern garage doors do. A KeeLoq, Somfy RTS or Security+ 1.0 code is marked as a rolling code, and HAIR never sends a rolling code it heard. HAIR recognizes a KeeLoq, Somfy RTS or Security+ 1.0 button by the part of the code that doesn't change, so its presses can be a trigger; other rolling-code remotes get a new row for each press.
+**Rolling code.** A remote that sends a different code on every press, as most car keys and modern garage doors do. A KeeLoq, Somfy RTS, Security+ 1.0, MC64 or Wistar code is marked as a rolling code, and HAIR never sends a rolling code it heard. HAIR recognizes a KeeLoq, Somfy RTS, Security+ 1.0, MC64 or Wistar button by the part of the code that doesn't change, so its presses can be a trigger; other rolling-code remotes get a new row for each press.
+
+**Sync.** Making HAIR keep a rolling-code remote's counter (Security+ 1.0, Somfy RTS, MC64, Wistar), from the clock with a plus on its Sniffer card, so a recording of an earlier press fires nothing. Syncing isn't a lock. [Radio remotes](rf.md#sync-a-rolling-code-remote) has the steps.
 
 **Capture window.** The time a receiver takes new codes. A capture device hears only inside one. An always-on radio receiver hears known codes all the time and takes new codes only inside one. Opened from the receiver's pill on the Sniffer, or by a Listen in the editor.
 
@@ -366,10 +369,13 @@ Every trigger belongs to a Remote, HAIR Triggers by default.
 **Minimum hits.** How many presses within a short window before the trigger
 fires, so an accidental single press does not set something off.
 
-**Tap and hold.** A single tap on a handset counts once. Holding a button
-steps about three times a second, through the trigger and through any Device
-the Remote is pinned to. A quick double press counts twice when the remote's
-own frames mark the second press as new, as NEC, JVC and RC5/RC6 remotes do.
+**Tap and hold.** A single tap on a handset counts once. Holding an infrared
+button steps about three times a second through the trigger, and through a
+Device the Remote is pinned to when the pin's **Ignore echoes** is unchecked;
+checked, the pin sends about once every two seconds while the button is held.
+Holding a radio button counts as one press. A quick double press counts twice
+when the remote's own frames mark the second press as new, as NEC, JVC and
+RC5/RC6 remotes do.
 
 **Signal and Button.** Every trigger gives its button two entities on the
 Remote. The **Signal** ("Power - Signal") is the code as it arrives: its event,
@@ -383,6 +389,18 @@ Button is being held use the Button. A code that is long on its own, like an
 air conditioner's, needs four times its own length before it counts as held,
 so a handset that sends its message two or three times never reads as a hold.
 
+**Hold receiver.** A second infrared receiver on the same sensor as the main
+one, that hands over each repeat of a held button as it arrives. HAIR uses it
+only to time held buttons, so Held comes about half a second into a hold for
+Samsung, Sony and JVC remotes too, and never counts what it hears as presses.
+Most of HAIR's ESPHome configs have one; the stopwatch on its pill in the
+Sniffer turns hold timing on and off.
+
+**Held mark.** A small stopwatch and the seconds a button was held, at the end
+of a heard row in the Mirror and on the button's code in the Sniffer, when its
+latest press was held. The caret at the end of a heard row opens the button's
+recent presses.
+
 **Pin / PINNED.** Pin a Remote to a Device and pressing the handset sends the
 matching command out that Device's emitters; HAIR works out which button
 matches which command. Open the **PIN** row on a Remote's header or the
@@ -392,10 +410,19 @@ ever runs away, HAIR cuts that one pairing for a minute and writes a warning
 naming the Remote, the Device, and the command; the handset's triggers keep
 firing throughout.
 
-**Track only.** A pin's third choice, in the Device's settings beside **Send
-every press** and **Send every press except Power**. HAIR sends nothing and
-only moves the Device's state to match each press, for a device that hears the
-handset itself.
+**Track only.** A pin's third choice, in the Device's settings (or the
+Remote's, under **Pinned devices**) beside **Send every press** and **Send
+every press except Power**. HAIR sends nothing and only moves the Device's
+state to match each press, for a device that hears the handset itself.
+
+**Ignore echoes.** A box after a pin's choice in the Device's settings,
+or in the Remote's under **Pinned devices**, checked by default. HAIR then ignores a button for about two seconds after
+sending it, so the Remote cannot hear the send and repeat it. Unchecked, for a
+receiver that cannot hear the Device's emitter, a repeated press is sent at
+once. If the receiver hears the emitter after all, a press repeats by itself a
+few times before HAIR stops it, and a warning says to check the box again.
+Unchecked, a button held for more than a minute is stopped too, and the pin
+rests for a minute.
 
 **Echo.** Home Assistant hearing its own transmissions. If your house has both
 a blaster and a transceiver, your receivers hear what your emitters send. HAIR
@@ -404,8 +431,8 @@ triggers or pinned sends, which would otherwise create a feedback loop.
 
 **Not heard.** In the Mirror, a send no receiver caught. Neutral, not an alarm,
 since many setups are transmit-only; it is how you spot a dead LED or a
-misaimed emitter. The **Not heard** pill and the **Emitter** dropdown narrow
-the Mirror to what you are chasing.
+misaimed emitter. The **Not heard** pill and the **Emitters** and **Receivers**
+filters narrow the Mirror to what you are chasing.
 
 ## Device settings
 
@@ -423,6 +450,11 @@ overrule the command, so a plug that has not reported the new draw yet cannot
 flip the device back. An on/off entity that still disagrees when the settle
 time ends wins. A typed Remote that is a media player, fan, light or switch can
 have its own power sensor, set in the Remote's settings.
+
+**Confirm off.** For a unit that asks you to confirm before it turns off,
+such as a projector: HAIR sends a second command (Off, or any of the Device's
+commands) a set time after Off, whenever Home Assistant turns the Device off.
+In the Device's Power settings.
 
 **Room sensors.** On a state-matrix climate Device, a temperature sensor, a
 humidity sensor, or both, shown live under the thermostat card. Display only.

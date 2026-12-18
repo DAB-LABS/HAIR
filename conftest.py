@@ -80,6 +80,20 @@ class _State:
         )
 
 
+# homeassistant.exceptions: the errors an entity raises to a service call.
+class _HomeAssistantError(Exception):
+    pass
+
+
+class _ServiceValidationError(_HomeAssistantError):
+    pass
+
+
+_stub("homeassistant.exceptions", {
+    "HomeAssistantError": _HomeAssistantError,
+    "ServiceValidationError": _ServiceValidationError,
+})
+
 _stub("homeassistant.core", {
     "HomeAssistant": MagicMock,
     "callback": lambda fn: fn,
@@ -237,6 +251,8 @@ class _MediaPlayerEntityFeature:
     PLAY = 16384
     PAUSE = 32768
     STOP = 65536
+    PREVIOUS_TRACK = 131072
+    NEXT_TRACK = 262144
     def __init__(self, val=0): self._val = val
     def __or__(self, other):
         if isinstance(other, int):
@@ -312,6 +328,8 @@ _stub("homeassistant.components.climate", {
     # Needed since climate.py restores the starred preset with a match
     # check (restore completeness, 2026-08-23).
     "ATTR_PRESET_MODE": "preset_mode",
+    "SWING_ON": "on",
+    "SWING_OFF": "off",
     "ClimateEntity": _ClimateEntity,
     "ClimateEntityFeature": _ClimateEntityFeature,
     "HVACMode": _HVACMode,

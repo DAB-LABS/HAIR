@@ -15,6 +15,12 @@ any other receiver's.
 Nothing here names an integration. HAIR reads a few state attributes on your
 receiver entity, and any integration that sets them gets the same treatment.
 
+From Home Assistant 2027.1, a receiver's own state, the time it last received
+a signal, moves only when at least one integration subscribed to it recognizes
+the signal. HAIR answers yes for a code a user set up in HAIR and for anything
+heard while a window HAIR opened is open, and no for the rest. HAIR still
+receives every signal your receiver reports, whatever it answers.
+
 ## The attributes
 
 Set these as extra state attributes on the receiver entity itself, the

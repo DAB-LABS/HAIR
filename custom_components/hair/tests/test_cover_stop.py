@@ -98,13 +98,22 @@ class TestTheMapping:
             assert auto_map_feature(name.strip(), DeviceType.MEDIA_PLAYER) == "turn_off"
 
     @pytest.mark.parametrize(
-        "device_type",
-        [t for t in DeviceType if t != SCREEN] + [None],
+        "device_type", [DeviceType.MEDIA_PLAYER, DeviceType.OTHER, None],
     )
-    def test_every_other_type_is_unchanged(self, device_type):
+    def test_a_type_that_has_the_keys_is_unchanged(self, device_type):
         assert auto_map_feature("Stop", device_type) == "stop"
         assert auto_map_feature("Up", device_type) == "navigate_up"
         assert auto_map_feature("Down", device_type) == "navigate_down"
+
+    @pytest.mark.parametrize(
+        "device_type",
+        [DeviceType.AC, DeviceType.FAN, DeviceType.LIGHT, DeviceType.SWITCH],
+    )
+    def test_a_type_without_them_maps_nothing(self, device_type):
+        # A name maps only to a key its type offers.
+        assert auto_map_feature("Stop", device_type) is None
+        assert auto_map_feature("Up", device_type) is None
+        assert auto_map_feature("Down", device_type) is None
 
     def test_the_screen_templates_all_map_to_what_a_screen_offers(self):
         offered = {key for key, _ in ACTION_OPTIONS[SCREEN]}

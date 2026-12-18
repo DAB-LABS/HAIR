@@ -14,7 +14,7 @@ On Home Assistant 2026.11, the board shows its **433MHz RF Transmitter** (full c
 
 ## Variants
 
-**Minimal** (`athom-rf-ir-remote-minimal.yaml`): IR transmitter and receiver, and the RF receiver, with the board settings, pins and ids from Athom's own config. Nothing is pulled from Athom's package, so HAIR's receiver timing applies. RF send, BLE proxy, climate IR, status LED and button are not configured.
+**Minimal** (`athom-rf-ir-remote-minimal.yaml`): IR transmitter and receiver, an IR hold receiver, and the RF receiver, with the board settings, pins and ids from Athom's own config. Nothing is pulled from Athom's package, so HAIR's receiver timing applies. RF send, BLE proxy, climate IR, status LED and button are not configured.
 
 **Full** (`athom-rf-ir-remote-full.yaml`): Standalone config with no package import. Every component is laid out with comments so you can see and customize everything, including RF, BLE proxy, climate IR and diagnostics. Based on Athom's v3.0.1 config.
 
@@ -22,9 +22,13 @@ On Home Assistant 2026.11, the board shows its **433MHz RF Transmitter** (full c
 
 Start with **minimal** if HAIR should hear IR and 433 MHz remotes and send IR. Use **full** if you also want to send on 433 MHz, or want the BLE proxy, the climate entity, or the diagnostic sensors.
 
+## The IR hold receiver
+
+The minimal config has a second receiver on the IR pin, "IR Hold Receiver". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main IR receiver still hears long air-conditioner presses whole. HAIR knows it by the word "hold" in its name and uses it only to time held buttons, so a press is never counted twice; the stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice, so remove it instead if you don't want it. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history. If you don't want it, remove its two blocks and set the IR receiver back to 384. The full config has one too, commented out and off, because its four channels already use all 512 RMT symbols: turning it on means removing the RF transmitter, or cutting the IR receiver to 256, which cuts the longest air-conditioner presses. The comments at the block say how. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## HA version notes
 
-HAIR subscribes to the native `InfraredReceiverEntity` that the `ir_rf_proxy` platform exposes, which needs **HA 2026.6+**. Both configs set the receiver to `clock_resolution: 400000` and `idle: 80ms`, and give it room for the longest air-conditioner presses: 384 symbols in the minimal config, 320 in the full one. The original ESP32 has 512 RMT symbols for every channel together. Minimal uses 64 (IR send) + 384 (IR receive) + 64 (RF receive). Full adds RF send, so IR receive gives up 64: 64 + 64 + 320 + 64. A 433 MHz fixed-code frame is about 25 pairs, so the RF receiver's 64 holds one at least twice. [Receiver timing](../../docs/receiver-timing.md) explains why.
+HAIR subscribes to the native `InfraredReceiverEntity` that the `ir_rf_proxy` platform exposes, which needs **HA 2026.6+**. Both configs set the receiver to `clock_resolution: 400000` and `idle: 80ms`, and give it 320 symbols, room for the longest air-conditioner presses. The original ESP32 has 512 RMT symbols for every channel together. Minimal uses 64 (IR send) + 320 (IR receive) + 64 (IR hold receiver) + 64 (RF receive). Full has RF send in place of the hold receiver: 64 + 64 + 320 + 64. A 433 MHz fixed-code frame is about 25 pairs, so the RF receiver's 64 holds one at least twice. [Receiver timing](../../docs/receiver-timing.md) explains why.
 
 ## Hardware
 

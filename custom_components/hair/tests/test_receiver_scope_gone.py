@@ -20,6 +20,7 @@ No real remote codes: the triggers here carry made-up fingerprints.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -469,12 +470,15 @@ class TestTheStrings:
             assert strings.get(key, "").strip(), (path.stem, key)
         assert "{name}" in strings["hdrchips.gone_title"]
 
-    def test_twelve_locales_and_zh_hant_in_english(self):
+    def test_twelve_locales_and_zh_hant_keeps_the_placeholders(self):
+        """zh-Hant may be translated: it only has to carry English's placeholders."""
         assert len(list(LOCALES.glob("*.json"))) == 12
         en = json.loads((LOCALES / "en.json").read_text(encoding="utf-8"))
         hant = json.loads((LOCALES / "zh-Hant.json").read_text(encoding="utf-8"))
         for key in self.KEYS:
-            assert hant[key] == en[key], key
+            assert set(re.findall(r"\{(\w+)\}", hant[key])) == set(
+                re.findall(r"\{(\w+)\}", en[key])
+            ), key
 
     def test_the_english(self):
         en = json.loads((LOCALES / "en.json").read_text(encoding="utf-8"))

@@ -1,0 +1,10 @@
+# PT2262: a tri-state fixed code, 12 symbols and a sync.
+schema_version: "0.1"
+family: pt2262
+name: PT2262
+aliases: [SC2262, HX2262, SC5262, PT2260, PT2264]
+shown: true
+evidence: "Princeton PT2272 V3.9, HX2262 and PT2260 V1.5 datasheets; measured on a keyfob"
+reader: pt2262_ev1527
+# The sync: a 1 T mark and a 31 T space.
+gap_units: 31

@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .command_templates import ACTION_ICONS
 from .const import DOMAIN
 from .entity_factory import button_unique_id, forget_entity_row
 from .models import IRDevice
@@ -111,6 +112,7 @@ class HAIRButtonEntity(ButtonEntity):
         self._manager = device_manager
         self._attr_unique_id = f"hair_{device.id}_btn_{command_id}"
         self._attr_name = command_name
+        self._shown_icon = self.icon
 
     @property
     def device_info(self) -> dict[str, Any]:
@@ -118,6 +120,18 @@ class HAIRButtonEntity(ButtonEntity):
             "identifiers": {(DOMAIN, self._device.id)},
             "name": self._device.name,
         }
+
+    @property
+    def icon(self) -> str | None:
+        """The icon of the action mapped to this command, if any."""
+        command = self._device.get_command(self._command_id)
+        if command is None:
+            return None
+        name = command.name.casefold()
+        for key, mapped in self._device.entity_config.command_mapping.items():
+            if mapped and str(mapped).casefold() == name and key in ACTION_ICONS:
+                return ACTION_ICONS[key]
+        return None
 
     async def async_press(self) -> None:
         """Send the IR command when the button is pressed."""
@@ -129,11 +143,15 @@ class HAIRButtonEntity(ButtonEntity):
     def update_command(
         self, device: IRDevice, command_id: str, command_name: str
     ) -> None:
-        """Update if the command was renamed."""
+        """Update if the command was renamed, or its action changed the
+        icon. The device record is often the same object, changed in
+        place, so the icon last shown is kept to compare against."""
         self._device = device
         self._command_id = command_id
-        if self._attr_name != command_name:
+        icon = self.icon
+        if self._attr_name != command_name or icon != self._shown_icon:
             self._attr_name = command_name
+            self._shown_icon = icon
             if self.hass is None:
                 # Race: entity instantiated and tracked in the platform's local
                 # dict but not yet registered with HA via async_add_entities.

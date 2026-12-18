@@ -32,7 +32,7 @@ from typing import Any
 from .const import MEDIUM_IR, MEDIUM_RF
 from .decoders import split_frames
 from .protocol_decode import format_fingerprint
-from .rf_family import family_slots
+from .rf_family import family_slots, rolling_family
 
 # A silence this long or longer ends a frame, for the "N frames" count.
 # The decoders each declare their own frame gap, 4 to 8 ms; this count is
@@ -54,6 +54,9 @@ STATIC_NO_BODY = "no_body"  # no frame with a body
 STATIC_SHORT = "short"  # too short to be a remote's: a vote, or every lone piece
 STATIC_LONE = "lone"  # a frame whose burst never voted
 STATIC_REPLAY = "replay"  # a rolling code that button already sent
+STATIC_OUT_OF_STEP = "out_of_step"  # a paired remote far ahead of its counter
+STATIC_PAIRED_REPLAY = "paired_replay"  # a paired remote's old code, refused
+STATIC_NEAR_MISS = "near_miss"  # a lone frame whose twin came back too late
 
 # Echo kinds, as the verdict reports them.
 ECHO_SEND = "send"
@@ -75,6 +78,9 @@ KNOWN_FROM_SNIFFER = "sniffer"
 STAGE_PRESS = "press"
 STAGE_FRAME = "frame"
 STAGE_STATIC = "static"
+# An infrared frame from a hold ear (hold_ear.py): timing only, never a
+# press, a row or a code.
+STAGE_HOLD = "hold"
 
 CandyListener = Callable[[dict[str, Any]], None]
 
@@ -231,6 +237,43 @@ def ditto_event(
     }
 
 
+def hold_event(
+    *,
+    ts: float,
+    entity_id: str | None,
+    name: str | None,
+    raw: list[int] | None,
+    carrier_hz: int | None = None,
+) -> dict[str, Any]:
+    """A frame a paired hold ear handed over, printed before it leaves
+    the capture path. No verdict: HAIR does not look it up."""
+    timings = [int(v) for v in (raw or [])]
+    return {
+        "ts": ts,
+        "dir": "rx",
+        "entity_id": entity_id,
+        "name": name,
+        "medium": MEDIUM_IR,
+        "stage": STAGE_HOLD,
+        "verdict": None,
+        "known_from": None,
+        "known_name": None,
+        "protocol": None,
+        "address": None,
+        "command": None,
+        "fingerprint": None,
+        "covers": None,
+        "carrier_hz": int(carrier_hz) if carrier_hz else None,
+        "frames": frame_count(timings),
+        "pronto": None,
+        "raw": timings,
+        "ditto": False,
+        "echo": None,
+        "echo_of": None,
+        "echo_via": None,
+    }
+
+
 def tx_event(
     *,
     ts: float,
@@ -310,13 +353,18 @@ def rf_press_event(
     echo: str | None = None,
     echo_of: int | None = None,
     echo_via: str | None = None,
+    paired: str | None = None,
 ) -> dict[str, Any]:
     """A radio press that passed the vote.
 
     ``n`` is the normalized capture; ``n.rf`` holds the vote. ``frame``,
     ``frequency_hz`` and ``gap_us`` are what a row minted from it holds.
     ``raw`` is the capture as received, or, for a press assembled from
-    several captures, the voted frame again.
+    several captures, the voted frame again. ``paired`` is what a paired
+    remote's press was (``"in_step"``, or ``"new_channel"``: a new
+    channel's first press, filed but not fired), or None.
+    ``rolling`` tells the panel to print no ``.sub`` for it: a copy of a
+    rolling code would only work where the real receiver missed it.
     """
     rf = n.rf
     event = _rf_rx_base(
@@ -339,10 +387,21 @@ def rf_press_event(
         "body_edges": rf.body_edges,
         "frame": _ints(rf.frame),
         "raw": _ints(raw if raw is not None else rf.frame),
+        "paired": paired,
+        "rolling": _rolling(rf.frame, frequency_hz),
         # The family label: a label only, never part of the identity.
-        **family_slots(rf.frame),
+        **family_slots(rf.frame, frequency_hz=frequency_hz),
     })
     return event
+
+
+def _rolling(frame: Any, frequency_hz: int | None = None) -> bool:
+    try:
+        return rolling_family(
+            list(frame) if frame else None, frequency_hz=frequency_hz
+        ) is not None
+    except Exception:
+        return False
 
 
 def rf_frame_event(
@@ -381,7 +440,9 @@ def rf_frame_event(
         "body_edges": body_edges,
         "frame": _ints(frame),
         "raw": _ints(raw),
-        **family_slots(frame),
+        "paired": None,
+        "rolling": _rolling(frame, frequency_hz),
+        **family_slots(frame, frequency_hz=frequency_hz),
     })
     return event
 
@@ -412,11 +473,12 @@ def rf_static_capture_event(
     name: str | None,
     raw: list[int] | None,
     reason: str,
+    after_s: float | None = None,
 ) -> dict[str, Any]:
     """One static capture, for a subscription that asked for them.
 
-    ``reason`` says why it is static: ``no_body``, ``short``, ``lone`` or
-    ``replay``.
+    ``reason`` says why it is static: ``no_body``, ``short``, ``lone``,
+    ``replay`` or ``near_miss`` (with ``after_s``, how late its twin came).
     """
     timings = _ints(raw)
     return {
@@ -428,6 +490,7 @@ def rf_static_capture_event(
         "reason": reason,
         "raw": timings,
         "values": len(timings),
+        "after_s": after_s,
     }
 
 
@@ -473,7 +536,7 @@ def rf_tx_event(
         "command_name": command_name,
         "sends": max(1, int(sends or 1)),
         "origin": origin,
-        **family_slots(frame),
+        **family_slots(frame, frequency_hz=frequency_hz),
         "frequency_hz": frequency_hz,
         "on_air_hz": on_air_hz,
         "substituted": bool(substituted),

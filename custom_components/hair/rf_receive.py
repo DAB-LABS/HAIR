@@ -321,7 +321,7 @@ class RfReceiverTracker:
     def __init__(
         self,
         hass: HomeAssistant,
-        on_signal: Callable[[Any, str], None],
+        on_signal: Callable[[Any, str], bool | None],
         *,
         on_attach: Callable[[str], None] | None = None,
         on_detach: Callable[[str], None] | None = None,

@@ -359,6 +359,7 @@ class TestTheDoor:
             assert conn.send_result.call_args.args[1] == {
                 "follow_only_device_ids": follow,
                 "track_only_device_ids": track,
+                "echoes_heard_device_ids": [],
             }
         assert store.async_save.await_count == 3
 

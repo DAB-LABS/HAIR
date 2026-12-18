@@ -135,7 +135,11 @@ class TriggerManager:
         # TriggerManager on its command-edit path).
         self._device_manager = device_manager
         self._retransmit: RetransmitDispatcher | None = (
-            RetransmitDispatcher(hass, self._send_bound_command)
+            RetransmitDispatcher(
+                hass, self._send_bound_command,
+                echoes_heard=self._pin_hears_echoes,
+                air_left=self._pin_air_left,
+            )
             if device_manager is not None
             else None
         )
@@ -291,12 +295,92 @@ class TriggerManager:
         capture matched, while the dittos keep coming. It reaches
         nothing but the hold tracker.
         """
-        key = receiver_entity_id or "__legacy__"
+        self._continue_hold(
+            receiver_entity_id or "__legacy__",
+            dataclasses.replace(sample, receiver=receiver_entity_id),
+        )
+
+    def _continue_hold(self, key: str, sample: Sample) -> None:
         last = self._last_hold_match.get(key)
         if last is None:
             return
         trigger_ids, at = last
         if sample.at - at > DITTO_INTER_FRAME_MAX_S:
+            self._last_hold_match.pop(key, None)
+            return
+        self._last_hold_match[key] = (trigger_ids, sample.at)
+        for trigger_id in trigger_ids:
+            self._observe_hold(trigger_id, sample)
+
+    # --- a hold receiver's frames (hold_ear.py) ------------------------
+    #
+    # A hold receiver hands over every repeat of a held button as it
+    # comes, ahead of its main receiver. Its frames reach the hold
+    # tracker and nothing else: no fire, no hit, no fire window, no
+    # Signal event. They are matched by identity as any capture is, under
+    # the MAIN receiver's scope (a hold receiver is in no scope of its
+    # own), and the Button events name the main receiver. Its dittos are
+    # keyed on the hold receiver itself, so they continue what its own
+    # last frame matched and never the main receiver's.
+
+    def on_hold_ear_frame(
+        self,
+        ear: str,
+        main: str,
+        fingerprint: str,
+        *,
+        protocol: str | None,
+        code: str | None,
+        sample: Sample,
+        byte_hash: str | None = None,
+        decoded_fingerprint: str | None = None,
+        norm_fp: str | None = None,
+        decode_covers: bool | None = None,
+    ) -> list[str]:
+        """A full frame from ``ear``, the hold receiver of ``main``.
+
+        Returns the triggers whose press it continued (or opened).
+        """
+        try:
+            triggers = self._store.get_triggers_for_signal(
+                protocol, code, fingerprint, byte_hash, decoded_fingerprint,
+                norm_fp, decode_covers,
+            )
+            ids = [t.id for t in triggers if self._receiver_scope_matches(t, main)]
+        except Exception:
+            _LOGGER.debug("No trigger look-up for a hold receiver's frame", exc_info=True)
+            ids = []
+        if not ids:
+            # Another button: its dittos are not this press's.
+            self._last_hold_match.pop(ear, None)
+            return []
+        self._last_hold_match[ear] = (ids, sample.at)
+        sample = dataclasses.replace(sample, receiver=main, ear=True)
+        for trigger_id in ids:
+            self._observe_hold(trigger_id, sample)
+        return ids
+
+    def on_hold_ear_ditto(self, ear: str, main: str, sample: Sample) -> None:
+        """An NEC ditto from ``ear``: it continues its last frame's press."""
+        self._continue_hold(ear, dataclasses.replace(sample, receiver=main, ear=True))
+
+    def hold_ear_echo(self, ear: str) -> None:
+        """``ear`` heard HAIR's own send: its dittos continue nothing."""
+        self._last_hold_match.pop(ear, None)
+
+    def on_more(self, receiver_entity_id: str | None, sample: Sample) -> None:
+        """More of a radio press that already voted on this receiver (a
+        board that hands over one frame per capture votes at the second
+        copy, rf_burst): it continues the press of the triggers that
+        press matched, for the hold tracker only."""
+        from .const import RF_LONE_WAIT_S
+
+        key = receiver_entity_id or "__legacy__"
+        last = self._last_hold_match.get(key)
+        if last is None:
+            return
+        trigger_ids, at = last
+        if sample.at - at > RF_LONE_WAIT_S:
             self._last_hold_match.pop(key, None)
             return
         self._last_hold_match[key] = (trigger_ids, sample.at)
@@ -308,6 +392,33 @@ class TriggerManager:
         """A trigger went away: drop its open press without a word."""
         with contextlib.suppress(Exception):
             self._holds.forget(trigger_id)
+
+    def recognizes(
+        self,
+        fingerprint: str,
+        *,
+        protocol: str | None,
+        code: str | None,
+        receiver_entity_id: str | None,
+        byte_hash: str | None,
+        decoded_fingerprint: str | None,
+        norm_fp: str | None,
+        decode_covers: bool | None,
+    ) -> bool:
+        """Would this capture reach an enabled trigger on this receiver?
+
+        The look-up ``on_signal_captured`` starts with, and the receiver
+        scope it applies, read only: nothing counts, fires, holds or
+        dedups. For the receiver callback's answer (Home Assistant 2027.1).
+        """
+        triggers = self._store.get_triggers_for_signal(
+            protocol, code, fingerprint, byte_hash, decoded_fingerprint,
+            norm_fp, decode_covers,
+        )
+        return any(
+            self._receiver_scope_matches(trigger, receiver_entity_id)
+            for trigger in triggers
+        )
 
     def on_signal_captured(
         self,
@@ -892,8 +1003,25 @@ class TriggerManager:
         )
         return self._retransmit.dispatch(target, label)
 
+    def _pin_hears_echoes(self, target: Target) -> bool:
+        """Is this target's pin one with Ignore echoes unchecked (GH #378)?
+        A follow sends nothing, so it never is."""
+        remote_id, device_id, command_id = target
+        if command_id.startswith(FOLLOW_TARGET_PREFIX):
+            return False
+        remote = self._store.get_trigger_remote(remote_id)
+        return remote is not None and not remote.ignores_echoes(device_id)
+
+    def _pin_air_left(self, target: Target) -> float:
+        """How long the target's device still has on the air, read as a
+        relay's send returns (GH #378): an emitter can ack before a
+        bundled burst has played."""
+        air_left = getattr(self._device_manager, "air_left_s", None)
+        left = air_left(target[1]) if callable(air_left) else 0.0
+        return float(left) if isinstance(left, int | float) else 0.0
+
     async def _send_bound_command(
-        self, device_id: str, command_id: str
+        self, device_id: str, command_id: str, remote_id: str | None = None
     ) -> None:
         """Send one bound target the device's own way.
 
@@ -910,7 +1038,28 @@ class TriggerManager:
         listener, which owns both lattices, and comes back through the
         same broadcast path -- one dispatcher, one coalescer, one loop
         breaker for both kinds of retransmit.
+
+        A pin with Ignore echoes unchecked (GH #378) sends with its
+        remote's receivers marked (``pin_echo``), so the echo ticket the
+        send mints is not claimed on them and the next press of the same
+        button reaches the remote at once.
         """
+        remote = (
+            self._store.get_trigger_remote(remote_id)
+            if remote_id is not None else None
+        )
+        if remote is not None and not remote.ignores_echoes(device_id):
+            from .pin_echo import no_claim_on_for, relaying_with_echoes_heard
+
+            with relaying_with_echoes_heard(
+                no_claim_on_for(remote.receiver_scope)
+            ):
+                await self._send_bound(device_id, command_id)
+            return
+        await self._send_bound(device_id, command_id)
+
+    async def _send_bound(self, device_id: str, command_id: str) -> None:
+        """``_send_bound_command``'s send, by the target's kind."""
         follow = command_id.startswith(FOLLOW_TARGET_PREFIX)
         if follow:
             # Followed, not sent (GH #183): the press is announced to

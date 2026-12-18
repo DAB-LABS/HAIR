@@ -1449,6 +1449,37 @@ class MatrixListener:
 
     # --- Hearing ------------------------------------------------------
 
+    def recognizes(
+        self,
+        signal_fingerprint: str | None,
+        byte_hash: str | None,
+        decoded_fingerprint: str | None,
+        receiver_entity_id: str | None = None,
+        norm_fp: str | None = None,
+        decode_covers: bool | None = None,
+        capture: Capture | None = None,
+    ) -> bool:
+        """Is this capture a cell of a matrix Remote that hears this receiver?
+
+        ``on_signal_captured``'s match, read only: no dedup, no record, no
+        send, and an index not built yet answers no rather than building
+        one. For the receiver callback's answer (Home Assistant 2027.1).
+        """
+        for remote in self._store.get_all_trigger_remotes():
+            if not remote.climate_matrix:
+                continue
+            if not remote.matches_receiver(receiver_entity_id):
+                continue
+            index = self._index_cache.get(remote.id)
+            if index is None:
+                continue
+            if index.match(
+                decoded_fingerprint, signal_fingerprint, byte_hash, norm_fp,
+                decode_covers, capture,
+            ) is not None:
+                return True
+        return False
+
     async def on_signal_captured(
         self,
         signal_fingerprint: str | None,

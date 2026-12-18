@@ -157,7 +157,8 @@ export class IrEmitterPicker extends LitElement {
     private async _loadReceivers(): Promise<void> {
         if (!this.api) return;
         try {
-            const receivers = await this.api.listReceivers();
+            // Hold ears too: they are receivers, never emitters.
+            const receivers = await this.api.listReceivers(true);
             this._receiverIds = new Set(receivers.map((r) => r.entity_id));
         } catch {
             // Pre-2026.6 HA versions don't expose receivers; treat as empty.

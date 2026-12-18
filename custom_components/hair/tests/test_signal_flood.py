@@ -352,10 +352,17 @@ class TestHealPerformance:
         takes about 10 times as long at 10 times the rows, the old pass
         about 100 times. Each size is timed three times and the best kept,
         so a worker that is busy for a moment doesn't decide the result.
+
+        The floor is half a second. The linear heal of 5,000 rows can
+        take 0.05 s on a busy worker, which a floor of 0.05 s failed by a
+        tenth of a millisecond. The quadratic pass this guards against
+        makes 12.5M comparisons, well over a second even at 100 ns each,
+        so half a second still catches it, with ten times the linear
+        heal's time to spare.
         """
         reference = min(_timed_heal(500) for _ in range(3))
         elapsed = min(_timed_heal(5000) for _ in range(3))
-        limit = max(40 * reference, 0.05)
+        limit = max(40 * reference, 0.5)
         assert elapsed < limit, (
             f"heal took {elapsed:.2f}s for 5,000 rows against {reference:.4f}s "
             f"for 500 (limit {limit:.2f}s)"

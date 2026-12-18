@@ -26,6 +26,8 @@ from homeassistant.components.climate import (
     ATTR_PRESET_MODE,
     ATTR_SWING_MODE,
     ATTR_TEMPERATURE,
+    SWING_OFF,
+    SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -94,6 +96,16 @@ FAN_MODE_TO_FEATURE: dict[str, str] = {
     "high": "fan_high",
     "auto": "fan_auto",
 }
+
+# Swing on a flat AC: one button that toggles the louvres, or a code
+# each way. Any of them gives the entity Home Assistant's swing control,
+# with the two states on and off.
+SWING_TOGGLE_KEY = "swing_toggle"
+SWING_STATE_TO_FEATURE: dict[str, str] = {
+    SWING_ON: "swing_on",
+    SWING_OFF: "swing_off",
+}
+SWING_KEYS: tuple[str, ...] = (SWING_TOGGLE_KEY, *SWING_STATE_TO_FEATURE.values())
 
 
 async def async_setup_entry(
@@ -172,6 +184,9 @@ class _ClimateExtraStoredData(ExtraStoredData):
     # payload written before they existed still reads.
     wanted_fan: str | None = None
     wanted_swing: str | None = None
+    # The mode an entity restored OFF turns back on into, and whose fan
+    # and swing lists it offers while off. The state only says "off".
+    last_active_hvac_mode: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -191,6 +206,7 @@ class _ClimateExtraStoredData(ExtraStoredData):
             native_target_temperature=float(raw) if raw is not None else None,
             wanted_fan=_text("wanted_fan"),
             wanted_swing=_text("wanted_swing"),
+            last_active_hvac_mode=_text("last_active_hvac_mode"),
         )
 
 
@@ -460,8 +476,35 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
                 self._target_temperature = restored_temp
             if restored_fan is not None:
                 self._fan_mode = restored_fan
+            if restored_swing in SWING_STATE_TO_FEATURE:
+                self._swing_mode = restored_swing
         if restored_mode != HVACMode.OFF:
             self._last_active_hvac_mode = restored_mode
+        else:
+            # Restored OFF: the state does not say which mode it was on
+            # in last. Without it, the lists offered while off, and an
+            # "on" that goes back to the last mode, used the first mode,
+            # which may offer no fan at all, until it was turned on once.
+            self._last_active_hvac_mode = await self._restore_last_active_mode()
+
+    async def _restore_last_active_mode(self) -> HVACMode | None:
+        """The mode this entity was last on in, from its own payload.
+        None when it wrote none, or when the mode is no longer one this
+        entity offers (a re-fit, a re-adopt, a changed mapping)."""
+        extra = await self.async_get_last_extra_data()
+        stored = (
+            _ClimateExtraStoredData.from_dict(extra.as_dict())
+            if extra is not None else None
+        )
+        if stored is None or stored.last_active_hvac_mode is None:
+            return None
+        try:
+            mode = HVACMode(stored.last_active_hvac_mode)
+        except ValueError:
+            return None
+        if mode == HVACMode.OFF or mode not in self.hvac_modes:
+            return None
+        return mode
 
     async def _restore_native_temperature(self, last_state: State) -> float | None:
         """The restored target temperature, in THIS entity's native
@@ -512,6 +555,7 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         )
         return _ClimateExtraStoredData(
             target, wanted_fan=self._wanted_fan, wanted_swing=self._wanted_swing,
+            last_active_hvac_mode=self._last_active_hvac_mode,
         )
 
     def _capture_active_mode(self) -> None:
@@ -866,6 +910,14 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             if key == feature:
                 self._fan_mode = fan
                 return
+        if feature in SWING_KEYS:
+            if sent.command_name.casefold() in self._swing_toggle_names:
+                self._swing_mode = (
+                    SWING_OFF if self._flat_swing_mode == SWING_ON else SWING_ON
+                )
+            else:
+                self._swing_mode = SWING_ON if feature == "swing_on" else SWING_OFF
+            return
         if feature.startswith("temp_"):
             with contextlib.suppress(ValueError):
                 self._target_temperature = float(feature[len("temp_"):])
@@ -1259,6 +1311,8 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
 
         if config.fan_modes:
             features |= ClimateEntityFeature.FAN_MODE
+        if self._has_flat_swing:
+            features |= ClimateEntityFeature.SWING_MODE
         if config.temperature_presets:
             features |= ClimateEntityFeature.TARGET_TEMPERATURE
 
@@ -1375,24 +1429,58 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         return self._fan_mode
 
     @property
+    def _has_flat_swing(self) -> bool:
+        """A flat AC with a swing command mapped: toggle, on or off."""
+        if self._matrix_mode:
+            return False
+        mapping = self._device.entity_config.command_mapping
+        return any(mapping.get(key) for key in SWING_KEYS)
+
+    @property
+    def _swing_toggle_names(self) -> frozenset[str]:
+        """The swing commands that toggle, casefolded: Swing Toggle's, and
+        one command mapped to both Swing On and Swing Off. A Swing On or
+        Swing Off that is also one of these is sent as the toggle."""
+        mapping = self._device.entity_config.command_mapping
+        names = set()
+        if mapping.get(SWING_TOGGLE_KEY):
+            names.add(mapping[SWING_TOGGLE_KEY].casefold())
+        on, off = mapping.get("swing_on"), mapping.get("swing_off")
+        if on and off and on.casefold() == off.casefold():
+            names.add(on.casefold())
+        return frozenset(names)
+
+    @property
+    def _flat_swing_mode(self) -> str:
+        """The swing a flat AC is believed to be in. Off until a swing
+        command goes out, as power is off until one does."""
+        return self._swing_mode if self._swing_mode == SWING_ON else SWING_OFF
+
+    @property
     def swing_modes(self) -> list[str] | None:
-        # Swing exists only in matrix mode (no preset-mode device ever
-        # had it); verbatim for the same lookup-key reason as fans.
+        # A matrix lists the file's swings, verbatim for the same
+        # lookup-key reason as fans. A flat AC has on and off.
         if self._matrix_mode and self._matrix is not None:
             caps = self._list_mode_capabilities()
             if caps is None:
                 return list(self._matrix.swing_modes) or None
             return list(caps.swings) or None
+        if self._has_flat_swing:
+            return [SWING_ON, SWING_OFF]
         return None
 
     @property
     def swing_mode(self) -> str | None:
         # The same rule as ``fan_mode`` (GH #168).
-        if self._matrix_mode and self._matrix is not None:
-            caps = self._list_mode_capabilities()
-            if caps is not None and not caps.swings:
-                return None
-        return self._swing_mode
+        if self._matrix_mode:
+            if self._matrix is not None:
+                caps = self._list_mode_capabilities()
+                if caps is not None and not caps.swings:
+                    return None
+            return self._swing_mode
+        if self._has_flat_swing:
+            return self._flat_swing_mode
+        return None
 
     @property
     def preset_modes(self) -> list[str] | None:
@@ -1850,9 +1938,8 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
             self.async_write_ha_state()
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
-        # Matrix mode only: preset mode never advertises SWING_MODE, so
-        # HA never routes here for it.
         if not self._matrix_mode:
+            await self._async_set_flat_swing(swing_mode)
             return
         self._preset_mode = None
         self._swing_mode = swing_mode
@@ -1860,6 +1947,26 @@ class HAIRClimateEntity(RestoreEntity, ClimateEntity):
         if self._hvac_mode != HVACMode.OFF:
             await self._async_resolve_and_send(self._hvac_mode)
         self.async_write_ha_state()
+
+    async def _async_set_flat_swing(self, swing_mode: str) -> None:
+        """Swing on a flat AC: the code for the state asked for when the
+        remote has one, else the toggle, sent only when the louvres are
+        believed to be in the other state (as power is)."""
+        if swing_mode not in SWING_STATE_TO_FEATURE:
+            return
+        absolute = SWING_STATE_TO_FEATURE[swing_mode]
+        absolute_name = self._device.entity_config.command_mapping.get(absolute)
+        if absolute_name and absolute_name.casefold() not in self._swing_toggle_names:
+            sent = await self._send(absolute)
+        elif self._flat_swing_mode == swing_mode:
+            return
+        else:
+            # The toggle, or the one command mapped both ways.
+            sent = await self._send(SWING_TOGGLE_KEY, absolute)
+        if sent:
+            self._preset_mode = None
+            self._swing_mode = swing_mode
+            self.async_write_ha_state()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Send the starred command named by ``preset_mode``.

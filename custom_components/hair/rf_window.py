@@ -98,6 +98,9 @@ class Counters:
     minted: int = 0
     matched: int = 0
     new_window_closed: int = 0
+    # A lone frame whose twin came back within RF_NEAR_MISS_S: a remote
+    # too slow for the burst rule (rf_burst).
+    near_miss: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

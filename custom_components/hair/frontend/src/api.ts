@@ -101,6 +101,7 @@ import type {
     MatrixSummary,
     CombSummary,
 } from "./types.js";
+import type { PressHistory } from "./press-history.js";
 
 interface HaConnection {
     sendMessagePromise<T = unknown>(message: Record<string, unknown>): Promise<T>;
@@ -346,9 +347,28 @@ export class HairApi {
         });
     }
 
-    listReceivers(): Promise<ReceiverInfo[]> {
+    /** The receivers to pick from. ``includeHold`` adds hold ears, which
+     *  no picker offers, for code that must know every receiver entity
+     *  (telling receivers from emitters). */
+    listReceivers(includeHold = false): Promise<ReceiverInfo[]> {
         return this.hass.connection.sendMessagePromise<ReceiverInfo[]>({
             type: "hair/receivers",
+            ...(includeHold ? { include_hold: true } : {}),
+        });
+    }
+
+    /** Pair a receiver as another's hold timing, or unpair it (null).
+     *  ``declined``: a suggested receiver the user turned down. */
+    setHoldFor(
+        receiverEntityId: string,
+        mainEntityId: string | null,
+        declined?: string | null,
+    ): Promise<{ receiver_entity_id: string; hold_for: string | null }> {
+        return this.hass.connection.sendMessagePromise({
+            type: "hair/receivers/hold_for",
+            receiver_entity_id: receiverEntityId,
+            main_entity_id: mainEntityId,
+            ...(declined ? { declined } : {}),
         });
     }
 
@@ -1054,8 +1074,11 @@ export class HairApi {
         deviceId: string,
         commandName: string,
         actionKey: string | null,
-    ): Promise<{ mapping: Record<string, string> }> {
-        return this.hass.connection.sendMessagePromise<{ mapping: Record<string, string> }>({
+    ): Promise<{ mapping: Record<string, string>; starred?: string[] }> {
+        return this.hass.connection.sendMessagePromise<{
+            mapping: Record<string, string>;
+            starred?: string[];
+        }>({
             type: "hair/device/update-mapping",
             device_id: deviceId,
             command_name: commandName,
@@ -1102,6 +1125,15 @@ export class HairApi {
     getMirrorHeard(): Promise<MirrorHeardRow[]> {
         return this.hass.connection.sendMessagePromise<MirrorHeardRow[]>({
             type: "hair/mirror/heard",
+        });
+    }
+
+    /** A heard button's recent presses, from Home Assistant's history of
+     *  its Button entity (press_history.py). */
+    getMirrorPresses(triggerId: string): Promise<PressHistory> {
+        return this.hass.connection.sendMessagePromise<PressHistory>({
+            type: "hair/mirror/presses",
+            trigger_id: triggerId,
         });
     }
 
@@ -1606,6 +1638,65 @@ export class HairApi {
      * best-effort rollback when Closet/Device seeding fails partway
      * through the create loop.
      */
+    // --- Paired rolling remotes (rf_pairing) -----------------------------
+
+    /** Start a Learn: two presses of the same rolling remote. With
+     *  ``family`` and ``remote``, only that remote is learned. */
+    rollingLearnStart(opts: {
+        name?: string;
+        family?: string;
+        remote?: string;
+        /** Take presses from this receiver only. */
+        receiver?: string;
+    } = {}): Promise<{ session_id: string; timeout_s: number; wants?: number }> {
+        return this.hass.connection.sendMessagePromise({
+            type: "hair/rolling/learn/start",
+            ...(opts.name ? { name: opts.name } : {}),
+            ...(opts.family && opts.remote
+                ? { family: opts.family, remote: opts.remote }
+                : {}),
+            ...(opts.receiver ? { receiver: opts.receiver } : {}),
+        });
+    }
+
+    rollingLearnStatus(sessionId: string): Promise<RollingLearnStatus> {
+        return this.hass.connection.sendMessagePromise<RollingLearnStatus>({
+            type: "hair/rolling/learn/status",
+            session_id: sessionId,
+        });
+    }
+
+    rollingLearnCancel(sessionId: string): Promise<{ cancelled: boolean }> {
+        return this.hass.connection.sendMessagePromise<{ cancelled: boolean }>({
+            type: "hair/rolling/learn/cancel",
+            session_id: sessionId,
+        });
+    }
+
+    /** The rolling remotes among a Remote's triggers, with their pairing. */
+    rollingRemoteInfo(triggerRemoteId: string): Promise<{ remotes: RollingRemoteInfo[] }> {
+        return this.hass.connection.sendMessagePromise<{ remotes: RollingRemoteInfo[] }>({
+            type: "hair/rolling/remote_info",
+            trigger_remote_id: triggerRemoteId,
+        });
+    }
+
+    rollingPairForget(family: string, remote: string): Promise<{ forgotten: boolean }> {
+        return this.hass.connection.sendMessagePromise<{ forgotten: boolean }>({
+            type: "hair/rolling/pair/forget",
+            family,
+            remote,
+        });
+    }
+
+    rollingPairClear(family: string, remote: string): Promise<{ cleared: boolean }> {
+        return this.hass.connection.sendMessagePromise<{ cleared: boolean }>({
+            type: "hair/rolling/pair/clear",
+            family,
+            remote,
+        });
+    }
+
     deleteTriggerRemote(remoteId: string): Promise<{ removed: boolean }> {
         return this.hass.connection.sendMessagePromise<{ removed: boolean }>({
             type: "hair/trigger-remote/delete",
@@ -1783,17 +1874,26 @@ export class HairApi {
 
     /** What a pin does with its remote's presses (GH #294, GH #183):
      *  "send" every press, "except_power" (a toggle-power device only),
-     *  or "track", sending nothing. */
+     *  or "track", sending nothing. ``ignoreEchoes`` (GH #378), when
+     *  given, checks or unchecks the pin's Ignore echoes box; a Track
+     *  only pin always reads checked. Either may be left out, and is
+     *  then left as stored. */
     setPinMode(
         remoteId: string,
         deviceId: string,
-        mode: PinMode,
-    ): Promise<{ follow_only_device_ids: string[]; track_only_device_ids: string[] }> {
+        mode?: PinMode,
+        ignoreEchoes?: boolean,
+    ): Promise<{
+        follow_only_device_ids: string[];
+        track_only_device_ids: string[];
+        echoes_heard_device_ids: string[];
+    }> {
         return this.hass.connection.sendMessagePromise({
             type: "hair/trigger-remote/pin-mode",
             remote_id: remoteId,
             device_id: deviceId,
-            mode,
+            ...(mode === undefined ? {} : { mode }),
+            ...(ignoreEchoes === undefined ? {} : { ignore_echoes: ignoreEchoes }),
         });
     }
 
@@ -2174,6 +2274,45 @@ export class HairApi {
  * forty-block file does not paint a paragraph. The count is always
  * exact; when the list is capped, the key carries the remainder.
  */
+/** A paired rolling remote, as the panel sees it: never a counter. */
+export interface RollingPairing {
+    family: string;
+    remote: string;
+    name: string;
+    learned_at: string;
+    refused: number;
+    last_refused: string | null;
+    out_of_step: boolean;
+}
+
+export type RollingLearnState = "waiting" | "one_press" | "paired" | "timed_out";
+
+export interface RollingLearnStatus {
+    session_id: string;
+    state: RollingLearnState;
+    pairing: RollingPairing | null;
+    fixed_code_heard: boolean;
+    other_remote_heard: boolean;
+    remaining_s: number;
+    /** Presses the Learn wants (1 when a fresh press is remembered, else
+     *  2) and presses heard: the sync line's dots. */
+    wants?: number;
+    heard?: number;
+    /** The learned remote's Sniffer card, once paired. */
+    card_id: string | null;
+    /** The receiver the Learn takes presses from; null takes any. */
+    receiver?: string | null;
+}
+
+export interface RollingRemoteInfo {
+    family: string;
+    family_name: string;
+    remote: string;
+    pairing: RollingPairing | null;
+    /** The receiver that last heard this remote since HA started. */
+    heard_by?: string | null;
+}
+
 /** An RF transmitter that was up but could not take a code's band while
  *  another transmitter on the device sent it (the Test line). */
 export interface SkippedTransmitter {

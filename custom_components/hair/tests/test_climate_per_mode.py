@@ -351,12 +351,50 @@ class TestARestart:
         assert (stored.wanted_fan, stored.wanted_swing,
                 stored.native_target_temperature) == ("low", "vertical", 22.0)
 
+    @pytest.mark.asyncio
+    async def test_off_offers_the_lists_of_the_mode_it_was_last_in(self):
+        """Restored off, the lists are those of the mode it turns back on
+        into, as before the restart. They used to be the file's first
+        mode's: here dry, with no fan, so a fan set before turning on was
+        refused."""
+        matrix = _matrix()
+        matrix.modes = ["dry", "cool", "fan_only", "heat"]
+        entity, _ = await _entity(matrix)
+        await entity.async_set_hvac_mode(HVACMode.HEAT)
+        await entity.async_turn_off()
+
+        last = State("climate.x", "off", {})
+        restarted, mgr = await _entity(
+            matrix, last_state=last, extra=entity.extra_restore_state_data,
+        )
+
+        assert restarted.hvac_mode == HVACMode.OFF
+        assert restarted.fan_modes == ["auto", "high"]
+        assert restarted.swing_modes is None
+        mgr.async_send_matrix_cell.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_off_with_a_mode_the_file_lost_falls_back_to_the_first(self):
+        matrix = _matrix()
+        matrix.modes = ["cool", "dry", "fan_only"]
+        matrix.cells = [c for c in matrix.cells if c.mode != "heat"]
+        last = State("climate.x", "off", {})
+        extra = _ClimateExtraStoredData(
+            native_target_temperature=22.0, last_active_hvac_mode="heat",
+        )
+        entity, _ = await _entity(matrix, last_state=last, extra=extra)
+
+        assert entity._last_active_hvac_mode is None
+        assert entity.fan_modes == ["auto", "low", "high"]  # cool's
+
     def test_a_payload_from_before_still_reads(self):
         stored = _ClimateExtraStoredData.from_dict(
             {"native_target_temperature": 21.0}
         )
         assert (stored.native_target_temperature, stored.wanted_fan,
-                stored.wanted_swing) == (21.0, None, None)
+                stored.wanted_swing, stored.last_active_hvac_mode) == (
+            21.0, None, None, None,
+        )
 
 
 class TestAnExtrasSend:

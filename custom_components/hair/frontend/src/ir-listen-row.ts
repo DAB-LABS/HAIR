@@ -119,6 +119,8 @@ export class IrListenRow extends LitElement {
     @property({ attribute: false }) public rows: CaptureReceiverRow[] = [];
     /** The Sniffer's IR and RF glyphs; both lit shows every pill. */
     @property({ attribute: false }) public show: { ir: boolean; rf: boolean } = { ir: true, rf: true };
+    /** Pills with no exit arrow, for a row inside a dialog. */
+    @property({ type: Boolean, attribute: "no-exit" }) public noExit = false;
 
     /** Each software window's latest item, by receiver. */
     @state() private _items: Record<string, RfReceiverItem> = {};
@@ -229,6 +231,7 @@ export class IrListenRow extends LitElement {
                             .row=${row}
                             .item=${this._items[row.receiver_entity_id] ?? null}
                             .tuning=${this._tuning[row.receiver_entity_id] ?? null}
+                            ?no-exit=${this.noExit}
                             @tuned=${() => void this._readTuning()}
                         ></ir-listen-chip>`,
                     )}

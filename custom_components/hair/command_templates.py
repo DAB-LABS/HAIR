@@ -108,6 +108,10 @@ def get_templates_for_device_type(
 # EntityConfig.command_mapping and read by entity platforms to determine
 # which HA features to expose.
 
+#: The media player's Named Input pick (GH #377). Not stored in the
+#: mapping: the update-mapping door puts the command in ``starred``.
+NAMED_INPUT_KEY = "input"
+
 ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
     DeviceType.MEDIA_PLAYER: [
         ("turn_on", "Power On"),
@@ -117,6 +121,11 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("volume_down", "Volume Down"),
         ("mute", "Mute"),
         ("select_source", "Source/Input"),
+        # One input by name (GH #377): the command joins the media
+        # player's input list, named as the command is. Kept in the
+        # device's ``starred`` list, not in the mapping, so several
+        # commands can each be one.
+        ("input", "Named Input"),
         ("channel_up", "Channel Up"),
         ("channel_down", "Channel Down"),
         ("navigate_up", "Up"),
@@ -127,15 +136,22 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("navigate_back", "Back/Return"),
         ("guide", "Guide"),
         ("menu", "Menu"),
+        ("home", "Home"),
+        ("info", "Info"),
         ("play", "Play"),
         ("pause", "Pause"),
         ("stop", "Stop"),
+        ("play_pause", "Play/Pause"),
+        ("next", "Next"),
+        ("previous", "Previous"),
         ("rewind", "Rewind"),
         ("fast_forward", "Fast Forward"),
+        ("timer", "Timer"),
     ],
     DeviceType.AC: [
         ("turn_on", "Power On"),
         ("turn_off", "Power Off"),
+        ("power_toggle", "Power Toggle"),
         ("mode_cool", "Mode: Cool"),
         ("mode_heat", "Mode: Heat"),
         ("mode_fan_only", "Mode: Fan"),
@@ -146,6 +162,9 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("fan_high", "Fan: High"),
         ("fan_auto", "Fan: Auto"),
         ("swing_toggle", "Swing Toggle"),
+        ("swing_on", "Swing On"),
+        ("swing_off", "Swing Off"),
+        ("timer", "Timer"),
     ],
     DeviceType.FAN: [
         ("turn_on", "Power"),
@@ -155,6 +174,7 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("speed_down", "Speed Down"),
         ("speed_cycle", "Speed Cycle"),
         ("oscillate", "Oscillate"),
+        ("timer", "Timer"),
         # Direction (GH #349): an absolute code each way, or one button
         # that reverses. Flat, as every other fan action is.
         ("direction_forward", "Direction Forward"),
@@ -206,6 +226,63 @@ ACTION_OPTIONS: dict[DeviceType, list[tuple[str, str]]] = {
         ("stop_cover", "Stop"),
     ],
     DeviceType.OTHER: [],
+}
+
+
+# The names remote dashboard cards send through ``remote.send_command``
+# for the keys HAIR calls something else. A card's generic IR remote
+# sends "up", "center", "volume_mute" and so on; each of these resolves
+# to the HAIR action key mapped on the device, so the card works with no
+# renaming. Names a card shares with HAIR (menu, guide, fast_forward,
+# rewind, channel_up, volume_up, play, pause, stop, home, info) need no
+# entry.
+REMOTE_KEY_ALIASES: dict[str, str] = {
+    "up": "navigate_up",
+    "down": "navigate_down",
+    "left": "navigate_left",
+    "right": "navigate_right",
+    "center": "navigate_select",
+    "select": "navigate_select",
+    "back": "navigate_back",
+    "volume_mute": "mute",
+    "power": "power_toggle",
+    "power_on": "turn_on",
+    "power_off": "turn_off",
+    "source": "select_source",
+    "sleep_timer": "timer",
+}
+
+# The icon a command's button entity takes from the action mapped to
+# it. A command with no mapped action keeps the button's own icon.
+ACTION_ICONS: dict[str, str] = {
+    "turn_on": "mdi:power-on",
+    "turn_off": "mdi:power-off",
+    "power_toggle": "mdi:power",
+    "volume_up": "mdi:volume-plus",
+    "volume_down": "mdi:volume-minus",
+    "mute": "mdi:volume-mute",
+    "select_source": "mdi:import",
+    "channel_up": "mdi:chevron-double-up",
+    "channel_down": "mdi:chevron-double-down",
+    "navigate_up": "mdi:chevron-up",
+    "navigate_down": "mdi:chevron-down",
+    "navigate_left": "mdi:chevron-left",
+    "navigate_right": "mdi:chevron-right",
+    "navigate_select": "mdi:checkbox-blank-circle-outline",
+    "navigate_back": "mdi:arrow-u-left-top",
+    "guide": "mdi:television-guide",
+    "menu": "mdi:menu",
+    "home": "mdi:home",
+    "info": "mdi:information-outline",
+    "play": "mdi:play",
+    "pause": "mdi:pause",
+    "stop": "mdi:stop",
+    "play_pause": "mdi:play-pause",
+    "next": "mdi:skip-next",
+    "previous": "mdi:skip-previous",
+    "rewind": "mdi:rewind",
+    "fast_forward": "mdi:fast-forward",
+    "timer": "mdi:timer-outline",
 }
 
 

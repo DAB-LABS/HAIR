@@ -144,6 +144,20 @@ console.log(JSON.stringify({
                                  values: 3, frames: 0, reason: "no_body" }, "UTC"),
     reasons: ["lone", "no_body", "short", null, "odd"].map((reason) => knownWords(
         { ts: 1, dir: "rx", medium: "rf", stage: "static", verdict: "static", reason })),
+    nearMiss: [0.213, null].map((after_s) => knownWords(
+        { ts: 1, dir: "rx", medium: "rf", stage: "static", verdict: "static",
+          reason: "near_miss", after_s })),
+    paired: {
+        inStep: knownWords({ ...press, known_from: "trigger", known_name: "Blind",
+                             paired: "in_step" }),
+        newChannel: knownWords({ ...press, verdict: "unknown", known_from: null,
+                                 known_name: null, paired: "new_channel" }),
+        refused: knownWords({ ts: 1, dir: "rx", medium: "rf", stage: "static",
+                              verdict: "static", reason: "paired_replay" }),
+        outOfStep: knownWords({ ts: 1, dir: "rx", medium: "rf", stage: "static",
+                                verdict: "static", reason: "out_of_step" }),
+    },
+    rollingBlock: formatBlock({ ...press, rolling: true }, "UTC").split("\n"),
     tx: formatBlock(tx, "UTC"),
     txSubstituted: formatBlock({ ...tx, on_air_hz: 433_920_000, frequency_hz: 433_420_000,
                                  substituted: true, skipped: [] }, "UTC").split("\n")[1],
@@ -247,6 +261,31 @@ class TestARadioPress:
 
     def test_the_sub_is_the_editors_copy(self, run):
         assert _sub(run["press"]) == run["pressSub"]
+
+    def test_a_rolling_code_prints_no_sub(self, run):
+        """No ready-to-replay file for a rolling code: a copy would only
+        work where the real receiver missed the press."""
+        block = run["rollingBlock"]
+        assert not any(line.startswith("Filetype:") for line in block)
+        assert [line for line in block if line.startswith("Sub:")] == [
+            "Sub: none (rolling code: a copy would only work where the real receiver "
+            "missed the press)"
+        ]
+        assert block[-1].startswith("Raw: ")
+
+    def test_a_near_miss_says_how_late(self, run):
+        assert run["nearMiss"] == [
+            "static: lone frame, its twin came 0.21 s later",
+            "static: lone frame, its twin came too late",
+        ]
+
+    def test_a_paired_press_says_so(self, run):
+        assert run["paired"] == {
+            "inStep": "known: trigger Blind, synced, in step",
+            "newChannel": "new, synced, new channel (not fired)",
+            "refused": "synced, refused: old code",
+            "outOfStep": "synced, out of step",
+        }
 
     def test_the_sub_is_the_servers_twin_too(self, run):
         from custom_components.hair.rf_paste import to_sub

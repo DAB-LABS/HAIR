@@ -38,14 +38,24 @@ Key components:
   retuned there; codes it hears are filed at that frequency. Since 1.4.0 HAIR
   sets only a frequency the receiver accepts: its declared ranges, else its
   tuning number's own limits (rf_tune.accepted_ranges); anything else is
-  refused with the ranges it does take. A KeeLoq, Somfy RTS or Security+ 1.0 press is filed
+  refused with the ranges it does take. A KeeLoq, Somfy RTS, Security+ 1.0 or MC64 (SmartWave RE606) press is filed
   by its fixed part (remote and button), so each button can be a trigger, and a
   window that heard a code HAIR could not read says so (unread_radio on the
   receiver's row). Radio codes send
   through any radio_frequency transmitter, such as a Broadlink RM pro or RM4 pro
   or an ESPHome radio transmitter. HAIR never sends a rolling code it captured: a
-  KeeLoq, Somfy RTS or Security+ code it heard is kept but cannot become a
-  device command. Since 1.6.0 the
+  KeeLoq, Somfy RTS, Security+ or MC64 code it heard is kept but cannot become a
+  device command. Since 1.7.0 each radio family is one map file under
+  custom_components/hair/rf_maps/ (README.md and SCHEMA.md there say how to add
+  one), including the Wistar RE30x blind remote (rolling) and the UC7078T fan
+  remote near 303.875 MHz; a rolling-code remote (Security+ 1.0, Somfy RTS,
+  MC64, Wistar) can be synced from its Sniffer card so HAIR keeps its counter
+  and refuses a replayed press; an unread code is filed by its kind (coding,
+  timing, bit count) rather than its pulse count; a held radio button is one
+  press; and HAIR answers Home Assistant's infrared and radio receiver
+  callbacks with whether it recognizes a code (SignalMonitor.recognizes; from
+  Home Assistant 2027.1 a receiver's state moves only for recognized codes).
+  Since 1.6.0 the
   radio transmit gate (tx_gate.py) holds a send on the transmitter that sent
   last until that send's planned air time has passed, measured from its ack, so
   two devices on one transmitter called together no longer overlap on the air; a
@@ -129,7 +139,12 @@ Key components:
   outside Home Assistant and cannot feed back on HAIR's own output. The v0.4.0
   known-command suppression is removed (v0.6.6, "heard means shown"): assigned
   buttons keep flashing in the Sniffer and deleted rows resurrect on re-hearing;
-  dismiss is the only hiding tool.
+  dismiss is the only hiding tool. Since 1.7.0 the Mirror also lists heard
+  buttons (every Remote or HAIR Triggers button pressed, with count, time and
+  receivers from the Sniffer) mixed with the sends, filters by Emitters and
+  Receivers, marks a heard button whose latest press was held (a stopwatch and
+  its seconds), and opens a heard button's recent presses (up to 50, read from
+  Home Assistant's history of its Button entity; HAIR stores nothing new).
 - Candy Drawer: a live, raw console opened from the Mirror's title row in a
   window of its own, rendered by the panel over the panel's own connection (a
   dialog over the panel in the companion app, on a phone, or when pop-ups are
@@ -579,9 +594,29 @@ Key components:
   the Remote, Device and command if a pairing ever does run away,
   leaving the Remote's triggers firing throughout.
   Each pin has a mode (since 1.4.0): send every press, send every press
-  except Power, or track only. Track only sends nothing and moves the
+  except Power, or track only, set from the Device's settings (Pinned
+  remotes) or the Remote's (Pinned devices), one row rendered the same
+  at both ends (ir-pin-row.ts). Track only sends nothing and moves the
   Device's state through the same mapping, for a device that hears the
   handset itself.
+  A pin that sends has an Ignore echoes box, checked by default: a
+  relay's echo ticket and post-send guard then swallow every capture of
+  the relayed button for about two seconds, so a repeated press inside
+  that time is dropped. Unchecked (stored per pin as
+  echoes_heard_device_ids on the Remote), the relay is never claimed as
+  an echo on the Remote's own receivers (every receiver when the Remote
+  has no scope), so repeated presses relay at once. Such a pin is
+  probed instead: after 8 relays in a chain (each fire within 1.5 s of
+  the previous send leaving the air, the device's planned air counted
+  past an early ack) the next fires are held back until the last send
+  has been off the air for 0.5 s, and a fire within 1.5 s after that
+  proves a hand (it and the held press are sent, and the chain is not
+  probed again). A loop lives on its own relays, so it stops there;
+  three silent probes in a row within 10 minutes log a warning. Under
+  the probe, a chain is cut after 60 s whoever drives it, and the rate
+  backstop is 200 sends per 60 s instead of 20 per 20 s, above the
+  ~180 a held button sends in a minute, so a hold is cut by the chain
+  limit and reported as a held button.
 - Device Manager: lets users create profiles for IR-controlled devices (TVs, ACs,
   fans, lights, switches, screens, generic) with assigned IR emitters and learned
   commands. Assigning a sniffed or pasted signal copies it into the device as a
@@ -631,7 +666,12 @@ Key components:
   (trigger_manager.on_signal_captured hold_sample, NEC dittos through on_ditto,
   radio bursts through rf_burst's last_ended) and only reads; min hits gates
   Pressed only (the Nth tap in the hit window). A receiver that merges a hold
-  into one capture reports it at the release.
+  into one capture reports it at the release. Since 1.7.0 a hold receiver
+  (hold_ear.py; a second infrared receiver on the same sensor, ending a capture
+  after 10 ms, recognized by "hold" in its name on a device with exactly one
+  other infrared receiver) times held buttons for every decoded infrared
+  remote whose repeats it can split (not RCA, which pauses under 10 ms): its frames feed the press tracker only, never fire or count, and a
+  hold's length is counted from them. HAIR's ESPHome configs carry one.
   Each named Remote also has one "Last pressed" event entity
   (hair_remote_<id>_last_pressed) whose event types are its buttons' names as
   written, " (2)" for a repeated name; it fires on every trigger fire of that

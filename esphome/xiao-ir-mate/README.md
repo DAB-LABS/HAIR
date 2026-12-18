@@ -18,6 +18,12 @@ The device ships as a complete unit. Plug it in via USB-C, flash via ESPHome, an
 | GPIO6 | Vibration motor | D4, haptic feedback (full variant only) |
 | GPIO7 | RGB LED | D5, WS2812, blinks dim red while WiFi is down (full variant only) |
 
+## The IR hold receiver
+
+The config has a second receiver on the IR pin, "IR Mate Hold RX". It ends a capture after 10 ms of silence instead of 80, so while you hold a Samsung, Sony or JVC button HAIR is handed every repeat, and the main receiver still hears long air-conditioner presses whole. HAIR knows it by the word "hold" in its name and uses it only to time held buttons, so a press is never counted twice; the stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice, so remove it instead if you don't want it. During a hold it reports about ten captures a second; exclude its entity from Home Assistant's recorder if you don't want those in the history.
+
+The C3 has two receive channels of 48 symbols, so the main receiver now sets `rmt_symbols: 48` and the hold receiver takes the other. Nothing is lost: the C3 refills its receive memory while a capture arrives, so `receive_symbols: 384` still sets the length. The status LED (full config) uses a transmit channel, so it is unaffected. To remove it, delete its receiver block and its entry under `infrared:`; the main receiver's `rmt_symbols` line can then go too. [Receiver timing](../../docs/receiver-timing.md#a-hold-receiver-both-at-once) explains the numbers.
+
 ## Flashing
 
 1. Copy your chosen variant to your ESPHome config directory
