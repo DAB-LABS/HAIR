@@ -466,7 +466,9 @@ small documented format. See [the wig format](wig-format.md). A wig may carry
 no fitting at all, or one that covers some of its rows; it has no suffix and
 no badge either way. A wig nobody has finished proving is the normal case for
 a shared remote, not a degraded one, and the only earned name is **Perfect
-Fit**.
+Fit**. A wig carries each button's code and name, not what the button does: a
+Device or Remote made from a wig maps its actions from the button names, and
+you change them there.
 
 **Codebook.** A code set installed with Home Assistant's core infrared code
 library. Codebooks hang in the Closet next to your own wigs and can be used
@@ -478,7 +480,8 @@ updates the existing remote rather than making a second one.
 
 **Save to Closet.** From a Device's detail view, file the Device as a wig.
 Three routes: **Save as New** files a fresh wig and leaves the original alone;
-**Update Closet Wig** brings the shared file up to date with your Device;
+**Update Closet Wig** brings the shared file up to date with your Device,
+including buttons you renamed;
 **Fit This Wig** starts a fitting.
 
 **Origin.** Where a wig's codes came from: captured off real hardware, plucked
