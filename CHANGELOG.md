@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A radio remote whose code changes on every press, and that HAIR can't read, gets one line on its Sniffer card: "Changing codes detected." The card keeps the last eight codes. HAIR never sends them.
 - Recognize Remote, on that card, lets HAIR tell such a remote's buttons apart: choose how many buttons send signals and press Recognize, then press each button four times, one after another, and once more round in the same order. The remote gets a card of its own, where each button is a row you can name and use as a trigger. A second remote of the same kind, or another channel, gets its own card the same way. If a button stops being recognized the line comes back by itself, and recognizing the remote again keeps its card; the same names keep their triggers. It does not work for every remote. See [What to expect](docs/rf.md#what-to-expect).
 
+### Fixed
+
+- An infrared receiver is no longer offered as a sender in the Test dialogs and the other sender pickers, such as an IR proxy's Receiver beside its Transmitter. HAIR left receivers out only when it could load its receiver list, for example not while Home Assistant was still running the previous HAIR after an update; it now also leaves out anything Home Assistant marks as a receiver. Reported by @Phunkafizer (#394).
+
 ## [1.7.0] - 2026-12-16 -- Bobby Pins
 
 ### Added
