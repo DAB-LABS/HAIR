@@ -2327,7 +2327,8 @@ _KNOWN_SIGNAL = frozenset({
     # DERIVED (GH #144), for the reason the block below gives about
     # every other derived key here.
     "code_export",
-    "observed_repeat_count", "pressed_again", "echo_source", "heard_by", "sl_pattern",
+    "observed_repeat_count", "pressed_again", "took_retired", "echo_source",
+    "heard_by", "sl_pattern",
     "last_heard_by",
     # DERIVED KEYS, listed here so from_dict drops them rather than
     # carrying them as unknown keys. They are computed in to_dict from
@@ -2452,6 +2453,9 @@ class UnknownSignal:
     # A radio row heard as a second press well after its first
     # (``PRESSED_AGAIN_MIN_S``): its remote sends this code again.
     pressed_again: bool = False
+    # A recognized radio row that took over a retired button's triggers
+    # when it was given that button's name: it takes over no other.
+    took_retired: bool = False
     # Radio rows (RF hear, round 1): see RF_ROW_FIELDS. Infrared rows
     # leave every one of these at its default and never write them.
     medium: str = MEDIUM_IR
@@ -2506,6 +2510,7 @@ class UnknownSignal:
             "tx_force_raw": self.tx_force_raw,
             "observed_repeat_count": self.observed_repeat_count,
             **({"pressed_again": True} if self.pressed_again else {}),
+            **({"took_retired": True} if self.took_retired else {}),
             "echo_source": self.echo_source,
             "heard_by": list(self.heard_by) if self.heard_by is not None else None,
             **(
@@ -2575,6 +2580,7 @@ class UnknownSignal:
             tx_force_raw=bool(data.get("tx_force_raw", False)),
             observed_repeat_count=int(data.get("observed_repeat_count", 0)),
             pressed_again=data.get("pressed_again") is True,
+            took_retired=data.get("took_retired") is True,
             echo_source=data.get("echo_source"),
             heard_by=(
                 list(data["heard_by"]) if data.get("heard_by") is not None else None
