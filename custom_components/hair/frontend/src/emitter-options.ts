@@ -46,7 +46,10 @@ export function emitterMedium(entityId: string): Medium | null {
 
 /** Every entity that can be assigned as an emitter, infrared emitters
  *  first, then radio transmitters. An `infrared.*` entity counts unless
- *  it is a known receiver or flagged `hair_observer`; a
+ *  it is a known receiver, its device class is `receiver` (as Home
+ *  Assistant marks every infrared receiver, so it stays out even when
+ *  the receiver list could not be loaded), or it is flagged
+ *  `hair_observer`; a
  *  `radio_frequency.*` entity counts when its device class is
  *  `transmitter`. Nothing in `excludeIds` counts.
  *  `receiverIds` is the caller's job to supply (this function does no
@@ -78,7 +81,13 @@ export function getEmitterOptions(
         const attrs = st.attributes ?? {};
         const medium = emitterMedium(entityId);
         if (medium === "ir") {
-            if (receiverIds.has(entityId) || attrs.hair_observer) continue;
+            if (
+                receiverIds.has(entityId) ||
+                attrs.device_class === "receiver" ||
+                attrs.hair_observer
+            ) {
+                continue;
+            }
         } else if (medium === "rf") {
             if (attrs.device_class !== "transmitter") continue;
         } else {
