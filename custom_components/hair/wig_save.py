@@ -119,6 +119,10 @@ class PlanRow:
     #: of the command's timings), or None: infrared, no family, or a
     #: decoder failure. A label only, never part of the plan's identity.
     rf_family: dict[str, Any] | None = None
+    #: The device command has no name of its own, so ``alias`` is the
+    #: "Command N" stand-in the export fills in. That is not a name
+    #: anybody chose, so it never reads as a rename of the wig's row.
+    name_blank: bool = False
 
     @property
     def matched(self) -> bool:
@@ -126,7 +130,11 @@ class PlanRow:
 
     @property
     def renamed(self) -> bool:
-        return self.matched and self.wig_alias != self.alias
+        return (
+            self.matched
+            and not self.name_blank
+            and self.wig_alias != self.alias
+        )
 
 
 @dataclass
@@ -352,6 +360,14 @@ def _rf_family_of(device: IRDevice, command_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _name_blank_of(device: IRDevice, command_id: str) -> bool:
+    """True when the command's own name is empty or only whitespace."""
+    for command in device.commands:
+        if command.id == command_id:
+            return not (command.name or "").strip()
+    return False
+
+
 def _comb_of(device: IRDevice, command_id: str) -> tuple[bool, str | None]:
     """A command's own comb flag, for its plan row (the comb gate,
     RULED 2026-08-08). Reads the device's live command rather than the
@@ -574,6 +590,7 @@ def build_save_plan(
             comb_suspect=comb_suspect,
             comb_finding=comb_finding,
             rf_family=_rf_family_of(device, build.sources[i]),
+            name_blank=_name_blank_of(device, build.sources[i]),
         ))
     if matrix is not None:
         # The lattice first, then the depth-0 extras beside it. A

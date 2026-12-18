@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An infrared receiver is no longer offered as a sender in the Test dialogs and the other sender pickers, such as an IR proxy's Receiver beside its Transmitter. HAIR left receivers out only when it could load its receiver list, for example not while Home Assistant was still running the previous HAIR after an update; it now also leaves out anything Home Assistant marks as a receiver. Reported by @Phunkafizer (#394).
+- Update Closet Wig saves the buttons you renamed on the Device. It used to leave them out, and when nothing else had changed it said there was nothing to save. The dialog now lists each renamed button, ticked; untick one to keep that name on the Device only. A name another button in the wig already has starts unticked, with a warning, and a name longer than a wig allows (200 characters) is shown but not saved. Only the names change, never the codes, so it stays the same wig and a Perfect Fit on it still holds. A wig carries each button's code and name, not what the button does: a Device or Remote made from it maps its actions from the names. Reported by @bdshields (#375).
 
 ## [1.7.0] - 2026-12-16 -- Bobby Pins
 
