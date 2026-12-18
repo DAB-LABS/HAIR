@@ -67,7 +67,8 @@ its stale state wins at the end and its late change puts it right
 again, so an on/off source defaults to a longer window
 (``models.default_power_settle_s``).
 
-The latest send wins; a window is
+The latest send wins, except that an active power retry keeps its window
+through sends that do not change power. A window is
 never persisted, so after a restart there is none and the seed behaves
 as it always has. ``power_settle_s = 0`` is no window at all, which is
 the old behaviour exactly. ``docs/internal/plans/power-bands.md``
@@ -109,7 +110,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .const import DOMAIN
+from .const import DOMAIN, DeviceType
 from .models import IRDevice, TriggerRemote, is_on_off_entity, power_settle_seconds
 from .remote_state import (
     SIGNAL_REMOTE_POWER_RESEED,
@@ -119,7 +120,7 @@ from .remote_state import (
     remote_entity_config,
     remote_power_eligible,
 )
-from .send_follow import keys_for_trigger
+from .send_follow import SPEED_CYCLE, keys_for_trigger, mapped_keys
 from .send_signal import ORIGIN_AFTER_OFF, ORIGIN_ENTITY, SIGNAL_DEVICE_SENT, DeviceSent
 from .storage import HAIRStore
 
@@ -251,6 +252,29 @@ def expected_power_state(
 _REMOTE_KEY = "remote:"
 
 _POWER_KEYS = frozenset({"turn_on", "turn_off", "power_toggle"})
+
+
+def is_power_command(device: IRDevice, sent: DeviceSent) -> bool:
+    """Whether a send can supersede a pending power command.
+
+    A full matrix cell carries the running state, including power. Replaying
+    an older cell would also undo the newer cell's settings. An ambiguous
+    power mapping or toggle can supersede a retry without itself being eligible.
+    """
+    keys = mapped_keys(device, sent)
+    if sent.power in ("on", "off") or sent.matrix_cell or keys & _POWER_KEYS:
+        return True
+    # A fan whose power is driven by speed commands can wake on a named
+    # speed or reach off through the cycle button. Flat climate mode codes
+    # likewise select a running state. These can change power even without
+    # a dedicated power mapping, but are not eligible for a retry themselves.
+    if device.device_type == DeviceType.FAN:
+        return SPEED_CYCLE in keys or any(
+            key.startswith("speed_")
+            and key.removeprefix("speed_").removesuffix("_reverse").isdigit()
+            for key in keys
+        )
+    return device.device_type == DeviceType.AC and any(key.startswith("mode_") for key in keys)
 
 
 def _remote_key(remote_id: str) -> str:
@@ -546,6 +570,8 @@ class PowerMonitor:
         pinned: bool,
     ) -> bool:
         """Use a single initial press when feedback can verify a power command."""
+        if not is_power_command(device, sent):
+            return False
         self.cancel_power_retry(device.id)
         sensor_id = device.power_sensor_entity_id
         if (
@@ -619,13 +645,17 @@ class PowerMonitor:
         device = self._store.get_device(device_id)
         if device is None:
             return
+        retry = self._power_retries.get(device_id)
+        if retry is not None and not is_power_command(device, sent):
+            # Volume, input and other independent sends neither replace the
+            # power expectation nor move its feedback deadline.
+            return
         # The latest send wins: whatever window was open is replaced,
         # expected state and all.
         self._cancel_window(device_id)
         settle = power_settle_seconds(device)
         if settle <= 0:
             return
-        retry = self._power_retries.get(device_id)
         if sent.heard:
             self.cancel_power_retry(device_id)
         self._open_window(

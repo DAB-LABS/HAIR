@@ -31,7 +31,7 @@ from .const import (
 from .device_registry_compat import device_by_identifier
 from .entity_factory import EntityFactory
 from .models import IRCommand, IRDevice, is_group, is_rf
-from .power_monitor import PowerMonitor
+from .power_monitor import PowerMonitor, is_power_command
 from .rf_send import SendRefusedError, is_radio_entity
 from .storage import HAIRStore
 from .vocabulary import localized_auto_map
@@ -1910,7 +1910,11 @@ class DeviceManager:
         """
         from .rf_send import async_transmit, plan_radio_send
 
-        if self._power_monitor is not None and sent is not None:
+        if (
+            self._power_monitor is not None
+            and sent is not None
+            and is_power_command(device, sent)
+        ):
             self._power_monitor.cancel_power_retry(device.id)
 
         plan = plan_radio_send(

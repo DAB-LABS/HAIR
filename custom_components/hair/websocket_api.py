@@ -1227,6 +1227,9 @@ async def ws_update_device(
         config.power_retry_on = msg["power_retry_on"]
     if "power_retry_off" in msg:
         config.power_retry_off = msg["power_retry_off"]
+    if not device.power_sensor_entity_id or is_on_off_entity(device.power_sensor_entity_id):
+        config.power_retry_on = False
+        config.power_retry_off = False
     if "after_off" in msg:
         config.after_off = msg["after_off"]
     if "after_off_command" in msg:

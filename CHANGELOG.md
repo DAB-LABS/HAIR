@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Devices with a wattage sensor can optionally retry On and Off once if a fresh reading still shows the opposite power state after the settle time. In the device's Power settings, enable Retry On using power or Retry Off using power. Other commands, such as choosing an HDMI input, keep the retry's original deadline.
+
 ## [1.7.0] - 2026-12-16 -- Bobby Pins
 
 ### Added

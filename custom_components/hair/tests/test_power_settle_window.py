@@ -893,8 +893,39 @@ async def test_confirmed_on_preserves_later_manual_off(power_retry_rig):
 
 
 @pytest.mark.parametrize("after_deadline", [False, True])
-async def test_new_send_supersedes_pending_retry(power_retry_rig, after_deadline):
+@pytest.mark.parametrize("heard", [False, True])
+async def test_non_power_send_preserves_retry_deadline(power_retry_rig, after_deadline, heard):
     rig, device = power_retry_rig
+    first = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, first, resend, pinned=False)
+    rig.sent_handler(first)
+    rig.readings[SENSOR] = _reading(0, seconds_from_send=10)
+    rig.loop.advance(20 if after_deadline else 10)
+    next_send = DeviceSent(device.id, command_id="c-osc", origin=ORIGIN_ENTITY, heard=heard)
+    if not heard:
+        assert not rig.monitor.prepare_power_retry(device, next_send, AsyncMock(), pinned=False)
+    rig.sent_handler(next_send)
+    if not after_deadline:
+        rig.loop.advance(9)
+        await asyncio.sleep(0)
+        resend.assert_not_awaited()
+        rig.loop.advance(1)
+    await asyncio.sleep(0)
+    resend.assert_awaited_once()
+
+
+@pytest.mark.parametrize("after_deadline", [False, True])
+@pytest.mark.parametrize("next_fields", [
+    {"command_id": "c-off"},
+    {"command_id": "c-tog"},
+    {"matrix_cell": {"mode": "cool", "temp": 22}},
+])
+async def test_new_power_send_supersedes_pending_retry(
+    power_retry_rig, after_deadline, next_fields
+):
+    rig, device = power_retry_rig
+    device.entity_config.power_retry_off = False
     first = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
     resend = AsyncMock()
     assert rig.monitor.prepare_power_retry(device, first, resend, pinned=False)
@@ -903,11 +934,58 @@ async def test_new_send_supersedes_pending_retry(power_retry_rig, after_deadline
     if after_deadline:
         rig.loop.advance(20)
 
+    next_send = DeviceSent(device.id, origin=ORIGIN_ENTITY, **next_fields)
+    assert not rig.monitor.prepare_power_retry(device, next_send, AsyncMock(), pinned=False)
+    rig.sent_handler(next_send)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    resend.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("device_type", "action"), [
+    (DeviceType.FAN, "speed_1"),
+    (DeviceType.FAN, "speed_cycle"),
+    (DeviceType.AC, "mode_cool"),
+])
+async def test_running_state_commands_supersede_pending_off_retry(
+    power_retry_rig, device_type, action
+):
+    rig, device = power_retry_rig
+    device.device_type = device_type
+    config = device.entity_config
+    config.command_mapping.pop("oscillate")
+    config.command_mapping[action] = "Oscillate"
+    config.fan_speed_steps = 3
+    config.speed_cycle_includes_off = True
+    sent = DeviceSent(device.id, command_id="c-off", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, sent, resend, pinned=False)
+    rig.sent_handler(sent)
+    rig.readings[SENSOR] = _reading(30, seconds_from_send=10)
+    rig.loop.advance(10)
     next_send = DeviceSent(device.id, command_id="c-osc", origin=ORIGIN_ENTITY)
     assert not rig.monitor.prepare_power_retry(device, next_send, AsyncMock(), pinned=False)
     rig.sent_handler(next_send)
     rig.loop.advance(20)
     await asyncio.sleep(0)
+    resend.assert_not_awaited()
+
+
+async def test_non_power_send_keeps_early_power_confirmation(power_retry_rig):
+    rig, device = power_retry_rig
+    sent = DeviceSent(device.id, command_id="c-on", origin=ORIGIN_ENTITY)
+    resend = AsyncMock()
+    assert rig.monitor.prepare_power_retry(device, sent, resend, pinned=False)
+    rig.sent_handler(sent)
+    rig.loop.advance(10)
+    next_send = DeviceSent(device.id, command_id="c-osc", origin=ORIGIN_ENTITY)
+    assert not rig.monitor.prepare_power_retry(device, next_send, AsyncMock(), pinned=False)
+    rig.sent_handler(next_send)
+    rig.report(30)
+    rig.report(0)
+    rig.loop.advance(20)
+    await asyncio.sleep(0)
+    assert rig.take() == [(device.id, "on"), (device.id, "off")]
     resend.assert_not_awaited()
 
 

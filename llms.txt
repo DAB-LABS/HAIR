@@ -691,10 +691,16 @@ Key components:
   `entity_config.power_retry_on` and/or `power_retry_off` in Power settings.
   Eligible explicit IR power commands use one full press. A fresh opposite
   reading at the settle deadline allows one more press, using the same
-  resolved payload. A newer send or configuration change cancels it. HAIR
+  resolved payload. An independent command (e.g. input or volume) preserves
+  the original deadline. A newer power command (including a full matrix
+  state frame or a power-bearing climate mode or fan speed) or a
+  configuration change supersedes the retry. Removing
+  the wattage sensor clears both options. HAIR
   does not use wattage to verify temperature, mode or fan adjustments. Toggle
   codes, multi-step wake sequences and pinned relays are excluded. Confirm off
-  takes priority over power-based Off retry. A Remote itself never retries.
+  takes priority over power-based Off retry. A power toggle learned as separate
+  On and Off codes, or a handset press during the settle window, can make a
+  retry undo the intended action. A Remote itself never retries.
   Location-aware (v0.5.7): the fire payload also carries receiver_entity_id plus
   receiver_area_id and receiver_area_name, resolved from the entity/device/area
   registry chain at fire time (so area renames and device moves need no migration).
