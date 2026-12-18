@@ -2327,7 +2327,7 @@ _KNOWN_SIGNAL = frozenset({
     # DERIVED (GH #144), for the reason the block below gives about
     # every other derived key here.
     "code_export",
-    "observed_repeat_count", "pressed_again", "took_retired", "echo_source",
+    "observed_repeat_count", "pressed_again", "echo_source",
     "heard_by", "sl_pattern",
     "last_heard_by",
     # DERIVED KEYS, listed here so from_dict drops them rather than
@@ -2453,9 +2453,6 @@ class UnknownSignal:
     # A radio row heard as a second press well after its first
     # (``PRESSED_AGAIN_MIN_S``): its remote sends this code again.
     pressed_again: bool = False
-    # A recognized radio row that took over a retired button's triggers
-    # when it was given that button's name: it takes over no other.
-    took_retired: bool = False
     # Radio rows (RF hear, round 1): see RF_ROW_FIELDS. Infrared rows
     # leave every one of these at its default and never write them.
     medium: str = MEDIUM_IR
@@ -2510,7 +2507,6 @@ class UnknownSignal:
             "tx_force_raw": self.tx_force_raw,
             "observed_repeat_count": self.observed_repeat_count,
             **({"pressed_again": True} if self.pressed_again else {}),
-            **({"took_retired": True} if self.took_retired else {}),
             "echo_source": self.echo_source,
             "heard_by": list(self.heard_by) if self.heard_by is not None else None,
             **(
@@ -2580,7 +2576,6 @@ class UnknownSignal:
             tx_force_raw=bool(data.get("tx_force_raw", False)),
             observed_repeat_count=int(data.get("observed_repeat_count", 0)),
             pressed_again=data.get("pressed_again") is True,
-            took_retired=data.get("took_retired") is True,
             echo_source=data.get("echo_source"),
             heard_by=(
                 list(data["heard_by"]) if data.get("heard_by") is not None else None
@@ -2607,6 +2602,9 @@ _KNOWN_CATALOG_DEVICE = frozenset({
     "rf_recognized", "rolling_notice_dismissed",
     # Buttons retired by a later Recognize Remote, written only when any.
     "rf_retired",
+    # Recognized buttons that took over a retired button, written only
+    # when any.
+    "rf_took",
     # The kind of card a recognized remote's card came from, written only
     # when set.
     "rf_kind",
@@ -2689,6 +2687,10 @@ class UnknownDevice:
     # card. A new recognized row given the same name takes over its
     # triggers (``SignalMonitor._carry_over``). Written only when any.
     rf_retired: list[dict[str, Any]] = field(default_factory=list)
+    # The identities of this card's recognized buttons that took over a
+    # retired button's triggers: each takes over one only, whatever row
+    # it has now (``SignalMonitor._carry_over``). Written only when any.
+    rf_took: list[str] = field(default_factory=list)
     # The user closed the card's "every press is different" line. Cleared
     # when the card's mark clears. Written only when true.
     rolling_notice_dismissed: bool = False
@@ -2859,6 +2861,7 @@ class UnknownDevice:
                 {"rf_retired": [dict(r) for r in self.rf_retired]}
                 if self.rf_retired else {}
             ),
+            **({"rf_took": list(self.rf_took)} if self.rf_took else {}),
             **(
                 {"rolling_notice_dismissed": True}
                 if self.rolling_notice_dismissed else {}
@@ -2908,6 +2911,9 @@ class UnknownDevice:
             rf_retired=[
                 dict(r) for r in (data.get("rf_retired") or [])
                 if isinstance(r, dict) and isinstance(r.get("decoded_fingerprint"), str)
+            ],
+            rf_took=[
+                f for f in (data.get("rf_took") or []) if isinstance(f, str)
             ],
             rolling_notice_dismissed=data.get("rolling_notice_dismissed") is True,
             rf_kind=(

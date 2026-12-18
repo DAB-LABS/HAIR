@@ -4287,15 +4287,17 @@ class SignalMonitor:
         """A recognized row named as a retired button was: that button's
         triggers, a Remote's buttons among them, follow to this row, the
         row takes its place on the card, and the record goes. Only the
-        first row given a name takes it over, and a row takes over one
-        retired button only (``took_retired``). Triggers the row already
-        has stay as they are."""
+        first row given a name takes it over, and a button takes over one
+        retired button only, whatever row it has (``rf_took``, kept by
+        identity on the card). Triggers the row already has stay as
+        they are."""
         name = (signal.alias or "").strip().casefold()
         if not name or not is_learned(signal.decoded_fingerprint):
             return False
-        # Once a row took a retired button's triggers, a new name is only
-        # a name: one press never fires two retired buttons' triggers.
-        if signal.took_retired:
+        # Once a button took a retired button's triggers, a new name on
+        # any row of it is only a name: one press never fires two retired
+        # buttons' triggers.
+        if signal.decoded_fingerprint in device.rf_took:
             return False
         record = next(
             (r for r in device.rf_retired
@@ -4305,7 +4307,7 @@ class SignalMonitor:
         if record is None:
             return False
         device.rf_retired.remove(record)
-        signal.took_retired = True
+        device.rf_took.append(signal.decoded_fingerprint)
         old = record.get("decoded_fingerprint")
         if self._trigger_manager is not None and old:
             await self._trigger_manager.rewire_identity(old, signal)

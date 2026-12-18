@@ -975,6 +975,7 @@ class SignalStore:
         if len(kept) == len(card.rf_learned):
             return False
         card.rf_learned = kept
+        card.rf_took = [f for f in card.rf_took if f != fingerprint]
         self.schedule_save()
         return True
 
@@ -1178,9 +1179,10 @@ class SignalStore:
         """Retire a card's recognized buttons before a later Recognize
         Remote's are kept: those whose identity is in ``fingerprints``
         (every one when None). Their rules leave matching, their rows
-        leave the card, and each row leaves a record (its name, its
-        identity and its place) in ``rf_retired``. The others stay as they
-        are. Returns the new records."""
+        leave the card, each row leaves a record (its name, its identity
+        and its place) in ``rf_retired``, and their marks leave
+        ``rf_took``. The others stay as they are. Returns the new
+        records."""
         from .rf_learn import is_learned, record_fingerprint
 
         def going(fingerprint: Any) -> bool:
@@ -1201,6 +1203,8 @@ class SignalStore:
             rule for rule in card.rf_learned if not going(record_fingerprint(rule))
         ]
         card.rf_retired.extend(records)
+        # A retired button's mark goes with its rule.
+        card.rf_took = [f for f in card.rf_took if not going(f)]
         self.schedule_save()
         return records
 

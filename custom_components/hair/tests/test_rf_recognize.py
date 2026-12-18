@@ -31,7 +31,6 @@ from custom_components.hair.models import (
     IRCommand,
     IRTrigger,
     UnknownDevice,
-    UnknownSignal,
     copy_rf_signal,
 )
 from custom_components.hair.rf_learn import (
@@ -1701,9 +1700,9 @@ class TestRecognizeAgain:
         row = _rows(card, result["fingerprints"]["1"])[0]
         own = _trigger_on(hair, row, "Mine")
         mine = (own.signal_fingerprint, own.byte_hash, own.decoded_fingerprint)
-        assert row.took_retired is False
+        assert row.decoded_fingerprint not in card.rf_took
         await monitor.set_signal_alias(card.id, row.id, "Up")
-        assert row.took_retired is True
+        assert card.rf_took == [row.decoded_fingerprint]
         assert triggers[0].decoded_fingerprint == row.decoded_fingerprint
         assert triggers[1].decoded_fingerprint == old[1]
         assert (own.signal_fingerprint, own.byte_hash, own.decoded_fingerprint) == mine
@@ -1734,16 +1733,58 @@ class TestRecognizeAgain:
             await _stopped(fake_hass)
         )
         result = await _again(fake_hass, monitor, clock, card, remote)
+        assert "rf_took" not in card.to_dict()
+        assert UnknownDevice.from_dict(card.to_dict()).rf_took == []
         row = _rows(card, result["fingerprints"]["1"])[0]
-        other = _rows(card, result["fingerprints"]["2"])[0]
         await monitor.set_signal_alias(card.id, row.id, "Up")
-        assert row.to_dict()["took_retired"] is True
-        assert "took_retired" not in other.to_dict()
-        assert UnknownSignal.from_dict(row.to_dict()).took_retired is True
-        assert UnknownSignal.from_dict(other.to_dict()).took_retired is False
+        assert card.to_dict()["rf_took"] == [row.decoded_fingerprint]
         again = UnknownDevice.from_dict(card.to_dict())
-        assert again.get_signal_by_id(row.id).took_retired is True
-        assert again.get_signal_by_id(other.id).took_retired is False
+        assert again.rf_took == [row.decoded_fingerprint]
+
+    async def test_a_new_row_of_a_button_that_took_over_takes_nothing(
+        self, fake_hass
+    ):
+        """The mark is the button's, not the row's: its row deleted and
+        heard again, a new name on the new row takes nothing, and the
+        other retired button's triggers wait for their own button."""
+        monitor, _store, clock, card, remote, _hair, fires, triggers, old = (
+            await _stopped(fake_hass)
+        )
+        result = await _again(fake_hass, monitor, clock, card, remote)
+        row = _rows(card, result["fingerprints"]["1"])[0]
+        await monitor.set_signal_alias(card.id, row.id, "Up")
+        assert triggers[0].decoded_fingerprint == row.decoded_fingerprint
+        reply = await monitor.delete_signal(card.id, row.id)
+        assert reply["success"] is True
+        await _press(fake_hass, monitor, remote.press(BUTTONS[0]), clock)
+        fires.clear()
+        fresh = _rows(card, result["fingerprints"]["1"])[0]
+        assert fresh.id != row.id
+        await monitor.set_signal_alias(card.id, fresh.id, "Down")
+        assert triggers[1].decoded_fingerprint == old[1]
+        assert [r["name"] for r in card.rf_retired] == ["Down"]
+        second = _rows(card, result["fingerprints"]["2"])[0]
+        await monitor.set_signal_alias(card.id, second.id, "Down")
+        assert triggers[1].decoded_fingerprint == second.decoded_fingerprint
+        assert card.rf_retired == []
+        await _press(fake_hass, monitor, remote.press(BUTTONS[0]), clock)
+        assert fires == [triggers[0].id]
+        await _press(fake_hass, monitor, remote.press(BUTTONS[1]), clock)
+        assert fires == [triggers[0].id, triggers[1].id]
+
+    async def test_a_retired_button_leaves_the_mark(self, fake_hass):
+        """A button whose rule a later round retires takes its mark with
+        it: the list holds only the card's own buttons."""
+        monitor, store_, clock, card, remote, _hair, _fires, _triggers, _old = (
+            await _stopped(fake_hass)
+        )
+        result = await _again(fake_hass, monitor, clock, card, remote)
+        row = _rows(card, result["fingerprints"]["1"])[0]
+        await monitor.set_signal_alias(card.id, row.id, "Up")
+        assert card.rf_took == [row.decoded_fingerprint]
+        store_.retire_buttons(card, {row.decoded_fingerprint})
+        assert card.rf_took == []
+        assert "rf_took" not in card.to_dict()
 
     async def test_the_editors_name_box_carries_too(self, fake_hass):
         monitor, _store, clock, card, remote, _hair, fires, triggers, old = (
