@@ -32,6 +32,7 @@ import { t, tp } from "./localize.js";
 import { EMBER_VAR } from "./ir-header-chip-styles.js";
 import { ICON_FORGET_PAIRING, ICON_PAIR_AGAIN, ICON_PAIRED } from "./ir-icons.js";
 import { pairedAge, syncDots } from "./rolling-channel.js";
+import { syncDotsStyles } from "./sync-dots-styles.js";
 import type { HairApi, RollingLearnStatus } from "./api.js";
 
 const POLL_MS = 1000;
@@ -325,7 +326,7 @@ export class IrRollingLearn extends LitElement {
         </div>`;
     }
 
-    static styles = css`
+    static styles = [syncDotsStyles, css`
         :host {
             display: block;
         }
@@ -407,22 +408,6 @@ export class IrRollingLearn extends LitElement {
                 opacity: 0;
             }
         }
-        .dots {
-            display: inline-flex;
-            gap: 5px;
-        }
-        .dots i {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            border: 1.5px solid var(--primary-color);
-            box-sizing: border-box;
-            transition: background 200ms ease, box-shadow 200ms ease;
-        }
-        .dots i.on {
-            background: var(--primary-color);
-            box-shadow: 0 0 6px var(--primary-color);
-        }
         .note {
             font-size: 0.8rem;
             color: var(--warning-color, #ffa600);
@@ -480,7 +465,7 @@ export class IrRollingLearn extends LitElement {
                 opacity: 0;
             }
         }
-    `;
+    `];
 }
 
 declare global {

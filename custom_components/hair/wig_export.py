@@ -19,6 +19,7 @@ a signal with neither is skipped and counted, never guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from .const import MAX_DITTO_COUNT, RF_GAP_MEASURED
 from .ir_command import carrier_or_default, raw_to_pronto
@@ -155,8 +156,21 @@ def _ditto_for_export(
 
 
 
+def _suspected(signal_store: Any, command: Any) -> bool:
+    check = getattr(signal_store, "suspected_row", None)
+    if check is None:
+        return False
+    try:
+        return check(command) is True
+    except Exception:  # a lookup must never break an export
+        return False
+
+
 def build_wig_from_device(
-    device: IRDevice, matrix: ClimateMatrix | None = None
+    device: IRDevice,
+    matrix: ClimateMatrix | None = None,
+    *,
+    signal_store: Any = None,
 ) -> WigBuild:
     """Serialize a HAIR device's command set into a wig.
 
@@ -165,6 +179,10 @@ def build_wig_from_device(
     its depth-0 extras -- the handful of ordinary buttons beside the
     lattice -- and the thousands of cells that ARE the device were
     silently left behind.
+
+    ``signal_store`` is the Sniffer's catalog, when there is one: a
+    radio row from a card whose every press is different is left out
+    the way a rolling code is.
     """
     signals: list[WigSignal] = []
     sources: list[str] = []
@@ -216,6 +234,15 @@ def build_wig_from_device(
                 notes.append(
                     f"{alias} is a rolling code and was left out: HAIR "
                     "never sends a rolling code it heard."
+                )
+                continue
+            # A row from a remote whose every press is a different code
+            # is never sent either.
+            if _suspected(signal_store, command):
+                skipped += 1
+                notes.append(
+                    f"{alias} was left out: its remote's code changes on "
+                    "every press."
                 )
                 continue
             rf = wig_rf_of(command)

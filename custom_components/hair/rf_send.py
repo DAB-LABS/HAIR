@@ -44,10 +44,12 @@ from .const import (
     ASSIGN_SERVICE_TIMEOUT_S,
     CC1101_BANDS_HZ,
     CC1101_SPAN_HZ,
+    DOMAIN,
     MAX_SEND_COUNT,
     MEDIUM_RF,
     RF_ASSUMED_FRAME_GAP_US,
     RF_DEFAULT_SEND_COUNT,
+    RF_EVERY_PRESS_MESSAGE,
     RF_FREQUENCY_UNSUPPORTED,
     RF_MIN_SEND_COUNT,
     RF_NO_FRAME,
@@ -103,21 +105,60 @@ class TransmitterFit:
 # ---------------------------------------------------------------------------
 
 
+# What ``rolling_row`` answers for a row a learned button named. Not a
+# family name: no family reader, map or pairing knows it.
+LEARNED_ROLLING = "learned"
+
+
 def rolling_row(row: Any) -> str | None:
     """The rolling family a row's frame reads as, or None.
 
     The one test every door uses (``rf_family.rolling_family``), so the
     send path and the doors that refuse up front cannot disagree.
     Infrared rows and rows with no frame are never rolling.
+
+    A row a learned button named (an ``RFL:`` identity, ``rf_learn``) is
+    a code heard from a remote whose every press is different: it is
+    refused as ``LEARNED_ROLLING``, from its identity alone, so no
+    catalog is needed to refuse it.
     """
     from .rf_family import rolling_family
+    from .rf_learn import is_learned
 
+    if is_learned(getattr(row, "decoded_fingerprint", None)):
+        return LEARNED_ROLLING
     if getattr(row, "medium", MEDIUM_RF) != MEDIUM_RF:
         return None
     return rolling_family(
         getattr(row, "raw_timings", None),
         frequency_hz=getattr(row, "rf_frequency_hz", None),
     )
+
+
+def suspected_row(hass: Any, row: Any) -> bool:
+    """Is the row on a Sniffer card whose every press is different?
+
+    Asks each loaded catalog (``SignalStore.suspected_row``). With no
+    catalog to ask, or a lookup that fails, the answer is no: the
+    rolling check above still stands.
+    """
+    if getattr(row, "medium", MEDIUM_RF) != MEDIUM_RF:
+        return False
+    data = getattr(hass, "data", None)
+    domain = data.get(DOMAIN) if isinstance(data, dict) else None
+    if not isinstance(domain, dict):
+        return False
+    for entry in domain.values():
+        store = entry.get("signal_store") if isinstance(entry, dict) else None
+        check = getattr(store, "suspected_row", None)
+        if check is None:
+            continue
+        try:
+            if check(row) is True:
+                return True
+        except Exception:  # a lookup must never stop a send by itself
+            _LOGGER.debug("Every-press check failed", exc_info=True)
+    return False
 
 
 def is_radio_entity(entity_id: str | None) -> bool:
@@ -355,6 +396,8 @@ def plan_radio_send(
     # door that forgets its own refusal still cannot put one on the air.
     if rolling_row(row) is not None:
         raise SendRefusedError(RF_ROLLING_CODE, RF_ROLLING_CODE_MESSAGE)
+    if suspected_row(hass, row):
+        raise SendRefusedError(RF_ROLLING_CODE, RF_EVERY_PRESS_MESSAGE)
     radio_ids = [e for e in transmitter_ids if is_radio_entity(e)]
     if not radio_ids:
         raise SendRefusedError(

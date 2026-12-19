@@ -76,6 +76,9 @@ export class IrRfEditor extends LitElement {
      *  the count (N20); null for a paste or an unmeasured press. */
     @property({ attribute: false }) public repeatsObserved: number | null = null;
     @property({ type: Boolean }) public hasTrigger = false;
+    /** A recognized button's row: its code is its rule's and cannot be
+     *  changed here, only its name. */
+    @property({ type: Boolean }) public codeLocked = false;
     /** The saved row's family (`rf_family`), for the pill row; null for
      *  a paste, a new code or a frame no shown family reads. */
     @property({ attribute: false }) public initialFamily: RfFamily | null = null;
@@ -509,6 +512,7 @@ export class IrRfEditor extends LitElement {
                         spellcheck="false"
                         placeholder=${this.embedded && this.hint ? "" : t("rfedit.code_placeholder")}
                         .value=${this._code}
+                        ?readonly=${this.codeLocked}
                         @input=${this._onCode}
                     ></textarea>
                     ${this.embedded && this.hint && !this._code
