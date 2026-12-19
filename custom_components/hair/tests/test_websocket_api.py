@@ -598,6 +598,26 @@ async def test_update_device_clearing_sensor_clears_power_settle(
     assert mock_device.power_settle_s is None
 
 
+@pytest.mark.parametrize("source", [None, "binary_sensor.tv_on"])
+@pytest.mark.parametrize("include_ticks", [False, True])
+async def test_update_device_clears_power_retries_without_wattage_sensor(
+    fake_hass, mock_device, source, include_ticks
+):
+    mock_device.power_sensor_entity_id = "sensor.ac_plug_power"
+    config = mock_device.entity_config
+    config.power_retry_on = config.power_retry_off = True
+    manager, conn = _settle_rig(fake_hass, mock_device)
+    ticks = {"power_retry_on": True, "power_retry_off": True} if include_ticks else {}
+    await ws_update_device(
+        fake_hass, conn, _settle_msg(mock_device, power_sensor_entity_id=source, **ticks)
+    )
+    conn.send_result.assert_called_once()
+    manager.async_update_device.assert_awaited_once()
+    assert not config.power_retry_on and not config.power_retry_off
+    assert "power_retry_on" not in config.to_dict()
+    assert "power_retry_off" not in config.to_dict()
+
+
 @pytest.mark.asyncio
 async def test_update_device_other_power_fields_keep_power_settle(
     fake_hass, mock_device
