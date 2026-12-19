@@ -185,6 +185,16 @@ class TestMatrixActions:
         }
 
     @pytest.mark.asyncio
+    async def test_only_full_state_wake_can_retry_using_power(self):
+        entity, mgr = await _entity()
+        entity._device.entity_config.power_retry_on = True
+        await entity.async_set_hvac_mode(HVACMode.COOL)
+        assert mgr.async_send_matrix_cell.await_args.kwargs["matrix_start"] is True
+
+        await entity.async_set_temperature(temperature=24)
+        assert "matrix_start" not in mgr.async_send_matrix_cell.await_args.kwargs
+
+    @pytest.mark.asyncio
     async def test_cell_send_count_rides(self):
         entity, mgr = await _entity()
         await entity.async_set_hvac_mode(HVACMode.HEAT)
