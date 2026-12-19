@@ -3398,6 +3398,9 @@ class SignalMonitor:
                     self._rf_near_miss(rid, fp, gap)
                 ),
                 patience=lambda frame, rid=receiver_entity_id: self._rf_patience(frame, rid),
+                take_one=lambda frame, signal, rid=receiver_entity_id: (
+                    self._rf_take_one(frame, signal, rid)
+                ),
                 call_at=loop.call_at,
                 now=loop.time,
             )
@@ -3437,6 +3440,38 @@ class SignalMonitor:
         except Exception:
             _LOGGER.debug("No patience for this frame", exc_info=True)
         return RF_BURST_SILENCE_S
+
+    def _rf_take_one(
+        self, frame: Any, signal: Any, receiver_entity_id: str
+    ) -> Any:
+        """The press this one copy is, when one copy is enough: a frame of
+        a family in ``ONE_COPY_FAMILIES`` that passes its family's test
+        (``rf_pairing.trusted_alone``: the check, and fields that agree), from a
+        remote the user paired, in step with its stored counter. None for
+        anything else (a new channel's first press, a held or old count,
+        a press out of step, an unpaired remote): those wait for two
+        agreeing copies as any press does.
+
+        It only reads: the press's own check, when the press goes on,
+        moves the counter."""
+        from .rf_family import rolling_identity
+        from .rf_frames import vote
+        from .rf_pairing import trusted_alone
+        from .rf_replay import NEW
+
+        analysis = vote([frame], min_frames=1)
+        if analysis is None:
+            return None
+        heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
+        rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
+        if rolling is None or not trusted_alone(rolling.family, analysis.frame):
+            return None
+        if self.rolling_pairs.get(rolling.family, rolling.remote) is None:
+            return None
+        verdict = self.rolling_pairs.check(
+            rolling, time.monotonic(), "", record=False
+        )
+        return analysis if verdict == NEW else None
 
     def _rf_quiet(self, receiver_entity_id: str | None) -> bool:
         """No press voted on this receiver for ``RF_LONE_WAIT_S``."""
@@ -3605,6 +3640,7 @@ class SignalMonitor:
         *,
         frames: int | None = None,
         signal: Any = None,
+        taken: bool = False,
     ) -> bool:
         """Is this press, or this one frame of it, meant for HAIR?
 
@@ -3633,7 +3669,11 @@ class SignalMonitor:
         holds so far, on a receiver that hands over one frame per capture.
         Below ``RF_MIN_FRAMES`` the burst cannot vote yet, and a burst that
         ends there is dropped as a lone frame, so the frame answers False
-        and a later frame of the same press answers for it.
+        and a later frame of the same press answers for it, unless the
+        frame is one ``_rf_take_one`` takes: a synced remote's copy in
+        step. ``taken`` says its burst was already taken on that one copy
+        (its counter has moved, so the check now reads it held): it
+        answers as a press.
 
         The later frames of one press answer as the first True one did
         while ``RF_RECEIVER_REPEATS_RECOGNIZED`` is True, and False when it
@@ -3645,12 +3685,11 @@ class SignalMonitor:
         Anything that raises answers False.
         """
         from .rf_family import rolling_identity
-        from .rf_pairing import BASELINE, OUT_OF_STEP
-        from .rf_replay import REPLAY
+        from .rf_pairing import BASELINE, OUT_OF_STEP, trusted_alone
+        from .rf_replay import NEW, REPLAY
 
         try:
-            if frames is not None and frames < RF_MIN_FRAMES:
-                return False
+            one_copy = frames is not None and frames < RF_MIN_FRAMES and not taken
             now = time.monotonic()
             heard_hz = self._rf_heard_hz(receiver_entity_id, signal)
             rolling = rolling_identity(analysis.frame, frequency_hz=heard_hz)
@@ -3666,6 +3705,14 @@ class SignalMonitor:
                     # A new channel's first press is filed, never fired.
                     return False
                 paired = self.rolling_pairs.get(rolling.family, rolling.remote)
+            if one_copy and not (
+                paired is not None
+                and verdict == NEW
+                and trusted_alone(rolling.family, analysis.frame)
+            ):
+                # One copy is a press only for a synced remote in step
+                # (``_rf_take_one``); anything else waits for its twin.
+                return False
             if paired is not None:
                 # A remote the user paired with HAIR, pressed in step.
                 recognized = True
@@ -3718,6 +3765,7 @@ class SignalMonitor:
         receiver_entity_id: str,
         frames: int,
         signal: Any = None,
+        taken: bool = False,
     ) -> bool:
         """``_rf_answer`` for one frame held for a burst, read as a press
         of its own. Guarded: a frame that cannot be read answers False and
@@ -3727,7 +3775,7 @@ class SignalMonitor:
         try:
             return self._rf_answer(
                 capture_of_piece(piece, parts), receiver_entity_id, frames=frames,
-                signal=signal,
+                signal=signal, taken=taken,
             )
         except Exception:
             _LOGGER.debug(
@@ -3857,6 +3905,7 @@ class SignalMonitor:
                 self._rf_frame_answer(
                     piece, parts, receiver_entity_id,
                     assembler.frames_of(frame_fingerprint(parts)), signal,
+                    taken=assembler.voted(frame_fingerprint(parts)),
                 )
                 for piece, parts in bodied
             )

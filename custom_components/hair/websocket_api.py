@@ -7537,7 +7537,11 @@ _CLAIM_SCHEMA = vol.Schema({
 
 _RENAME_SCHEMA = vol.Schema({
     vol.Required("digest"): vol.All(str, vol.Length(max=64)),
-    vol.Required("alias_at_claim"): vol.All(str, vol.Length(max=200)),
+    # The row's name in the wig as it stands, only matched against the
+    # file, never written. A wig saved from a Device can carry a name of
+    # any length, so capping it here would refuse the very rename that
+    # shortens it.
+    vol.Required("alias_at_claim"): str,
     vol.Required("alias"): vol.All(str, vol.Length(max=200)),
 })
 

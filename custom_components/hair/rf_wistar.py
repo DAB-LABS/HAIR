@@ -135,6 +135,47 @@ def unpack(data: bytes | bytearray | list[int] | None) -> Press | None:
     )
 
 
+# The buttons as a one-channel remote sends them; a five-channel remote
+# sets the lowest bit. Up and down together is left out: a press that
+# rare can wait for a second copy.
+_PLAIN_BUTTONS = frozenset({BUTTON_UP, BUTTON_STOP, BUTTON_DOWN})
+_ALL_CHANNELS = 0x05
+_ALL_MASK = 0x1F
+
+
+def sensible(press: Press) -> bool:
+    """Do a press's fields agree with each other as a remote sends them?
+
+    - one channel: channel byte 0xFF, mask 0, a button with the lowest
+      bit clear;
+    - five channels: channel byte 0 to 4 with that channel's mask bit,
+      or 5 with all five bits, and a button with the lowest bit set;
+    - the button is up, stop or down.
+
+    A frame whose CRC-8 happens to pass after damage almost never meets
+    all of these, so one copy of a press is trusted only when it does.
+    """
+    flag = press.button & _FIVE_CHANNEL_FLAG
+    if press.button & ~_FIVE_CHANNEL_FLAG & 0xFF not in _PLAIN_BUTTONS:
+        return False
+    if press.channel == _ONE_CHANNEL_BYTE:
+        return press.mask == 0 and not flag
+    if 0 <= press.channel < _ALL_CHANNELS:
+        mask = 1 << press.channel
+    elif press.channel == _ALL_CHANNELS:
+        mask = _ALL_MASK
+    else:
+        return False
+    return press.mask == mask and bool(flag)
+
+
+def trusted_alone(timings: list[int] | tuple[int, ...] | None) -> bool:
+    """Is one copy of this frame enough: it reads, and its fields are
+    ``sensible``?"""
+    press = read_frame(timings)
+    return press is not None and sensible(press)
+
+
 def own_press(
     dialect: str, address: int, channel: int | None, button: int, counter: int
 ) -> Press:

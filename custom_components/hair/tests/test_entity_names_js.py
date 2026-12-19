@@ -102,6 +102,11 @@ const hass = (over = {}) => ({
             entity_id: "infrared.observer",
             attributes: { friendly_name: "Obs Obs TX", hair_observer: true },
         },
+        "infrared.proxy_receiver": {
+            entity_id: "infrared.proxy_receiver",
+            state: "unknown",
+            attributes: { friendly_name: "Proxy Receiver", device_class: "receiver" },
+        },
         "light.den": { entity_id: "light.den", attributes: { friendly_name: "Den Den" } },
     },
     entities: {
@@ -143,6 +148,8 @@ const out = {
         unnamed: entityFullName(h, "infrared.no_name"),
     },
     options: getEmitterOptions(h, new Set(["infrared.rx_only"])),
+    // GH #394: the receiver list did not load, so the set is empty.
+    optionsNoReceiverList: getEmitterOptions(h, new Set()),
     optionsExcluding: getEmitterOptions(
         h, new Set(["infrared.rx_only"]), ["infrared.broadlink_rm4_pro"],
     ),
@@ -249,6 +256,16 @@ class TestTheEmitterList:
         ids = [o["entity_id"] for o in run["options"]]
         assert ids == [KIN, BROADLINK, "infrared.no_name"]
         assert BROADLINK not in self._by_id(run["optionsExcluding"])
+
+    def test_a_receiver_is_left_out_without_the_receiver_list(self, run):
+        """GH #394. Home Assistant marks an infrared receiver with device
+        class receiver, so it is never offered as an emitter, even when
+        the receiver list could not be loaded."""
+        ids = [o["entity_id"] for o in run["optionsNoReceiverList"]]
+        assert "infrared.proxy_receiver" not in ids
+        assert "infrared.proxy_receiver" not in [o["entity_id"] for o in run["options"]]
+        # An infrared entity without the attribute still needs the list.
+        assert ids == [KIN, BROADLINK, "infrared.no_name", "infrared.rx_only"]
 
     def test_each_option_says_the_name_once_and_keeps_the_full_one(self, run):
         kin = self._by_id(run["options"])[KIN]

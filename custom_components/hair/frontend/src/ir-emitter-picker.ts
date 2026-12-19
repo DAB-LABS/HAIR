@@ -160,8 +160,9 @@ export class IrEmitterPicker extends LitElement {
             // Hold ears too: they are receivers, never emitters.
             const receivers = await this.api.listReceivers(true);
             this._receiverIds = new Set(receivers.map((r) => r.entity_id));
-        } catch {
+        } catch (err) {
             // Pre-2026.6 HA versions don't expose receivers; treat as empty.
+            console.warn("HAIR: could not load the receiver list", err);
             this._receiverIds = new Set();
         }
     }
