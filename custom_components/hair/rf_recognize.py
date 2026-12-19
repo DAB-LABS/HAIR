@@ -64,6 +64,7 @@ heard on the air: nothing sends it (``rf_send.rolling_row``).
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -78,6 +79,8 @@ from .const import (
     ROLLING_SUSPECTED,
 )
 from .models import UnknownDevice, UnknownSignal, copy_rf_fields
+
+_LOGGER = logging.getLogger(__name__)
 
 ROUND_FIRST = 1
 ROUND_SECOND = 2
@@ -360,7 +363,7 @@ class Recognizer:
                 session.button += 1
                 if session.button == session.buttons:
                     for i in range(session.buttons):
-                        session.outcomes[i] = self._judge(session, i)
+                        self._decide(session, i)
                     self._next_retry(session)
         else:
             session.retry.append(press)
@@ -369,7 +372,7 @@ class Recognizer:
                 session.second[i] = session.retry
                 session.retry = []
                 session.retried.add(i)
-                session.outcomes[i] = self._judge(session, i)
+                self._decide(session, i)
                 self._next_retry(session)
         if card.id in self._sessions:
             self._arm(session)
@@ -434,10 +437,18 @@ class Recognizer:
             return False
         self._sessions.pop(card_id, None)
         self._disarm(session)
+        # Only buttons already judged and refused have a reason; a button
+        # whose presses never all came has none.
+        reasons = {
+            i: o.get("reason") for i, o in session.outcomes.items()
+            if not o.get("success")
+        }
         self._results[card_id] = {
             "status": STATUS_TIMED_OUT, "recognized": [], "failed": [],
+            "reasons": _reasons(reasons),
             "fingerprints": {}, "keep_names": False, "card_id": card_id,
         }
+        _log_result(card_id, STATUS_TIMED_OUT, [], sorted(reasons), reasons)
         self._changed(card_id)
         return True
 
@@ -489,6 +500,17 @@ class Recognizer:
             other_buttons=groups or None,
         )
 
+    def _decide(self, session: _Session, i: int) -> None:
+        """Judge button ``i`` and keep its outcome; a later judging of the
+        same button replaces it."""
+        outcome = self._judge(session, i)
+        session.outcomes[i] = outcome
+        _LOGGER.debug(
+            "Recognize Remote on %s: round %s, button %d: %s",
+            session.card_id, session.round, i + 1,
+            "recognized" if outcome.get("success") else outcome.get("reason"),
+        )
+
     def _next_retry(self, session: _Session) -> None:
         """Ask for the next failed button not yet asked again, or finish."""
         for i in sorted(session.outcomes):
@@ -512,18 +534,33 @@ class Recognizer:
 
         presses = {i: session.first[i] + session.second[i] for i in won}
         rules, replaced = self._weigh(won, presses) if card is not None else ({}, {})
+        # Why each button that is not recognized failed: its own outcome,
+        # or, for one left out by ``_weigh``, another remote's button.
+        reasons: dict[int, Any] = {
+            i: o.get("reason") for i, o in session.outcomes.items()
+            if not o.get("success")
+        }
+        if card is not None:
+            for i in won:
+                if i not in rules:
+                    reasons[i] = OTHER_BUTTON
         if card is None or not rules:
-            failed = list(range(1, (session.buttons or 0) + 1))
+            failed = list(range(session.buttons or 0))
             self._results[session.card_id] = {
-                "status": STATUS_NOT_RECOGNIZED, "recognized": [], "failed": failed,
+                "status": STATUS_NOT_RECOGNIZED, "recognized": [],
+                "failed": [i + 1 for i in failed],
+                "reasons": _reasons({i: reasons.get(i) for i in failed}),
                 "fingerprints": {}, "keep_names": False, "card_id": session.card_id,
             }
+            _log_result(session.card_id, STATUS_NOT_RECOGNIZED, [], failed, reasons)
             return
         remote, keep_names = self._remote_card(card, list(rules.values()), replaced)
         recognized: list[int] = []
         fingerprints: dict[int, str] = {}
         for i, rule in rules.items():
-            if self._store.add_learned(remote.id, rule) is not None:
+            refused = self._store.add_learned(remote.id, rule)
+            if refused is not None:
+                reasons[i] = refused
                 continue
             recognized.append(i)
             fingerprints[i] = record_fingerprint(rule)
@@ -542,12 +579,14 @@ class Recognizer:
             "status": STATUS_RECOGNIZED,
             "recognized": [i + 1 for i in recognized],
             "failed": [i + 1 for i in failed],
+            "reasons": _reasons({i: reasons.get(i) for i in failed}),
             "fingerprints": {str(i + 1): fingerprints[i] for i in recognized},
             # Old buttons with names that triggers or a Remote's buttons
             # were made from: the same names keep them.
             "keep_names": keep_names,
             "card_id": remote.id,
         }
+        _log_result(remote.id, STATUS_RECOGNIZED, recognized, failed, reasons)
         self._changed(remote.id)
 
     def _weigh(
@@ -774,3 +813,30 @@ def _recognized_row(presses: list[_Press], fingerprint: str) -> UnknownSignal:
     copy_rf_fields(source, row)
     return row
 
+
+def _reasons(by_button: dict[int, Any]) -> dict[str, str]:
+    """A result's ``reasons``: button number (from 1, as a string) to
+    the reason code, for the buttons that have one."""
+    return {
+        str(i + 1): reason for i, reason in sorted(by_button.items())
+        if isinstance(reason, str) and reason
+    }
+
+
+def _log_result(
+    card_id: str, status: str, recognized: list[int], failed: list[int],
+    reasons: dict[int, Any],
+) -> None:
+    """One line for a finished round: the card, the status, the buttons
+    recognized and each failed button with its reason. Numbers and
+    reason codes only."""
+    def one(i: int) -> str:
+        reason = reasons.get(i)
+        return f"{i + 1} ({reason})" if isinstance(reason, str) and reason else str(i + 1)
+
+    _LOGGER.info(
+        "Recognize Remote on %s: %s; recognized %s; failed %s",
+        card_id, status,
+        ", ".join(str(i + 1) for i in recognized) or "none",
+        ", ".join(one(i) for i in failed) or "none",
+    )

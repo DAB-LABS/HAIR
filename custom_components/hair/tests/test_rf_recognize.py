@@ -1220,6 +1220,7 @@ class TestFailures:
         result = _state_of(monitor, card, clock)["result"]
         assert result == {
             "status": STATUS_NOT_RECOGNIZED, "recognized": [], "failed": [1, 2],
+            "reasons": {"1": "nothing_constant", "2": "nothing_constant"},
             "fingerprints": {}, "keep_names": False, "card_id": card.id,
         }
         assert card.rf_learned == [] and card.rf_recognized is False
@@ -1967,3 +1968,182 @@ class TestDoorsInSource:
 
 def test_the_module_says_nothing_is_sent():
     assert "nothing sends it" in (rf_recognize.__doc__ or "")
+
+
+# ---------------------------------------------------------------------------
+# Why a button was not recognized
+# ---------------------------------------------------------------------------
+
+LOGGER_NAME = "custom_components.hair.rf_recognize"
+
+
+def _failing(monitor, reasons):
+    """Make the session's judge refuse button ``i`` for ``reasons[i]``,
+    a reason or a list of reasons, one per time it is judged; every other
+    button is judged as usual."""
+    rec = monitor.recognize
+    real = rec._judge
+    asked: dict[int, int] = {}
+
+    def judge(session, i):
+        if i not in reasons:
+            return real(session, i)
+        given = reasons[i]
+        if isinstance(given, list):
+            k = asked.get(i, 0)
+            asked[i] = k + 1
+            given = given[min(k, len(given) - 1)]
+        return {"success": False, "reason": given}
+
+    rec._judge = judge
+
+
+def _finish_lines(caplog):
+    return [
+        r.getMessage() for r in caplog.records
+        if r.name == LOGGER_NAME and r.levelname == "INFO"
+    ]
+
+
+def _clean(line, card, store_):
+    import re
+
+    assert "RFL:" not in line
+    assert not re.search(r"[01]{9,}", line)
+    for device in store_.get_all_devices():
+        for row in device.signals:
+            assert row.id not in line
+            assert row.fingerprint not in line
+    assert card.id in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("unread")
+class TestTheReasons:
+    async def test_a_round_that_recognizes_nothing_says_why(self, fake_hass, caplog):
+        caplog.set_level("DEBUG", logger=LOGGER_NAME)
+        buttons = BUTTONS[:3]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
+        _failing(monitor, {
+            0: rf_learn.HOLDOUT_FAILED, 1: rf_learn.TOO_LITTLE_REMOTE,
+            2: rf_learn.MIXED_FORMATS,
+        })
+        monitor.recognize.start(card.id, clock.t, buttons=3)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        # Each failed button is asked for again, and fails again.
+        for button in buttons:
+            await _round(fake_hass, monitor, clock, remote, [button])
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["status"] == STATUS_NOT_RECOGNIZED
+        assert result["failed"] == [1, 2, 3]
+        assert result["reasons"] == {
+            "1": "holdout_failed", "2": "too_little_remote", "3": "mixed_formats",
+        }
+        lines = _finish_lines(caplog)
+        assert lines == [
+            f"Recognize Remote on {card.id}: not_recognized; recognized none; "
+            "failed 1 (holdout_failed), 2 (too_little_remote), 3 (mixed_formats)"
+        ]
+        _clean(lines[0], card, store_)
+        decided = [
+            r.getMessage() for r in caplog.records
+            if r.name == LOGGER_NAME and r.levelname == "DEBUG"
+        ]
+        assert len(decided) == 6
+        for line in decided:
+            assert "RFL:" not in line
+
+    async def test_a_recognized_round_says_why_one_failed(self, fake_hass, caplog):
+        caplog.set_level("INFO", logger=LOGGER_NAME)
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
+        _failing(monitor, {1: rf_learn.NOTHING_CONSTANT})
+        monitor.recognize.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons[1:])
+        result = _last_result(monitor, store_, card, clock)
+        assert result["status"] == STATUS_RECOGNIZED
+        assert (result["recognized"], result["failed"]) == ([1], [2])
+        assert result["reasons"] == {"2": "nothing_constant"}
+        lines = _finish_lines(caplog)
+        own = _own_card(store_)
+        assert lines == [
+            f"Recognize Remote on {own.id}: recognized; recognized 1; "
+            "failed 2 (nothing_constant)"
+        ]
+        _clean(lines[0], own, store_)
+
+    async def test_a_button_left_out_for_another_remote_says_so(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
+        rec = monitor.recognize
+        real = rec._weigh
+
+        def weigh(won, presses):
+            rules, replaced = real(won, presses)
+            rules.pop(1, None)
+            return rules, replaced
+
+        rec._weigh = weigh
+        rec.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        result = _last_result(monitor, store_, card, clock)
+        assert (result["recognized"], result["failed"]) == ([1], [2])
+        assert result["reasons"] == {"2": rf_recognize.OTHER_BUTTON}
+
+    async def test_a_recognized_round_with_none_failed_has_no_reasons(self, fake_hass):
+        monitor, _store, clock, card, _remote = await _session(fake_hass, BUTTONS[:2])
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["failed"] == [] and result["reasons"] == {}
+
+    async def test_a_timed_out_round_keeps_what_it_knew(self, fake_hass, caplog):
+        caplog.set_level("INFO", logger=LOGGER_NAME)
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
+        _failing(monitor, {0: rf_learn.HOLDOUT_FAILED})
+        monitor.recognize.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        # Button 1 is asked for again; nothing more is pressed.
+        clock.t += RECOGNIZE_IDLE_S
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["status"] == STATUS_TIMED_OUT
+        assert result["failed"] == []
+        assert result["reasons"] == {"1": "holdout_failed"}
+        lines = _finish_lines(caplog)
+        assert lines == [
+            f"Recognize Remote on {card.id}: timed_out; recognized none; "
+            "failed 1 (holdout_failed)"
+        ]
+        _clean(lines[0], card, store_)
+
+    async def test_a_round_timed_out_before_judging_makes_up_nothing(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, _store, clock, card = await _marked(fake_hass, remote, buttons)
+        monitor.recognize.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons[:1])
+        clock.t += RECOGNIZE_IDLE_S
+        result = _state_of(monitor, card, clock)["result"]
+        assert result["status"] == STATUS_TIMED_OUT
+        assert result["reasons"] == {}
+
+    async def test_the_retry_keeps_the_latest_reason(self, fake_hass):
+        buttons = BUTTONS[:2]
+        remote = _Remote(counter=_good_start(buttons))
+        monitor, store_, clock, card = await _marked(fake_hass, remote, buttons)
+        _failing(monitor, {1: [rf_learn.HOLDOUT_FAILED, rf_learn.COUNTER_NOT_MOVING]})
+        monitor.recognize.start(card.id, clock.t, buttons=2)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons)
+        await _round(fake_hass, monitor, clock, remote, buttons[1:])
+        result = _last_result(monitor, store_, card, clock)
+        assert result["failed"] == [2]
+        assert result["reasons"] == {"2": "counter_not_moving"}
