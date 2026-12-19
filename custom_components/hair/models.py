@@ -324,9 +324,16 @@ def copy_rf_signal(source: Any, target: Any) -> None:
     press carried. A device command's or a trigger's count was chosen (or
     already seeded) and is kept as it is.
     """
+    from .rf_learn import is_learned
     from .rf_send import seed_send_count
 
     copy_rf_fields(source, target)
+    # A press a learned button names carries its learned identity along,
+    # so whatever is made from it is still known as a code that is never
+    # sent, with no catalog to ask.
+    learned = getattr(source, "decoded_fingerprint", None)
+    if is_learned(learned) and hasattr(target, "decoded_fingerprint"):
+        target.decoded_fingerprint = learned
     frame = getattr(source, "raw_timings", None)
     target.raw_timings = [int(v) for v in frame] if frame else None
     count = getattr(source, "send_count", None)
@@ -2320,7 +2327,8 @@ _KNOWN_SIGNAL = frozenset({
     # DERIVED (GH #144), for the reason the block below gives about
     # every other derived key here.
     "code_export",
-    "observed_repeat_count", "echo_source", "heard_by", "sl_pattern",
+    "observed_repeat_count", "pressed_again", "echo_source",
+    "heard_by", "sl_pattern",
     "last_heard_by",
     # DERIVED KEYS, listed here so from_dict drops them rather than
     # carrying them as unknown keys. They are computed in to_dict from
@@ -2442,6 +2450,9 @@ class UnknownSignal:
     # Read-only at the model layer; surfaced as a UI hint. NOT carried onto an
     # IRCommand at assign time.
     observed_repeat_count: int = 0
+    # A radio row heard as a second press well after its first
+    # (``PRESSED_AGAIN_MIN_S``): its remote sends this code again.
+    pressed_again: bool = False
     # Radio rows (RF hear, round 1): see RF_ROW_FIELDS. Infrared rows
     # leave every one of these at its default and never write them.
     medium: str = MEDIUM_IR
@@ -2495,6 +2506,7 @@ class UnknownSignal:
             "decode_covers": self.decode_covers,
             "tx_force_raw": self.tx_force_raw,
             "observed_repeat_count": self.observed_repeat_count,
+            **({"pressed_again": True} if self.pressed_again else {}),
             "echo_source": self.echo_source,
             "heard_by": list(self.heard_by) if self.heard_by is not None else None,
             **(
@@ -2563,6 +2575,7 @@ class UnknownSignal:
             decode_covers=_optional_bool(data.get("decode_covers")),
             tx_force_raw=bool(data.get("tx_force_raw", False)),
             observed_repeat_count=int(data.get("observed_repeat_count", 0)),
+            pressed_again=data.get("pressed_again") is True,
             echo_source=data.get("echo_source"),
             heard_by=(
                 list(data["heard_by"]) if data.get("heard_by") is not None else None
@@ -2583,6 +2596,18 @@ _KNOWN_CATALOG_DEVICE = frozenset({
     "source_wig", "store_integration", "store_id", "store_subdevice",
     # Radio cards (RF hear, round 1), written only for a radio card.
     "medium", "rf_header_shape", "rolling_state",
+    # Learned buttons of a format card, written only when there is one.
+    "rf_learned",
+    # Recognize Remote's card flags, written only when true.
+    "rf_recognized", "rolling_notice_dismissed",
+    # Buttons retired by a later Recognize Remote, written only when any.
+    "rf_retired",
+    # Recognized buttons that took over a retired button, written only
+    # when any.
+    "rf_took",
+    # The kind of card a recognized remote's card came from, written only
+    # when set.
+    "rf_kind",
 })
 
 
@@ -2649,6 +2674,30 @@ class UnknownDevice:
     medium: str = MEDIUM_IR
     rf_header_shape: str | None = None
     rolling_state: str | None = None
+    # The recognized buttons of a radio format card (Recognize Remote,
+    # rf_learn.record): coding, bits, unit_us, mask, value,
+    # name, presses, learned_at. Written only when there is one, so a
+    # card with none is stored as it was.
+    rf_learned: list[dict[str, Any]] = field(default_factory=list)
+    # The card of one remote whose buttons Recognize Remote recognized:
+    # its rules and their rows are here. Written only when true.
+    rf_recognized: bool = False
+    # Recognized buttons a later Recognize Remote on this card replaced:
+    # each its old row's name, its old identity and its old place on the
+    # card. A new recognized row given the same name takes over its
+    # triggers (``SignalMonitor._carry_over``). Written only when any.
+    rf_retired: list[dict[str, Any]] = field(default_factory=list)
+    # The identities of this card's recognized buttons that took over a
+    # retired button's triggers: each takes over one only, whatever row
+    # it has now (``SignalMonitor._carry_over``). Written only when any.
+    rf_took: list[str] = field(default_factory=list)
+    # The user closed the card's "every press is different" line. Cleared
+    # when the card's mark clears. Written only when true.
+    rolling_notice_dismissed: bool = False
+    # On a recognized remote's card: the key of the kind's card its
+    # buttons were recognized on (``DEV:RF:fmt:...``). Written only when
+    # set.
+    rf_kind: str | None = None
     # Keys this parser did not consume, written back last so a newer
     # build's fields survive an older build's save (0.10.1 item 2).
     _extra: dict[str, Any] = field(
@@ -2803,6 +2852,21 @@ class UnknownDevice:
                 }
                 if self.medium == MEDIUM_RF else {}
             ),
+            **(
+                {"rf_learned": [dict(rule) for rule in self.rf_learned]}
+                if self.rf_learned else {}
+            ),
+            **({"rf_recognized": True} if self.rf_recognized else {}),
+            **(
+                {"rf_retired": [dict(r) for r in self.rf_retired]}
+                if self.rf_retired else {}
+            ),
+            **({"rf_took": list(self.rf_took)} if self.rf_took else {}),
+            **(
+                {"rolling_notice_dismissed": True}
+                if self.rolling_notice_dismissed else {}
+            ),
+            **({"rf_kind": self.rf_kind} if self.rf_kind else {}),
         }, self._extra)
 
     @classmethod
@@ -2838,5 +2902,22 @@ class UnknownDevice:
                     "rolling_state": data.get("rolling_state"),
                 }
                 if data.get("medium") == MEDIUM_RF else {}
+            ),
+            rf_learned=[
+                dict(rule) for rule in (data.get("rf_learned") or [])
+                if isinstance(rule, dict)
+            ],
+            rf_recognized=data.get("rf_recognized") is True,
+            rf_retired=[
+                dict(r) for r in (data.get("rf_retired") or [])
+                if isinstance(r, dict) and isinstance(r.get("decoded_fingerprint"), str)
+            ],
+            rf_took=[
+                f for f in (data.get("rf_took") or []) if isinstance(f, str)
+            ],
+            rolling_notice_dismissed=data.get("rolling_notice_dismissed") is True,
+            rf_kind=(
+                data.get("rf_kind") if isinstance(data.get("rf_kind"), str)
+                and data.get("rf_kind") else None
             ),
         ), data, _KNOWN_CATALOG_DEVICE)

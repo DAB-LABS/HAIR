@@ -102,6 +102,7 @@ import type {
     CombSummary,
 } from "./types.js";
 import type { PressHistory } from "./press-history.js";
+import type { RecognizeState } from "./recognize-line.js";
 
 interface HaConnection {
     sendMessagePromise<T = unknown>(message: Record<string, unknown>): Promise<T>;
@@ -1156,6 +1157,50 @@ export class HairApi {
             type: "hair/unknown/undismiss",
             device_id: deviceId,
         });
+    }
+
+    /** Close a radio card's "Changing codes detected." line. */
+    dismissRfNotice(deviceId: string): Promise<{ dismissed: boolean }> {
+        return this.hass.connection.sendMessagePromise<{ dismissed: boolean }>({
+            type: "hair/rf/notice/dismiss",
+            device_id: deviceId,
+        });
+    }
+
+    /** Recognize Remote on a card whose code keeps changing: start a
+     *  session for the number of buttons picked, cancel it, or ask where
+     *  it stands. */
+    rfRecognizeStart(deviceId: string, buttons: number): Promise<RecognizeState> {
+        return this.hass.connection.sendMessagePromise<RecognizeState>({
+            type: "hair/rf/recognize/start",
+            device_id: deviceId,
+            buttons,
+        });
+    }
+
+    rfRecognizeCancel(deviceId: string): Promise<{ cancelled: boolean }> {
+        return this.hass.connection.sendMessagePromise<{ cancelled: boolean }>({
+            type: "hair/rf/recognize/cancel",
+            device_id: deviceId,
+        });
+    }
+
+    rfRecognizeState(deviceId: string): Promise<RecognizeState> {
+        return this.hass.connection.sendMessagePromise<RecognizeState>({
+            type: "hair/rf/recognize/state",
+            device_id: deviceId,
+        });
+    }
+
+    /** Every change of a Recognize Remote session, on any card
+     *  (``hair_recognize_updated``). Returns an unsubscribe function. */
+    async subscribeRecognizeUpdated(
+        onEvent: (event: RecognizeState & { device_id: string }) => void,
+    ): Promise<() => Promise<void>> {
+        return this.hass.connection.subscribeEvents<RecognizeState & { device_id: string }>(
+            (ev) => onEvent(ev.data),
+            "hair_recognize_updated",
+        );
     }
 
     assignSignal(payload: {

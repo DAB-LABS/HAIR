@@ -41,6 +41,7 @@ from .const import (
     RF_ROLLING_SEED_MESSAGE,
     RF_SOFTWARE_WINDOW_MAX_S,
     RF_SOFTWARE_WINDOW_MIN_S,
+    ROLLING_SUSPECTED,
     SEND_AIR_TIME_MAX_MS,
     SEND_SPACING_MAX_MS,
     SEND_SPACING_MIN_MS,
@@ -272,6 +273,10 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_rolling_learn_status)
     websocket_api.async_register_command(hass, ws_rolling_learn_cancel)
     websocket_api.async_register_command(hass, ws_rolling_remote_info)
+    websocket_api.async_register_command(hass, ws_rf_recognize_start)
+    websocket_api.async_register_command(hass, ws_rf_recognize_cancel)
+    websocket_api.async_register_command(hass, ws_rf_recognize_state)
+    websocket_api.async_register_command(hass, ws_rf_notice_dismiss)
 
 
 def _get_first_entry_data(hass: HomeAssistant) -> dict[str, Any] | None:
@@ -412,6 +417,31 @@ def _augment_rf_family(rows: Any) -> None:
                     row["sl_pattern"] = None
 
 
+def _mark_suspected(card: Any, rows: Any, signal_store: Any = None) -> None:
+    """``rf_suspected`` on each row of a card whose every press is
+    different that is held back: never sent, so the panel offers no
+    Test, Assign or Trigger on it. A row heard on two presses is a code
+    its remote repeats, and a recognized button's row (``RFL:``) is a
+    button: neither is marked. The catalog's ``suspected_row`` answers
+    for each row when it is given; without it, a row heard on two
+    presses is the one left unmarked."""
+    from .rf_learn import is_learned
+
+    if getattr(card, "rolling_state", None) != ROLLING_SUSPECTED:
+        return
+    by_id = {getattr(s, "id", None): s for s in getattr(card, "signals", None) or []}
+    for row in rows or []:
+        if not isinstance(row, dict) or is_learned(row.get("decoded_fingerprint")):
+            continue
+        signal = by_id.get(row.get("id"))
+        if signal is not None and signal_store is not None:
+            held = _suspected_row(signal_store, signal)
+        else:
+            held = row.get("pressed_again") is not True
+        if held:
+            row["rf_suspected"] = True
+
+
 def _rf_sl_pattern(timings: Any) -> str | None:
     """A stored radio frame's diamonds, or None when it has no body."""
     if not timings:
@@ -511,6 +541,20 @@ def _spacing_emitters_for(hass: HomeAssistant, device_id: str | None) -> list[st
         ]
     except Exception:  # a lookup must never turn into a refusal
         return []
+
+
+def _suspected_row(signal_store: Any, row: Any) -> bool:
+    """Is the row from a Sniffer card whose every press is different?
+    Such a row is never sent, so no door makes a command of it. A lookup
+    that fails answers no; the send path asks again."""
+    check = getattr(signal_store, "suspected_row", None)
+    if check is None:
+        return False
+    try:
+        return check(row) is True
+    except Exception:
+        _LOGGER.debug("Every-press check failed", exc_info=True)
+        return False
 
 
 def _signal_by_ids(
@@ -2561,6 +2605,14 @@ def _unknown_device_medium(device: Any) -> dict[str, Any]:
         # Rows on more than one band: the header says "Mixed bands" and
         # each row shows its own.
         "rf_mixed": len({band_mhz(s.rf_frequency_hz) for s in heard}) > 1,
+        # "suspected" when every press of the remote is different.
+        "rolling_state": getattr(device, "rolling_state", None),
+        # Recognize Remote recognized its buttons; the user closed the
+        # card's "every press is different" line.
+        "rf_recognized": bool(getattr(device, "rf_recognized", False)),
+        "rolling_notice_dismissed": bool(
+            getattr(device, "rolling_notice_dismissed", False)
+        ),
     }
 
 
@@ -2655,6 +2707,9 @@ async def ws_get_unknown_devices(
         summary = _unknown_device_summary(d)
         # A rolling remote's card: its family, address and pairing.
         summary["rolling"] = monitor.rolling_card_info(d)
+        if summary.get("medium") == MEDIUM_RF:
+            # Where a Recognize Remote session on the card stands.
+            summary["recognize"] = _recognize_state(monitor, d.id)
         # ONE combined, kind-tagged list (owner ruling, coding-plan.md
         # section 0 item 1): no per-kind split in the payload shape for
         # the UI to un-merge.
@@ -2712,7 +2767,12 @@ async def ws_get_unknown_device(
         return
     result = device.to_dict()
     result["rolling"] = monitor.rolling_card_info(device)
+    if getattr(device, "medium", None) == MEDIUM_RF:
+        result["rf_recognized"] = bool(device.rf_recognized)
+        result["rolling_notice_dismissed"] = bool(device.rolling_notice_dismissed)
+        result["recognize"] = _recognize_state(monitor, device.id)
     _augment_rf_family(result.get("signals"))
+    _mark_suspected(device, result.get("signals"), data.get("signal_store"))
     # Annotate each signal with its HAIR-command assignment count for the green
     # Assign dot (dots polish, v0.5.7). Non-critical enrichment: if the HAIR
     # store is not wired, the signals simply carry no assignment info.
@@ -2764,10 +2824,12 @@ def mirror_heard_rows(
                 hair_store.get_trigger_remote(first.trigger_remote_id)
                 if first.trigger_remote_id else None
             )
+            row = signal.to_dict()
+            _mark_suspected(device, [row])
             rows.append({
                 "device_id": device.id,
                 "device_label": device.label,
-                "signal": signal.to_dict(),
+                "signal": row,
                 "trigger_id": first.id,
                 "trigger_name": first.name,
                 "trigger_ids": [t.id for t in triggers],
@@ -7101,7 +7163,9 @@ async def ws_wigs_supersede(
         if do_topup and identities is not None:
             from .wig_export import build_wig_from_device
 
-            build = build_wig_from_device(device)
+            build = build_wig_from_device(
+                device, signal_store=data.get("signal_store")
+            )
             have = (
                 set(wig_row_digests(build.wig))
                 if build.wig is not None else set()
@@ -7117,7 +7181,9 @@ async def ws_wigs_supersede(
                     sig, ident, suspects, findings, i
                 )
                 # Never a captured rolling code: HAIR never sends one it heard.
-                if rolling_row(command) is not None:
+                if rolling_row(command) is not None or _suspected_row(
+                    data.get("signal_store"), command
+                ):
                     continue
                 device.add_command(command)
                 manager._auto_map_command(device, command)
@@ -8015,7 +8081,9 @@ async def _do_create(
         await manager.async_get_matrix(device.id)
         if device.climate_matrix else None
     )
-    build = build_wig_from_device(device, matrix)
+    build = build_wig_from_device(
+        device, matrix, signal_store=data.get("signal_store")
+    )
     if build.wig is None:
         return "no_signals"
     from .wig_save import reject_flat_exclusions
@@ -8829,8 +8897,11 @@ async def ws_wig_make_device(
             continue
         command = _command_from_wig_signal(sig, ident, suspects, findings, i)
         # A rolling code is never a command: the device is made without
-        # it, and counted.
-        if rolling_row(command) is not None:
+        # it, and counted. So is a row of a remote whose every press is
+        # different.
+        if rolling_row(command) is not None or _suspected_row(
+            data.get("signal_store"), command
+        ):
             rolling_left_out += 1
             continue
         device.add_command(command)
@@ -9028,8 +9099,11 @@ async def ws_trigger_remote_make_device(
             )
             copy_rf_signal(trig, command)
             # A rolling code is never a command: it stays a trigger on the
-            # Remote, and the new Device is made without it.
-            if rolling_row(command) is not None:
+            # Remote, and the new Device is made without it. So is a code
+            # of a remote whose every press is different.
+            if rolling_row(command) is not None or _suspected_row(
+                data.get("signal_store"), command
+            ):
                 rolling_left_out += 1
                 continue
             if rf_needs_press(command):
@@ -11873,3 +11947,123 @@ async def ws_rolling_remote_info(
             "heard_by": monitor.rolling_heard_by(family, remote),
         })
     connection.send_result(msg["id"], {"remotes": remotes})
+
+
+# --- Recognize Remote (rf_recognize) ----------------------------------------
+
+
+def _recognize_state(monitor: Any, card_id: str) -> dict[str, Any] | None:
+    """A card's Recognize Remote state, or None when the monitor has no
+    sessions to ask."""
+    recognizer = getattr(monitor, "recognize", None)
+    if recognizer is None:
+        return None
+    try:
+        state = recognizer.state(card_id)
+    except Exception:  # a summary must never fail for its session line
+        _LOGGER.debug("Recognize Remote state failed", exc_info=True)
+        return None
+    return state if isinstance(state, dict) else None
+
+
+_RECOGNIZE_MESSAGES = {
+    "not_found": "Unknown device not found",
+    "not_marked": "Only a card whose every press is different can recognize its buttons",
+    "busy": "This card is already recognizing its buttons",
+    "bad_count": "Choose how many buttons, from 1 to 10",
+}
+
+
+def _recognizer(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg_id: int,
+) -> Any | None:
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg_id, "not_configured", "HAIR not configured")
+        return None
+    return data["signal_monitor"].recognize
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rf/recognize/start",
+    vol.Required("device_id"): str,
+    vol.Required("buttons"): vol.All(int, vol.Range(min=1, max=10)),
+})
+@websocket_api.async_response
+async def ws_rf_recognize_start(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Start Recognize Remote on a card whose every press is different,
+    for the number of buttons the user picked."""
+    recognizer = _recognizer(hass, connection, msg["id"])
+    if recognizer is None:
+        return
+    refused = recognizer.start(msg["device_id"], buttons=msg.get("buttons"))
+    if refused is not None:
+        connection.send_error(msg["id"], refused, _RECOGNIZE_MESSAGES[refused])
+        return
+    connection.send_result(msg["id"], recognizer.state(msg["device_id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rf/recognize/cancel",
+    vol.Required("device_id"): str,
+})
+@websocket_api.async_response
+async def ws_rf_recognize_cancel(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """End a session with no change to the card."""
+    recognizer = _recognizer(hass, connection, msg["id"])
+    if recognizer is None:
+        return
+    connection.send_result(
+        msg["id"], {"cancelled": recognizer.cancel(msg["device_id"])}
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rf/recognize/state",
+    vol.Required("device_id"): str,
+})
+@websocket_api.async_response
+async def ws_rf_recognize_state(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Where a card's session stands, and its last result."""
+    recognizer = _recognizer(hass, connection, msg["id"])
+    if recognizer is None:
+        return
+    connection.send_result(msg["id"], recognizer.state(msg["device_id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{WS_PREFIX}/rf/notice/dismiss",
+    vol.Required("device_id"): str,
+})
+@websocket_api.async_response
+async def ws_rf_notice_dismiss(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Close a card's "every press is different" line. Nothing else
+    changes."""
+    data = _get_first_entry_data(hass)
+    if data is None:
+        connection.send_error(msg["id"], "not_configured", "HAIR not configured")
+        return
+    if not data["signal_store"].set_notice_dismissed(msg["device_id"]):
+        connection.send_error(msg["id"], "not_found", _RECOGNIZE_MESSAGES["not_found"])
+        return
+    connection.send_result(msg["id"], {"dismissed": True})
