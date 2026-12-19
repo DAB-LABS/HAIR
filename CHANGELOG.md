@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Traditional Chinese covers the strings it still showed in English: the Settings list rows, a Remote's gone receivers and removing a receiver from a trigger. It also says 接收 for listen and 收到 for heard throughout, in the panel, the Mirror and Home Assistant's heard trigger and signal event. Thanks to @cornguo (#367).
+
 ### Fixed
 
 - An infrared receiver is no longer offered as a sender in the Test dialogs and the other sender pickers, such as an IR proxy's Receiver beside its Transmitter. HAIR left receivers out only when it could load its receiver list, for example not while Home Assistant was still running the previous HAIR after an update; it now also leaves out anything Home Assistant marks as a receiver. Reported by @Phunkafizer (#394).
