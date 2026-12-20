@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-19 -- Clock-In
+
 ### Added
 
-- Devices with a wattage sensor can optionally retry On and Off once if a fresh reading still shows the opposite power state after the settle time. In the device's Power settings, enable Retry On using power or Retry Off using power. Other commands, such as choosing an HDMI input, keep the retry's original deadline.
+- Devices with a wattage sensor can optionally retry On and Off once if a fresh reading still shows the opposite power state after the settle time. In the device's Power settings, enable Retry On using power or Retry Off using power. Other commands, such as choosing an HDMI input, keep the retry's original deadline. Thanks to @jmcaracoche (#376).
 - A radio remote whose code changes on every press, and that HAIR can't read, gets one line on its Sniffer card: "Changing codes detected." The card keeps the last eight codes. HAIR never sends them.
 - Recognize Remote, on that card, is a test feature that tries to sort such a remote's presses into its buttons: choose how many buttons send signals and press Recognize, then press each button four times, one after another, and once more round in the same order. The remote gets a card of its own, where each button is a row you can name and use as a trigger. A second remote of the same kind, or another channel, gets its own card the same way. If a button stops being recognized the line comes back by itself, and recognizing the remote again keeps its card; the same names keep their triggers. It will not manage that for every remote. See [What to expect](docs/rf.md#what-to-expect).
 
@@ -20,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An infrared receiver is no longer offered as a sender in the Test dialogs and the other sender pickers, such as an IR proxy's Receiver beside its Transmitter. HAIR left receivers out only when it could load its receiver list, for example not while Home Assistant was still running the previous HAIR after an update; it now also leaves out anything Home Assistant marks as a receiver. Reported by @Phunkafizer (#394).
-- A synced Wistar remote answers on every press on a receiver that hears only one clean copy of it.
+- A synced Wistar remote's press is taken from one clean copy, where it used to need two.
 - Update Closet Wig saves the buttons you renamed on the Device. It used to leave them out, and when nothing else had changed it said there was nothing to save. The dialog now lists each renamed button, ticked; untick one to keep that name on the Device only. A name another button in the wig already has starts unticked, with a warning, and a name longer than a wig allows (200 characters) is shown but not saved. Only the names change, never the codes, so it stays the same wig and a Perfect Fit on it still holds. A wig carries each button's code and name, not what the button does: a Device or Remote made from it maps its actions from the names. Reported by @bdshields (#375).
 
 ## [1.7.0] - 2026-12-16 -- Bobby Pins
