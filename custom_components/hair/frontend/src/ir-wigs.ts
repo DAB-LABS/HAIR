@@ -56,6 +56,8 @@ import { displayTemp, installUnit } from "./temperature.js";
 import "./ir-confirm-dialog.js";
 import "./ir-supersede-dialog.js";
 import "./ir-count-dot.js";
+import "./ir-loading-scene.js";
+import { refreshOutcome } from "./closet-refresh.js";
 import "./ir-claims-ledger.js";
 import "./ir-promote-dialog.js";
 import "./ir-promote-remote-dialog.js";
@@ -153,6 +155,17 @@ const DROP_FORMAT_LINKS: Record<string, { label: string; url?: string }> = {
 };
 const DROP_FORMAT_SPLIT =
     /\{(wig|smartir|flipper|lirc|girr|harmony|globalcache|tasmota|irdb)\}/g;
+
+/** The last Closet list this page received.
+ *
+ * The panel removes the Closet when another tab is chosen and builds a
+ * new one on the way back, so without this every return waited a full
+ * hair/wigs/list round trip behind the loading scene. A return now
+ * shows this list at once and refreshes quietly; the rows update in
+ * place when the fresh list lands. Every successful refresh replaces
+ * it. It lives as long as the page: a reload (including signing out
+ * and back in, which reloads) starts with none. */
+let _heldList: WigsList | null = null;
 
 @customElement("ir-wigs")
 export class IrWigs extends LitElement {
@@ -276,10 +289,22 @@ export class IrWigs extends LitElement {
     @state() private _confirmDelete: WigInfo | null = null;
 
     private _noticeTimer: number | undefined;
+    // The loading scene's minimum showing (see _refresh).
+    @state() private _sceneHold = false;
+    private _sceneShownAt: number | null = null;
+    private _sceneHoldTimer: number | undefined;
+    // Numbers each refresh; see _refresh.
+    private _refreshSeq = 0;
 
     connectedCallback(): void {
         super.connectedCallback();
-        void this._refresh();
+        if (_heldList) {
+            this._applyList(_heldList);
+            this._loading = false;
+            void this._refresh(true);
+        } else {
+            void this._refresh();
+        }
         void this._loadKinds();
     }
 
@@ -298,6 +323,21 @@ export class IrWigs extends LitElement {
     disconnectedCallback(): void {
         super.disconnectedCallback();
         if (this._noticeTimer) window.clearTimeout(this._noticeTimer);
+        if (this._sceneHoldTimer) window.clearTimeout(this._sceneHoldTimer);
+        this._sceneHoldTimer = undefined;
+        this._sceneHold = false;
+    }
+
+    private _applyList(list: WigsList): void {
+        this._wigs = list.wigs;
+        this._invalid = list.invalid;
+        this._library = list.library;
+        this._libraryVersion = list.library_version;
+    }
+
+    /** The loading scene's art has appeared; see _refresh's guard. */
+    private _onSceneShown(): void {
+        this._sceneShownAt = performance.now();
     }
 
     /** Reload the closet. ``quiet`` skips the loading state, which
@@ -310,21 +350,55 @@ export class IrWigs extends LitElement {
      * 2026-07-30, when a replace mid-fitting reset the session's
      * emitter and send-times picks). */
     private async _refresh(quiet = false): Promise<void> {
-        this._loading = !quiet;
-        try {
-            const list: WigsList = await this.api.wigsList();
-            this._wigs = list.wigs;
-            this._invalid = list.invalid;
-            this._library = list.library;
-            this._libraryVersion = list.library_version;
-            this._error = null;
-        } catch (err) {
-            this._error = t("wigs.load_failed", {
-                message: (err as Error).message,
-            });
-        } finally {
-            this._loading = false;
+        // Refreshes can overlap (a return's quiet one, then a change's
+        // full one); only the newest one's reply counts. See
+        // closet-refresh.ts.
+        const seq = ++this._refreshSeq;
+        if (!quiet) {
+            // A scene already on screen (still loading, or in its
+            // minimum) keeps the time its art appeared.
+            const sceneUp = this._loading || this._sceneHold;
+            if (this._sceneHoldTimer) window.clearTimeout(this._sceneHoldTimer);
+            this._sceneHoldTimer = undefined;
+            this._sceneHold = false;
+            if (!sceneUp) this._sceneShownAt = null;
+            this._loading = true;
         }
+        let list: WigsList | null = null;
+        let failure: Error | null = null;
+        try {
+            list = await this.api.wigsList();
+        } catch (err) {
+            failure = err as Error;
+        }
+        const outcome = refreshOutcome({
+            seq,
+            latest: this._refreshSeq,
+            loading: this._loading,
+            shownAt: this._sceneShownAt,
+            now: performance.now(),
+        });
+        if (!outcome.apply) return;
+        if (list) {
+            _heldList = list;
+            this._applyList(list);
+            this._error = null;
+        } else {
+            this._error = t("wigs.load_failed", {
+                message: failure?.message ?? "",
+            });
+        }
+        // Once the scene's art is up, it stays at least
+        // LOADING_SCENE_MIN_SHOW_MS so it never blinks. A load that
+        // ended before the art showed is never held back.
+        if (outcome.holdMs > 0) {
+            this._sceneHold = true;
+            this._sceneHoldTimer = window.setTimeout(() => {
+                this._sceneHoldTimer = undefined;
+                this._sceneHold = false;
+            }, outcome.holdMs);
+        }
+        if (outcome.endLoading) this._loading = false;
     }
 
     /** Open the comb ledger on a wig named by filename.
@@ -1376,8 +1450,11 @@ export class IrWigs extends LitElement {
     }
 
     render() {
-        if (this._loading) {
-            return html`<div class="loading">${t("common.loading_plain")}</div>`;
+        if (this._loading || this._sceneHold) {
+            return html`<ir-loading-scene
+                .label=${t("common.loading_plain")}
+                @scene-shown=${this._onSceneShown}
+            ></ir-loading-scene>`;
         }
         const counts = this._counts();
         const brands = this._brandRows();
@@ -2075,11 +2152,6 @@ export class IrWigs extends LitElement {
             --wigs-accent-border: rgba(142, 59, 59, 0.45);
             --wigs-lib: #78909c;
             display: block;
-        }
-        .loading {
-            padding: 48px;
-            text-align: center;
-            color: var(--secondary-text-color);
         }
         .empty {
             padding: 40px 16px;

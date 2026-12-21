@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Closet shows a short animation while it loads, in place of the plain "Loading..." line. A load that finishes quickly skips it, and it holds still if your device is set to reduce motion.
+- The Closet opens at once when you come back to it from another tab. It shows the list it had and updates it as soon as HAIR has checked for changes.
+
 ## [1.8.0] - 2026-12-19 -- Clock-In
 
 ### Added
