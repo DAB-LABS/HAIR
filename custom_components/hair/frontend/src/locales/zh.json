@@ -672,6 +672,7 @@
     "recognize.recognized_again": "已识别遥控器。使用相同名称即可保留触发器。",
     "recognize.not_recognized": "无法识别此遥控器。",
     "recognize.timed_out": "识别遥控器已超时。",
+    "recognize.unread_format": "检测到变化的代码。HAIR 还无法读取这个遥控器的格式，所以无法发送它的代码。",
     "recognize.detected_before": "检测到变化的代码。这个遥控器有",
     "recognize.detected_after": "个按钮会发送信号。",
     "recognize.start": "识别",

@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Telecomando riconosciuto. Usa gli stessi nomi per mantenere i trigger.",
     "recognize.not_recognized": "Impossibile riconoscere questo telecomando.",
     "recognize.timed_out": "Tempo scaduto per Riconosci telecomando.",
+    "recognize.unread_format": "Rilevati codici che cambiano. HAIR non sa ancora leggere il formato di questo telecomando, quindi i suoi codici non possono essere inviati.",
     "recognize.detected_before": "Rilevati codici che cambiano. Questo telecomando ha",
     "recognize.detected_after": "tasti che inviano segnali.",
     "recognize.start": "Riconosci",

@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Fernbedienung erkannt. Gleiche Namen verwenden, um die Auslöser zu behalten.",
     "recognize.not_recognized": "Diese Fernbedienung konnte nicht erkannt werden.",
     "recognize.timed_out": "Zeit für Fernbedienung erkennen abgelaufen.",
+    "recognize.unread_format": "Wechselnde Codes erkannt. HAIR kann das Format dieser Fernbedienung noch nicht lesen, daher können ihre Codes nicht gesendet werden.",
     "recognize.detected_before": "Wechselnde Codes erkannt. Diese Fernbedienung hat",
     "recognize.detected_after": "Tasten, die Signale senden.",
     "recognize.start": "Erkennen",

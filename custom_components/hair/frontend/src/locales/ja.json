@@ -672,6 +672,7 @@
     "recognize.recognized_again": "リモコンを認識しました。同じ名前にするとトリガーを引き継げます。",
     "recognize.not_recognized": "このリモコンは認識できませんでした。",
     "recognize.timed_out": "リモコンの認識がタイムアウトしました。",
+    "recognize.unread_format": "変化するコードを検出しました。HAIR はこのリモコンの形式をまだ読めないため、そのコードは送信できません。",
     "recognize.detected_before": "変化するコードを検出しました。このリモコンで信号を送るボタンは",
     "recognize.detected_after": "個です。",
     "recognize.start": "認識",

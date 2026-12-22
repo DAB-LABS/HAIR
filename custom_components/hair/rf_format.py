@@ -47,12 +47,15 @@ codings keep the key they had.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from statistics import median
 
 from .identity import NORM_LEVEL_MIN_RATIO, _value_levels, canonical_edges
 from .rf_frames import FramePiece, split_body
+
+_LOGGER = logging.getLogger(__name__)
 
 PREFIX = "DEV:RF:fmt"
 # The key of a recognized remote's card: one card a remote, with a short
@@ -70,6 +73,45 @@ def recognized_key() -> str:
 def is_recognized_key(key: object) -> bool:
     """Is this the key of a recognized remote's card?"""
     return isinstance(key, str) and key.startswith(f"{RECOGNIZED_PREFIX}:")
+
+
+def is_pulse_count_key(key: object) -> bool:
+    """Is this a card keyed by its codes' pulse count alone
+    (``DEV:RF:<edges>:h<n>``)? A code no reader reads, and no format
+    the plain reader knows, files under such a key. The address-first
+    kind, whose key ends in its address, is not one."""
+    if not isinstance(key, str) or not key.startswith("DEV:RF:"):
+        return False
+    parts = key.split(":")
+    return (
+        len(parts) == 4
+        and parts[2].isdigit()
+        and parts[3].startswith("h")
+        and parts[3][1:].isdigit()
+    )
+
+
+def unread_by_any(frame: Iterable[int] | None, frequency_hz: int | None = None) -> bool:
+    """Is this radio frame one no family reader and no format reads?
+    A card keyed by pulse count can also hold codes a family reader
+    reads (a fixed-code remote with no map of its own): those are never
+    counted as a code that changes on every press. Never raises: a
+    frame that cannot be checked is not counted."""
+    from .rf_family import read_by_a_family
+
+    timings = list(frame or [])
+    if not timings:
+        return False
+    try:
+        return (
+            not read_by_a_family(timings, frequency_hz=frequency_hz)
+            and format_key(timings) is None
+        )
+    except Exception:  # a check must never cost a capture its filing
+        _LOGGER.debug("Unread frame check failed", exc_info=True)
+        return False
+
+
 CODING_PWM = "pwm"
 CODING_PPM = "ppm"
 CODING_MC = "mc"

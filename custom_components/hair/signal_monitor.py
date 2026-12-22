@@ -526,22 +526,31 @@ def _suspected(store: Any, row: Any) -> bool:
 def every_press_card(device: Any, signal: Any) -> bool:
     """Can this card be marked "every press is different"?
 
-    Only a sniffed radio card filed by its format (no reader reads its
-    codes), for a row with no decoded identity. A row a learned button
-    named is one button pressed again and again: it neither counts in
-    the card's run of new codes nor clears the mark.
+    Only a sniffed radio card whose codes no reader reads, for a row
+    with no decoded identity: a card filed by its format, or a card
+    filed by pulse count alone for a row no reader and no format reads.
+    A row a learned button named is one button pressed again and again:
+    it neither counts in the card's run of new codes nor clears the
+    mark.
     """
-    from .rf_format import PREFIX
+    from .rf_format import PREFIX, is_pulse_count_key, unread_by_any
     from .rf_learn import is_learned
 
     decoded = getattr(signal, "decoded_fingerprint", None)
     if is_learned(decoded):
         return False
-    return (
-        getattr(device, "medium", None) == MEDIUM_RF
-        and getattr(device, "source", None) == "sniffed"
-        and str(getattr(device, "fingerprint", "") or "").startswith(PREFIX)
-        and not decoded
+    if (
+        getattr(device, "medium", None) != MEDIUM_RF
+        or getattr(device, "source", None) != "sniffed"
+        or decoded
+    ):
+        return False
+    key = str(getattr(device, "fingerprint", "") or "")
+    if key.startswith(PREFIX):
+        return True
+    return is_pulse_count_key(key) and unread_by_any(
+        getattr(signal, "raw_timings", None),
+        getattr(signal, "rf_frequency_hz", None),
     )
 
 

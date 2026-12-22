@@ -437,7 +437,10 @@ class TestThePanel:
         assert 't("common.cancel")' in body
         assert 't("recognize.detected_before")' in body
         assert 't("recognize.detected_after")' in body
-        assert 'view.kind === "closed"\n                    ? this._dismissRecognizeLine' in body
+        assert (
+            'view.kind === "closed" || view.kind === "unread"\n'
+            "                    ? this._dismissRecognizeLine"
+        ) in body
         assert "recognizeStrip(" in body
         assert "no_more" not in source and "rfRecognizeNext" not in source
         # The row carries its tile count, and the strip is the container
@@ -532,6 +535,10 @@ class TestThePanel:
             ),
             "recognize.not_recognized": "Couldn't recognize this remote.",
             "recognize.timed_out": "Recognize Remote timed out.",
+            "recognize.unread_format": (
+                "Changing codes detected. HAIR can't read this remote's format"
+                " yet, so its codes can't be sent."
+            ),
         }
         assert "sniffer.every_press_different" not in english
         halves = ("recognize.detected_before", "recognize.detected_after")

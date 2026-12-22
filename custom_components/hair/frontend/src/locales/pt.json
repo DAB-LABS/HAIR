@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Controle reconhecido. Use os mesmos nomes para manter os gatilhos.",
     "recognize.not_recognized": "Não foi possível reconhecer este controle.",
     "recognize.timed_out": "O tempo para Reconhecer controle esgotou.",
+    "recognize.unread_format": "Códigos que mudam detectados. O HAIR ainda não consegue ler o formato deste controle, por isso os códigos não podem ser enviados.",
     "recognize.detected_before": "Códigos que mudam detectados. Este controle tem",
     "recognize.detected_after": "botões que enviam sinais.",
     "recognize.start": "Reconhecer",
