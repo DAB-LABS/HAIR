@@ -531,12 +531,10 @@ class TestRegistryIntegration:
         assert cmd.repeat_count == 0
         assert len(cmd.get_raw_timings()) == 52
 
-    @_needs_library
-    def test_no_upstream_rca_module_today(self):
-        """The registry feature-detects rather than version-pinning, so
-        this is a fact about the pinned library, not a requirement: if
-        upstream ever ships commands.rca with from_raw_timings, HAIR
-        defers to it and this test is the thing that says so out loud."""
-        assert importlib.util.find_spec("infrared_protocols") is not None
-        found = importlib.util.find_spec("infrared_protocols.commands.rca")
-        assert found is None, "upstream now ships RCA -- re-check the spec"
+    def test_rca_is_served_by_hairs_decoder(self):
+        """Whether or not the installed library has an RCA module."""
+        from custom_components.hair.protocol_decode import get_spec
+
+        spec = get_spec("RCA")
+        assert spec.source == "local"
+        assert spec.command_cls is RCACommand

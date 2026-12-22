@@ -1,9 +1,9 @@
 """RC-6 IR command (Philips) with decode support.
 
-Upstream ``infrared_protocols`` ships no RC-6 module at all (verified
-against the CI-parity venv), so this class serves both directions. It is
-written to the same shape as every module in this package so the donation
-stays a near-file-copy.
+Upstream ``infrared_protocols`` has an RC-6 class that carries only
+16-bit payloads, with no customer field (10.11.0), so this class serves
+both directions. It is written to the same shape as every module in this
+package so the donation stays a near-file-copy.
 
 IRP-style summary of the two forms this module handles::
 

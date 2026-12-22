@@ -77,11 +77,9 @@ value in MSB form). Purifier-family device codes exist but are
 undocumented; the decoder reads whatever 7-bit value arrives rather
 than pinning a known list.
 
-Upstream ``infrared_protocols`` ships an encode-only DysonCoolCommand
-(v7.3.0+) whose enum freezes three counter values of the same power
-button as distinct codes; it has no decoder and no counter handling,
-so this local class serves both directions and is NOT registered with
-an upstream fallback (revisit if upstream grows a real decoder).
+Upstream ``infrared_protocols`` has Dyson classes that decode (10.11.0).
+They have not been compared with this one, so this local class serves
+both directions and is NOT registered with an upstream path.
 
 Protocol research: JP1 forum (3FG/The Robman), the 2013 AM02
 reverse-engineering writeup, and upstream PR #60 -- survey logged in
