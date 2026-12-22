@@ -2,14 +2,13 @@
 
 Everything else guarding this branch's frontend reads the TypeScript as
 text, which is the house tactic and is enough for "is the gate gone".
-It is not enough for the two pure functions the whole design leans on:
-``anyPluckReadyNow`` decides whether a dialog offers Plucker at all, and
+It is not enough for the pure function the empty tab leans on:
 ``pluckEmptyBlocks`` decides what an empty tab says -- including which
 of up to four keys each source resolves to, which is the part a grep
-cannot check at all. Only running them confirms what they answer.
+cannot check at all. Only running it confirms what it answers.
 
 So this transpiles ``api.ts`` with the repo's own TypeScript and runs
-the result under node. Both helpers are pure and import nothing but
+the result under node. The helper is pure and imports nothing but
 types, which erase, so the emitted module stands alone.
 
 SKIPPED when the frontend toolchain is not installed -- CI runs pytest
@@ -36,7 +35,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 DRIVER = """
-import { anyPluckReadyNow, pluckEmptyBlocks } from "./api.js";
+import { pluckEmptyBlocks } from "./api.js";
 
 // Stands in for localize.ts's t(): same contract, including the
 // fall-through-to-the-key behaviour the helper relies on to stay
@@ -85,17 +84,6 @@ const oirb = (over) => source({
 });
 
 console.log(JSON.stringify({
-    ready_empty: anyPluckReadyNow([]),
-    ready_nullish: anyPluckReadyNow(null),
-    ready_nothing: anyPluckReadyNow([source({ loaded: true }), tuya({ loaded: true })]),
-    ready_one_mechanism: anyPluckReadyNow([
-        source({ loaded: true }),
-        tuya({ loaded: true, ready: { replay: true, storage: false } }),
-    ]),
-    ready_not_installed_but_flagged: anyPluckReadyNow([
-        source({ ready: { storage: true } }),
-    ]),
-
     tab_loaded: pluckEmptyBlocks([source({ loaded: true })], t, "tab"),
     dialog_loaded: pluckEmptyBlocks([source({ loaded: true })], t, "dialog"),
     tab_loaded_tuya: pluckEmptyBlocks([tuya({ loaded: true })], t, "tab"),
@@ -145,30 +133,6 @@ def helpers(tmp_path_factory):
         check=True, capture_output=True, text=True, timeout=60,
     )
     return json.loads(result.stdout)
-
-
-class TestAnyPluckReadyNow:
-    """The ACTION PICKER rule. A dialog offering a source for a new
-    device must not offer a route with nothing behind it."""
-
-    def test_nothing_at_all(self, helpers):
-        assert helpers["ready_empty"] is False
-        assert helpers["ready_nullish"] is False
-
-    def test_installed_but_nothing_ready(self, helpers):
-        """The reported bug, at the picker: the integrations are right
-        there and there is still nothing to pluck."""
-        assert helpers["ready_nothing"] is False
-
-    def test_one_mechanism_on_one_source_is_enough(self, helpers):
-        assert helpers["ready_one_mechanism"] is True
-
-    def test_it_reads_ready_not_loaded(self, helpers):
-        """Ready is the question. A source flagged ready while not
-        loaded is a contradiction the backend will not produce, and
-        this helper still answers on ready alone rather than
-        second-guessing it."""
-        assert helpers["ready_not_installed_but_flagged"] is True
 
 
 class TestPluckEmptyBlocks:

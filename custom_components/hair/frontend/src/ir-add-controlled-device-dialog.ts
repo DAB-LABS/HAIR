@@ -20,6 +20,16 @@
  * that Track 2 item 2 had, in fact, already built (promoted_from_
  * unknown_id on hair/device/create) -- they call it directly now.
  *
+ * WHICH TABS SHOW (create-tabs.ts): Manual and Closet always. Sniffer,
+ * Clipper, Plucker and Remotes only while their source holds something
+ * to create from, so a fresh install shows Manual and Closet alone. The
+ * three catalog sources are read once each when the dialog opens, and
+ * the tab row keeps its space but stays invisible until they are
+ * counted, so no tab pops in after the row appears. Remotes is counted
+ * from `.triggerRemotes`, which the panel keeps fresh, so its tab
+ * follows that list. A tab whose source empties while the dialog is
+ * open keeps its picker's empty line. The dialog opens on Manual.
+ *
  *   Manual: rides the same `createDevice()` call verbatim that
  *     ir-add-device-dialog.ts used before its Track 4 retirement,
  *     Device Type restored (ruled IN,
@@ -36,13 +46,9 @@
  *     own kind-colored tab now, REPLACING the single grouped-with-
  *     chips "Remote" tab shell from signpost 2 (ir-remote-picker.ts,
  *     retired outright -- see ir-source-picker.ts's header for why).
- *     Plucker renders only when something can actually be plucked
- *     right now (`anyPluckReadyNow`, shared with the other dialog):
- *     this is an action picker, and an action picker offers what can
- *     act. The Plucker TAB is the opposite case and renders always.
  *     Rows are REAL, live-fetched via the already-standalone-callable
- *     `api.getUnknownDevices({source})` (one call per kind, lazily on
- *     first tab visit, cached per dialog instance) -- a genuine
+ *     `api.getUnknownDevices({source})` (one call per kind when the
+ *     dialog opens, cached per dialog instance) -- a genuine
  *     improvement over the old always-empty placeholder. LIVE
  *     (Track 4 bench-gate fix): picking a row calls
  *     `api.createDevice()` with `promoted_from_unknown_id` set to
@@ -124,13 +130,12 @@ import { ORIGIN_COLORS, REMOTE_KIND_COLORS } from "./ir-origin-colors.js";
 import "./ir-emitter-picker.js";
 import "./ir-wig-picker.js";
 import "./ir-source-picker.js";
-import { anyPluckReadyNow } from "./api.js";
 import type { HairApi } from "./api.js";
+import { shownTabs, tabToOpen } from "./create-tabs.js";
 import type {
     DeviceTypeId,
     IRDevice,
     Medium,
-    PluckSource,
     SignalSourceId,
     TriggerRemoteInfo,
 } from "./types.js";
@@ -182,15 +187,6 @@ export class IrAddControlledDeviceDialog extends LitElement {
      *  the Closet; this is that wig's picker row. */
     @property({ attribute: false }) public dropSource: WigPickRow | null = null;
 
-    /** The pluckable source roll, straight from the panel.
-     *
-     *  Read through `anyPluckReadyNow()` rather than by hand, and NOT
-     *  the rule the main nav uses any more: the nav's Plucker tab
-     *  renders unconditionally now (discovery surfaces always show),
-     *  while this dialog is an action picker and shows what works now.
-     *  One helper, so the rule cannot drift between the sites. */
-    @property({ attribute: false }) public pluckSources: PluckSource[] = [];
-
     /** Existing named Remotes, for the Remotes tab. A prop, not a
      *  fetch -- see the file header on why this dialog doesn't
      *  duplicate ha-panel-ir-devices.ts's own list call. */
@@ -215,11 +211,60 @@ export class IrAddControlledDeviceDialog extends LitElement {
      *  regardless of kind. Cleared on tab switch. */
     @state() private _pickedSourceRow: SourcePickRow | null = null;
 
-    /** Sniffer/Clipper/Plucker rows, fetched lazily per kind on first
-     *  tab visit and cached for the life of this dialog instance.
-     *  Absent key = not yet fetched; present (possibly empty) = done. */
+    /** Sniffer/Clipper/Plucker rows, fetched for all three when the
+     *  dialog opens (they decide which tabs show) and cached for the
+     *  life of this dialog instance. Absent key = not yet fetched;
+     *  present (possibly empty) = done. */
     @state() private _sourceRows: Partial<Record<SourceKind, SourcePickRow[]>> = {};
     @state() private _sourceLoading: SourceKind | null = null;
+
+    /** The catalog sources have been counted: the tab row shows. */
+    @state() private _counted = false;
+    private _countAsked = false;
+
+    protected updated(changed: PropertyValues): void {
+        super.updated(changed);
+        if (this.api && !this._countAsked && !this._dropMode) {
+            this._countAsked = true;
+            void this._countSources();
+        }
+    }
+
+    /** Reads the three catalog sources at once; their rows decide which
+     *  tabs show and fill the pickers. */
+    private async _countSources(): Promise<void> {
+        const kinds: SourceKind[] = ["sniffer", "clipper", "plucker"];
+        const rows = await Promise.all(kinds.map((kind) => this._fetchRows(kind)));
+        const found: Partial<Record<SourceKind, SourcePickRow[]>> = {};
+        kinds.forEach((kind, i) => (found[kind] = rows[i]));
+        this._sourceRows = { ...found, ...this._sourceRows };
+        this._counted = true;
+        const open = tabToOpen(this._activeTab, this._shownTabs());
+        if (open !== this._activeTab) this._setTab(open);
+    }
+
+    /** The tabs on the row, in order (create-tabs.ts). */
+    private _shownTabs(): Tab[] {
+        const rows = this._sourceRows;
+        return shownTabs<Tab>(
+            ["manual", "closet", "sniffer", "clipper", "plucker", "remotes"],
+            this._counted
+                ? {
+                      sniffer: rows.sniffer?.length ?? 0,
+                      clipper: rows.clipper?.length ?? 0,
+                      plucker: rows.plucker?.length ?? 0,
+                      remotes: this.triggerRemotes.length,
+                  }
+                : null,
+        );
+    }
+
+    private _tabLabel(tab: Tab): string {
+        if (tab === "manual") return t("adddc.tab_manual");
+        if (tab === "closet") return t("adddc.tab_closet");
+        if (tab === "remotes") return t("adddc.tab_remotes");
+        return SOURCE_KIND_LABEL[tab];
+    }
 
     private get _dropMode(): boolean {
         return !!this.dropSource;
@@ -268,28 +313,32 @@ export class IrAddControlledDeviceDialog extends LitElement {
         if (this._sourceRows[kind] || this._sourceLoading === kind) return;
         this._sourceLoading = kind;
         try {
+            const rows = await this._fetchRows(kind);
+            this._sourceRows = { ...this._sourceRows, [kind]: rows };
+        } finally {
+            if (this._sourceLoading === kind) this._sourceLoading = null;
+        }
+    }
+
+    /** One catalog source's remotes, as picker rows. A failed read
+     *  reads as empty: Create is disabled on an empty tab regardless,
+     *  and an empty source shows no tab. */
+    private async _fetchRows(kind: SourceKind): Promise<SourcePickRow[]> {
+        try {
             const list = await this.api.getUnknownDevices({
                 source: UNKNOWN_SOURCE[kind],
             });
-            this._sourceRows = {
-                ...this._sourceRows,
-                [kind]: list.map(
-                    (d): SourcePickRow => ({
-                        id: d.id,
-                        name: d.label ?? d.protocol ?? t("common.raw"),
-                        sub: tp("mirror.signals", d.signal_count),
-                        count: d.signal_count,
-                        medium: unknownKind(d.medium),
-                    }),
-                ),
-            };
+            return list.map(
+                (d): SourcePickRow => ({
+                    id: d.id,
+                    name: d.label ?? d.protocol ?? t("common.raw"),
+                    sub: tp("mirror.signals", d.signal_count),
+                    count: d.signal_count,
+                    medium: unknownKind(d.medium),
+                }),
+            );
         } catch {
-            // Fail quiet -- Create is disabled on this tab regardless
-            // (see the file header); an empty preview is honest enough
-            // and matches how a genuinely-empty source would render.
-            this._sourceRows = { ...this._sourceRows, [kind]: [] };
-        } finally {
-            if (this._sourceLoading === kind) this._sourceLoading = null;
+            return [];
         }
     }
 
@@ -448,15 +497,13 @@ export class IrAddControlledDeviceDialog extends LitElement {
                 ${this._dropMode
                     ? ""
                     : html`
-                          <div class="dlg-tabs">
-                              ${this._renderTab("manual", t("adddc.tab_manual"))}
-                              ${this._renderTab("closet", t("adddc.tab_closet"))}
-                              ${this._renderTab("sniffer", SOURCE_KIND_LABEL.sniffer)}
-                              ${this._renderTab("clipper", SOURCE_KIND_LABEL.clipper)}
-                              ${anyPluckReadyNow(this.pluckSources)
-                                  ? this._renderTab("plucker", SOURCE_KIND_LABEL.plucker)
-                                  : ""}
-                              ${this._renderTab("remotes", t("adddc.tab_remotes"))}
+                          <div
+                              class="dlg-tabs"
+                              style=${this._counted ? "" : "visibility:hidden"}
+                          >
+                              ${this._shownTabs().map((tab) =>
+                                  this._renderTab(tab, this._tabLabel(tab)),
+                              )}
                           </div>
                       `}
 
