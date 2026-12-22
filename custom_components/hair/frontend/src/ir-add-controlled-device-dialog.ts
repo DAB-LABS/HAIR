@@ -751,12 +751,15 @@ export class IrAddControlledDeviceDialog extends LitElement {
     /** EMITTERS section (punch list item 6): the hoisted emitter
      *  picker, always present, identical on every tab -- content
      *  unchanged, reuses the already-shipped `devlist.emitters`
-     *  ("Emitters") label rather than minting a duplicate string. */
+     *  ("Emitters") label rather than minting a duplicate string. The
+     *  picker draws no heading of its own here, so the section reads
+     *  Emitters, then its Infrared and Radio groups. */
     private _renderEmittersSection() {
         return html`
             <div class="dlg-section">
                 <div class="dlg-section-head"><h5>${t("devlist.emitters")}</h5></div>
                 <ir-emitter-picker
+                    no-label
                     .hass=${this.hass}
                     .api=${this.api}
                     .media=${mediaFor(this._kind)}
