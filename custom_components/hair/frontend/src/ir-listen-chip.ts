@@ -104,6 +104,144 @@ export const LISTEN_GREEN = PICKED_GREEN;
 /** No switch yet: the card icons' own grey. */
 const WAITING_TONE = "var(--secondary-text-color)";
 
+/** A pill's colour by its look: ember while down, grey while it waits
+ *  for a switch, gold while a click would open its window, green while
+ *  it hears. */
+export function pillTone(look: PillLook): string {
+    return look === "offline"
+        ? EMBER_VAR.cssText
+        : look === "waiting"
+          ? WAITING_TONE
+          : look === "idle"
+            ? LISTEN_GOLD
+            : LISTEN_GREEN;
+}
+
+/** The pill and its medium badge, by look (``--tone`` from
+ *  ``pillTone``): the pills above the Sniffer, and the pills its first
+ *  screen names. */
+export const listenPillStyles = css`
+            /* The shipped header-chip metrics: 11.5px text, 14px radius,
+               a 1px border in the tone. */
+            .pill {
+                position: relative;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                max-width: 100%;
+                box-sizing: border-box;
+                padding: 2px 6px 2px 3px;
+                border: 1px solid var(--tone);
+                border-radius: 14px;
+                font-size: 11.5px;
+                color: var(--primary-text-color);
+                overflow: hidden;
+                isolation: isolate;
+                cursor: pointer;
+            }
+            .pill.look-idle {
+                background: color-mix(in srgb, var(--tone) 10%, transparent);
+            }
+            /* Steady green, full: an always-on receiver hearing all the
+               time, the colour a window's fill starts from. */
+            .pill.look-hearing,
+            .pill.look-status {
+                background: color-mix(in srgb, var(--tone) 24%, transparent);
+            }
+            .pill.look-sweep {
+                background: color-mix(in srgb, var(--tone) 8%, transparent);
+            }
+            /* Status only: no press, no hover change. */
+            .pill.look-status {
+                cursor: default;
+            }
+            .pill.look-offline {
+                background: color-mix(in srgb, var(--tone) 8%, transparent);
+                color: var(--secondary-text-color);
+                cursor: not-allowed;
+            }
+            .pill.look-waiting {
+                opacity: 0.55;
+                cursor: default;
+            }
+            .pill.failed {
+                border-style: dashed;
+            }
+            .press {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                min-width: 0;
+                padding: 0;
+                border: none;
+                background: none;
+                font: inherit;
+                color: inherit;
+                cursor: inherit;
+            }
+            .press:focus-visible {
+                outline: 2px solid var(--tone);
+                outline-offset: 2px;
+                border-radius: 10px;
+            }
+            .press:disabled {
+                cursor: inherit;
+            }
+            /* Solid while capturing new codes: white letters on the tone.
+               Light otherwise: the tone's border and letters over a pale
+               wash of it (owner 18:20: not stark white). Same box either
+               way, so a window opening changes colour and nothing else. */
+            /* Letters centered on their ink (fix round 1, item 11). The
+               badge is a block whose line is trimmed to the capitals
+               (text-box), so the content box is exactly the capitals'
+               height and equal top and bottom padding centers them by
+               construction. Trimming applies to a block's own lines, not
+               to a flex item's, which is why this is not a flex box. No
+               letter spacing, which only added room after the last
+               letter. The 0.4px between the side paddings is the
+               capitals' own side bearings: I and R carry more blank on
+               their left than R and F on their right, measured in Roboto
+               at this size. Both states share this box and its 1px
+               border, in the fill's color when solid (owner, 00:36). */
+            .rx-badge {
+                flex: none;
+                box-sizing: border-box;
+                display: inline-block;
+                padding: 3px 5.4px 3px 4.6px;
+                border: 1px solid var(--tone);
+                border-radius: 10px;
+                font-weight: 600;
+                font-size: 10.5px;
+                line-height: 1;
+                text-box: trim-both cap alphabetic;
+            }
+            /* Without text-box (Firefox today) the line keeps its full
+               height: less padding keeps the badge the same size. */
+            @supports not (text-box: trim-both cap alphabetic) {
+                .rx-badge {
+                    padding-top: 1.5px;
+                    padding-bottom: 1.5px;
+                }
+            }
+            .rx-badge.solid {
+                background: var(--tone);
+                color: #fff;
+            }
+            /* Light: the pickers' background (item 12), so the badge and
+               the pickers read as one family; the stroke and letters keep
+               the pill's state color. */
+            .rx-badge.hollow {
+                background: color-mix(in srgb, var(--primary-text-color) 14%, var(--card-background-color, #fff));
+                color: var(--tone);
+            }
+            .pill-name {
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                min-width: 0;
+            }
+`;
+
 /** A length as the picker writes it: "30 s", "2 min". */
 export function lengthLabel(seconds: number): string {
     return seconds % 60 === 0 && seconds >= 60
@@ -213,6 +351,19 @@ export class IrListenChip extends LitElement {
                 this._bloomed = false;
             },
         );
+    }
+
+    /** What a click on the pill does, from the pill's own look and live
+     *  state: open or close its window, or nothing when the pill cannot
+     *  be pressed. The Sniffer's first screen presses a pill this way. */
+    public press(): void {
+        if (!this.row) return;
+        const row = this._row();
+        const online = pillOnline(this.hass?.states, row);
+        const live = online ? this._live() : { on: false, endsAt: null, phase: null, frequencyHz: null };
+        const look = pillLook(row, online, live);
+        if (!pillPressable(look) || this._busy) return;
+        void this._press(look, live.on);
     }
 
     private async _press(look: PillLook, on: boolean): Promise<void> {
@@ -400,14 +551,7 @@ export class IrListenChip extends LitElement {
         const live = online ? this._live() : { on: false, endsAt: null, phase: null, frequencyHz: null };
         const look = pillLook(row, online, live);
         const fill = look === "open" ? this._fill : undefined;
-        const tone =
-            look === "offline"
-                ? EMBER_VAR.cssText
-                : look === "waiting"
-                  ? WAITING_TONE
-                  : look === "idle"
-                    ? LISTEN_GOLD
-                    : LISTEN_GREEN;
+        const tone = pillTone(look);
         const title = this._title(row, look, live.on);
         // No state words (item 2): the colours carry the state. A sweep's
         // instruction stays, because it tells the user what to do.
@@ -419,7 +563,7 @@ export class IrListenChip extends LitElement {
                 style="--tone:${tone}"
                 @click=${(e: Event) => {
                     e.stopPropagation();
-                    if (pressable) void this._press(look, live.on);
+                    this.press();
                 }}
                 @keydown=${this._stop}
             >
@@ -463,129 +607,11 @@ export class IrListenChip extends LitElement {
         headerChipStyles,
         bloomStyles,
         exitToEntityButtonStyles,
+        listenPillStyles,
         css`
             :host {
                 display: inline-flex;
                 max-width: 100%;
-            }
-            /* The shipped header-chip metrics: 11.5px text, 14px radius,
-               a 1px border in the tone. */
-            .pill {
-                position: relative;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                max-width: 100%;
-                box-sizing: border-box;
-                padding: 2px 6px 2px 3px;
-                border: 1px solid var(--tone);
-                border-radius: 14px;
-                font-size: 11.5px;
-                color: var(--primary-text-color);
-                overflow: hidden;
-                isolation: isolate;
-                cursor: pointer;
-            }
-            .pill.look-idle {
-                background: color-mix(in srgb, var(--tone) 10%, transparent);
-            }
-            /* Steady green, full: an always-on receiver hearing all the
-               time, the colour a window's fill starts from. */
-            .pill.look-hearing,
-            .pill.look-status {
-                background: color-mix(in srgb, var(--tone) 24%, transparent);
-            }
-            .pill.look-sweep {
-                background: color-mix(in srgb, var(--tone) 8%, transparent);
-            }
-            /* Status only: no press, no hover change. */
-            .pill.look-status {
-                cursor: default;
-            }
-            .pill.look-offline {
-                background: color-mix(in srgb, var(--tone) 8%, transparent);
-                color: var(--secondary-text-color);
-                cursor: not-allowed;
-            }
-            .pill.look-waiting {
-                opacity: 0.55;
-                cursor: default;
-            }
-            .pill.failed {
-                border-style: dashed;
-            }
-            .press {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                min-width: 0;
-                padding: 0;
-                border: none;
-                background: none;
-                font: inherit;
-                color: inherit;
-                cursor: inherit;
-            }
-            .press:focus-visible {
-                outline: 2px solid var(--tone);
-                outline-offset: 2px;
-                border-radius: 10px;
-            }
-            .press:disabled {
-                cursor: inherit;
-            }
-            /* Solid while capturing new codes: white letters on the tone.
-               Light otherwise: the tone's border and letters over a pale
-               wash of it (owner 18:20: not stark white). Same box either
-               way, so a window opening changes colour and nothing else. */
-            /* Letters centered on their ink (fix round 1, item 11). The
-               badge is a block whose line is trimmed to the capitals
-               (text-box), so the content box is exactly the capitals'
-               height and equal top and bottom padding centers them by
-               construction. Trimming applies to a block's own lines, not
-               to a flex item's, which is why this is not a flex box. No
-               letter spacing, which only added room after the last
-               letter. The 0.4px between the side paddings is the
-               capitals' own side bearings: I and R carry more blank on
-               their left than R and F on their right, measured in Roboto
-               at this size. Both states share this box and its 1px
-               border, in the fill's color when solid (owner, 00:36). */
-            .rx-badge {
-                flex: none;
-                box-sizing: border-box;
-                display: inline-block;
-                padding: 3px 5.4px 3px 4.6px;
-                border: 1px solid var(--tone);
-                border-radius: 10px;
-                font-weight: 600;
-                font-size: 10.5px;
-                line-height: 1;
-                text-box: trim-both cap alphabetic;
-            }
-            /* Without text-box (Firefox today) the line keeps its full
-               height: less padding keeps the badge the same size. */
-            @supports not (text-box: trim-both cap alphabetic) {
-                .rx-badge {
-                    padding-top: 1.5px;
-                    padding-bottom: 1.5px;
-                }
-            }
-            .rx-badge.solid {
-                background: var(--tone);
-                color: #fff;
-            }
-            /* Light: the pickers' background (item 12), so the badge and
-               the pickers read as one family; the stroke and letters keep
-               the pill's state color. */
-            .rx-badge.hollow {
-                background: color-mix(in srgb, var(--primary-text-color) 14%, var(--card-background-color, #fff));
-                color: var(--tone);
-            }
-            .pill-name {
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                min-width: 0;
             }
             .word {
                 color: var(--tone);
