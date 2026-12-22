@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Closet shows a short animation while it loads, in place of the plain "Loading..." line. A load that finishes quickly skips it, and it holds still if your device is set to reduce motion.
 - The Closet opens at once when you come back to it from another tab. It shows the list it had and updates it as soon as HAIR has checked for changes.
 
+### Fixed
+
+- A radio remote whose code changes on every press gets the "Changing codes detected." line on its Sniffer card also when HAIR can't read its format: five different codes in a row mark the card, which then keeps the last eight codes and never sends them. Recognize Remote is not offered on such a card. A button on the same card that HAIR can read, or has heard on two presses, stays and can still be sent. If the line appears on an ordinary remote after you press several of its buttons once each, press one of them twice, a few seconds apart, and the line goes.
+
 ## [1.8.0] - 2026-12-19 -- Clock-In
 
 ### Added

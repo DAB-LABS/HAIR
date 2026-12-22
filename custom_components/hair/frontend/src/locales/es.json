@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Mando reconocido. Usa los mismos nombres para conservar los disparadores.",
     "recognize.not_recognized": "No se pudo reconocer este mando.",
     "recognize.timed_out": "Se agotó el tiempo de Reconocer mando.",
+    "recognize.unread_format": "Se detectaron códigos que cambian. HAIR aún no puede leer el formato de este mando, así que sus códigos no se pueden enviar.",
     "recognize.detected_before": "Se detectaron códigos que cambian. Este mando tiene",
     "recognize.detected_after": "botones que envían señales.",
     "recognize.start": "Reconocer",

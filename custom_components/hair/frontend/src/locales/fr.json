@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Télécommande reconnue. Gardez les mêmes noms pour conserver les déclencheurs.",
     "recognize.not_recognized": "Impossible de reconnaître cette télécommande.",
     "recognize.timed_out": "Délai dépassé pour Reconnaître la télécommande.",
+    "recognize.unread_format": "Codes changeants détectés. HAIR ne sait pas encore lire le format de cette télécommande, donc ses codes ne peuvent pas être envoyés.",
     "recognize.detected_before": "Codes changeants détectés. Cette télécommande a",
     "recognize.detected_after": "boutons qui envoient des signaux.",
     "recognize.start": "Reconnaître",

@@ -8,6 +8,9 @@
  * - closed: "Changing codes detected. This remote has [n] buttons that
  *   send signals.", the Recognize button (waiting for a number) and the
  *   x that closes the line;
+ * - unread: the same mark on a card filed by pulse count alone, whose
+ *   codes no format reads: one sentence saying so and the same x, with
+ *   no Recognize button (a session needs a format to read);
  * - strip: a session, or its recognized result: the instruction, Cancel
  *   (or the x once done) and a row of tiles, one per button
  *   (``recognizeStrip``);
@@ -71,12 +74,16 @@ export interface RecognizeState {
 
 /** What of a card the line reads. */
 export interface RecognizeCard {
+    /** The card's key: a pulse-count key (``DEV:RF:<edges>:h<n>``)
+     *  marks a card whose codes no format reads. */
+    fingerprint?: string | null;
     dismissed?: boolean;
     rolling_state?: string | null;
     rolling_notice_dismissed?: boolean;
 }
 
-export type LineKind = "none" | "closed" | "strip" | "not_recognized" | "timed_out";
+export type LineKind =
+    | "none" | "closed" | "unread" | "strip" | "not_recognized" | "timed_out";
 
 export interface LineView {
     kind: LineKind;
@@ -88,6 +95,15 @@ export interface LineView {
 
 const NONE: LineView = { kind: "none", text: null, canStart: false };
 const CLOSED: LineView = { kind: "closed", text: null, canStart: true };
+const UNREAD: LineView = {
+    kind: "unread", text: { key: "recognize.unread_format", params: {} }, canStart: false,
+};
+
+/** A card keyed by its codes' pulse count alone (``rf_format.
+ *  is_pulse_count_key``): no format reads its codes. */
+export function isPulseCountKey(key: string | null | undefined): boolean {
+    return typeof key === "string" && /^DEV:RF:\d+:h\d+$/.test(key);
+}
 const STRIP: LineView = { kind: "strip", text: null, canStart: false };
 
 /** The line a card shows. A session wins over everything, then a
@@ -111,7 +127,7 @@ export function recognizeLine(
     }
     if (card.rolling_notice_dismissed) return NONE;
     if (card.rolling_state !== "suspected") return NONE;
-    return CLOSED;
+    return isPulseCountKey(card.fingerprint) ? UNREAD : CLOSED;
 }
 
 /** The card the panel opens when a session's state arrives: the

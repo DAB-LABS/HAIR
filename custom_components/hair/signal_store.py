@@ -19,9 +19,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    HEARD_BY_PRESS_S,
     MEDIUM_IR,
     MEDIUM_RF,
     MIRROR_DEVICE_FP,
+    PRESSED_AGAIN_MIN_S,
     ROLLING_SUSPECTED,
     SIGNAL_BUFFER_MAX_DEVICES,
     SIGNAL_EVICT_AGE_DAYS,
@@ -906,7 +908,8 @@ class SignalStore:
         A row heard as two presses is a code its remote repeats, and a row
         a recognized button named is one button however often it is
         pressed: neither is one of the codes the card is marked for, so
-        neither is ever taken nor counts toward the cap. Of the rest the
+        neither is ever taken nor counts toward the cap. Nor is a row of
+        a pulse-count card that a reader reads (``changing_row``). Of the rest the
         oldest go first, named rows last, and ``spare`` (the row just
         captured) is never taken. Evicted rows leave the index. The card's
         hit count is left as it is.
@@ -915,7 +918,7 @@ class SignalStore:
             return 0
         once = [
             s for s in device.signals
-            if not _heard_twice(s) and not _learned_row(s)
+            if changing_row(device, s) and not _learned_row(s)
         ]
         excess = len(once) - SUSPECTED_MAX_ROWS
         if excess <= 0:
@@ -1236,7 +1239,8 @@ class SignalStore:
         The row's card is found by the identity lookup, so a command
         copied from such a row before the card was marked is caught too.
         A row of that card heard as two presses is a code its remote
-        repeats: it, and a command made from it, is not held back.
+        repeats: it, and a command made from it, is not held back. Nor is
+        a row of a pulse-count card that a reader reads (``changing_row``).
 
         Reads only: the index is not pruned.
         """
@@ -1259,7 +1263,7 @@ class SignalStore:
         )
         if filed is not None:
             card, found = filed
-            return _suspected_card(card) and not _heard_twice(found)
+            return _suspected_card(card) and changing_row(card, found)
         if decoded:
             return False
         # The row it came from may have been trimmed off the card since:
@@ -1848,13 +1852,58 @@ def _heard_twice(signal: UnknownSignal) -> bool:
     return getattr(signal, "pressed_again", False) is True
 
 
-def _suspected_card(card: UnknownDevice) -> bool:
-    from .rf_format import PREFIX
+def _stored_as_pressed_again(signal: UnknownSignal) -> bool:
+    """Do a row's own count and times show a second press?
 
+    A row of a pulse-count card kept from a version that never set
+    ``pressed_again`` there has only these. Two hits alone are not
+    enough: one press can arrive in two pieces. The last hit can be up
+    to ``HEARD_BY_PRESS_S`` before ``last_seen`` (another receiver's copy
+    moves the time and adds no hit), so that much is asked on top."""
+    if signal.hit_count < 2:
+        return False
+    try:
+        first = datetime.fromisoformat(signal.first_seen)
+        last = datetime.fromisoformat(signal.last_seen)
+        apart = (last - first).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return apart >= PRESSED_AGAIN_MIN_S + HEARD_BY_PRESS_S
+
+
+def changing_row(card: UnknownDevice, signal: UnknownSignal) -> bool:
+    """Is this row one of the codes a marked card is marked for: held
+    back from sending, and trimmed when newer ones come?
+
+    Never a row heard as two presses. A pulse-count card can also hold
+    a remote HAIR reads, filed there before its kind had a card of its
+    own: those rows never counted toward the mark, so it says nothing
+    about them."""
+    from .rf_format import is_pulse_count_key, unread_by_any
+    from .rf_learn import is_learned
+
+    if _heard_twice(signal):
+        return False
+    if not is_pulse_count_key(card.fingerprint):
+        return True
+    if _stored_as_pressed_again(signal):
+        return False
+    decoded = signal.decoded_fingerprint
+    if decoded:
+        return is_learned(decoded)
+    return unread_by_any(signal.raw_timings, signal.rf_frequency_hz)
+
+
+def _suspected_card(card: UnknownDevice) -> bool:
+    """Is this a sniffed radio card, filed by its format or by pulse
+    count alone, whose every press is different?"""
+    from .rf_format import PREFIX, is_pulse_count_key
+
+    key = str(card.fingerprint or "")
     return (
         card.medium == MEDIUM_RF
         and card.source == "sniffed"
-        and str(card.fingerprint or "").startswith(PREFIX)
+        and (key.startswith(PREFIX) or is_pulse_count_key(key))
         and card.rolling_state == ROLLING_SUSPECTED
     )
 
@@ -1885,15 +1934,16 @@ def _learned_row(row: Any) -> bool:
 def _unread_card_key(
     frame: Any, cards: list[str], frequency_hz: int | None = None
 ) -> str | None:
-    """The format card a stored radio frame would be filed on if it were
-    heard now, or None when it would keep a key of its own (a rolling or
+    """The card a stored radio frame no reader reads would be filed on if
+    it were heard now (its format card, else its pulse-count card), or
+    None when it would keep a key of its own (a rolling or
     fixed-identity remote, a frame a reader reads, the address-first
     kind). The same rule the monitor files a new code by, read with the
     row's own frequency."""
     if not frame:
         return None
     from .rf_family import fixed_identity, read_by_a_family, rolling_identity
-    from .rf_format import PREFIX, format_key, nearest_card
+    from .rf_format import PREFIX, format_key, is_pulse_count_key, nearest_card
     from .rf_frames import identity_of_frame
 
     timings = [int(v) for v in frame]
@@ -1913,7 +1963,11 @@ def _unread_card_key(
     except Exception:  # a reader must never break a door
         _LOGGER.debug("Format card lookup failed", exc_info=True)
         return None
-    if not key or not key.startswith(PREFIX):
+    if not key:
+        # No format reads it either: it files by pulse count alone.
+        pulse = found.device_key
+        return pulse if is_pulse_count_key(pulse) and pulse in cards else None
+    if not key.startswith(PREFIX):
         return None
     return nearest_card(key, cards)
 

@@ -672,6 +672,7 @@
     "recognize.recognized_again": "已辨識遙控器。使用相同名稱即可保留觸發器。",
     "recognize.not_recognized": "無法辨識這個遙控器。",
     "recognize.timed_out": "辨識遙控器已逾時。",
+    "recognize.unread_format": "偵測到變化的代碼。HAIR 目前還無法讀取這個遙控器的格式，因此無法發送它的代碼。",
     "recognize.detected_before": "偵測到變化的代碼。這個遙控器有",
     "recognize.detected_after": "個按鈕會發送訊號。",
     "recognize.start": "辨識",

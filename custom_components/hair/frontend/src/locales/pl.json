@@ -708,6 +708,7 @@
     "recognize.recognized_again": "Pilot rozpoznany. Użyj tych samych nazw, aby zachować wyzwalacze.",
     "recognize.not_recognized": "Nie udało się rozpoznać tego pilota.",
     "recognize.timed_out": "Upłynął czas rozpoznawania pilota.",
+    "recognize.unread_format": "Wykryto zmieniające się kody. HAIR nie umie jeszcze odczytać formatu tego pilota, więc jego kodów nie można wysłać.",
     "recognize.detected_before": "Wykryto zmieniające się kody. Liczba przycisków tego pilota, które wysyłają sygnały:",
     "recognize.detected_after": "",
     "recognize.start": "Rozpoznaj",

@@ -423,9 +423,10 @@ def _mark_suspected(card: Any, rows: Any, signal_store: Any = None) -> None:
     Test, Assign or Trigger on it. A row heard on two presses is a code
     its remote repeats, and a recognized button's row (``RFL:``) is a
     button: neither is marked. The catalog's ``suspected_row`` answers
-    for each row when it is given; without it, a row heard on two
-    presses is the one left unmarked."""
+    for each row when it is given; without it, the same rule is asked of
+    the card's own row (``changing_row``)."""
     from .rf_learn import is_learned
+    from .signal_store import changing_row
 
     if getattr(card, "rolling_state", None) != ROLLING_SUSPECTED:
         return
@@ -436,6 +437,8 @@ def _mark_suspected(card: Any, rows: Any, signal_store: Any = None) -> None:
         signal = by_id.get(row.get("id"))
         if signal is not None and signal_store is not None:
             held = _suspected_row(signal_store, signal)
+        elif signal is not None:
+            held = changing_row(card, signal)
         else:
             held = row.get("pressed_again") is not True
         if held:

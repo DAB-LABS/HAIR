@@ -2420,14 +2420,14 @@ export class IrSignalMonitor extends LitElement {
         const state = this._recognize[device.id] ?? device.recognize ?? null;
         const view = recognizeLine(device, state);
         if (view.kind === "none") return nothing;
-        // The closed line's x closes the line for good; a result's x
+        // The closed (or unread) line's x closes the line for good; a result's x
         // clears the result only.
         const x = html`<button
             class="every-press-x"
             title=${t("recognize.dismiss")}
             aria-label=${t("recognize.dismiss")}
             @click=${() =>
-                void (view.kind === "closed"
+                void (view.kind === "closed" || view.kind === "unread"
                     ? this._dismissRecognizeLine(device.id)
                     : this._clearRecognizeResult(device.id))}
         ><ha-svg-icon .path=${ICON_CLOSE}></ha-svg-icon></button>`;
@@ -2516,7 +2516,7 @@ export class IrSignalMonitor extends LitElement {
                 ${x}
             </div>`;
         }
-        // not_recognized and timed_out: one line.
+        // unread, not_recognized and timed_out: one line.
         return html`<div class="rr-line" @click=${stop}>
             <ha-svg-icon class="rr-glyph" .path=${ICON_KEEPS_CHANGING}></ha-svg-icon>
             <span class="rr-sent" role="status" aria-live="polite"

@@ -672,6 +672,7 @@
     "recognize.recognized_again": "Remote recognized. Use the same names to keep triggers.",
     "recognize.not_recognized": "Couldn't recognize this remote.",
     "recognize.timed_out": "Recognize Remote timed out.",
+    "recognize.unread_format": "Changing codes detected. HAIR can't read this remote's format yet, so its codes can't be sent.",
     "recognize.detected_before": "Changing codes detected. This remote has",
     "recognize.detected_after": "buttons that send signals.",
     "recognize.start": "Recognize",
