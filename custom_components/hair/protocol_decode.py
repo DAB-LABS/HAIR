@@ -168,7 +168,10 @@ HELD_UPSTREAM_DECODERS: dict[str, str] = {
     "sony": "refuses a held press with one cut-off or damaged frame",
     "rca": "fields are address and command; sends at 56 kHz, HAIR at 38 kHz",
     "marantz": "refuses noisy frames HAIR reads; no real capture to compare",
-    "rc6": "no mode 6 (Media Center) and no customer field",
+    "rc6": (
+        "reads only 16-bit payloads: no customer field, so no Media Center "
+        "remotes"
+    ),
     "rc5": "refuses noisy frames HAIR reads",
     "kaseikyo": (
         "multi-frame data; would label air conditioner states HAIR's "
@@ -621,8 +624,8 @@ _REGISTRATIONS: tuple[tuple, ...] = (
     # structured header where RC-5 has neither, so it is the more
     # specific match of the two Manchester formats -- the same
     # specific-before-generic reasoning that puts Marantz ahead of RC-5.
-    # The library's RC6Command has no mode 6, so this resolves local
-    # (HELD_UPSTREAM_DECODERS).
+    # The library's RC6Command has no customer field, so this resolves
+    # local (HELD_UPSTREAM_DECODERS).
     ("rc6", "infrared_protocols.commands.rc6", "RC6Command",
      "custom_components.hair.decoders.rc6", True,
      _extract_rc6, _construct_rc6, ("RC6",)),
