@@ -812,24 +812,25 @@ except ImportError:
 # The decoder registry, at the end of every run
 # ---------------------------------------------------------------------------
 def pytest_terminal_summary(terminalreporter):
-    """Name the library decoders in use, and any HAIR is holding back.
+    """Name the library decoders in use, and any waiting for a decision.
 
-    A CI leg whose library has gained a decoder HAIR has not adopted says
-    so here, in the log, without anyone reading diagnostics. Written in
-    the terminal summary rather than the report header because CI runs
-    with ``-q``, which hides the header. ``ADOPTED_UPSTREAM_DECODERS`` in
-    protocol_decode has the rule.
+    A CI leg whose library has gained a decoder HAIR has neither adopted
+    nor recorded a reason to hold says so here, in the log, without anyone
+    reading diagnostics. Written in the terminal summary rather than the
+    report header because CI runs with ``-q``, which hides the header.
+    ``ADOPTED_UPSTREAM_DECODERS`` and ``HELD_UPSTREAM_DECODERS`` in
+    protocol_decode have the rule.
     """
     from custom_components.hair.protocol_decode import (
-        held_back_upstream_decoders,
         registered_protocols,
+        undecided_upstream_decoders,
     )
 
     upstream = [r["protocol"] for r in registered_protocols() if r["source"] == "upstream"]
-    held = held_back_upstream_decoders()
+    waiting = undecided_upstream_decoders()
     terminalreporter.write_line(
         f"HAIR registry: upstream {', '.join(upstream) or 'none'}; "
-        f"library decoders held back: {', '.join(held) or 'none'}"
+        f"library decoders waiting for a decision: {', '.join(waiting) or 'none'}"
     )
 
 

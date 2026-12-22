@@ -746,8 +746,10 @@ Key components:
   the protocol is on ADOPTED_UPSTREAM_DECODERS (NEC and GE-AC today), a
   reviewed list each entry of which needs a parity check against HAIR's
   own decoder; otherwise HAIR's local decoder, even when the library could
-  decode. registered_protocols() reports, per protocol, whether a library
-  decoder is adopted, available but not adopted, or absent. Decoders
+  decode. HELD_UPSTREAM_DECODERS records why each library decoder HAIR has
+  checked is not used. registered_protocols() reports, per protocol,
+  whether a library decoder is adopted, available but not adopted, or
+  absent. Decoders
   split a capture into frames and majority-vote, so variable frame
   counts and receiver jitter cannot fragment one button into
   many identities (the v0.5.8 day-one field regression). The decoded

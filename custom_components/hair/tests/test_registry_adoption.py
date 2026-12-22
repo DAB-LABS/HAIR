@@ -3,9 +3,10 @@
 The registry used to take the bundled library's class for a protocol the
 moment it gained ``from_raw_timings``. Now it takes it only when the
 protocol is on ``ADOPTED_UPSTREAM_DECODERS``; otherwise HAIR keeps its
-own decoder. These tests stand a library decoder up where none exists
-yet (a stub module in ``sys.modules``, so they run on every leg) and
-check that it is ignored until listed.
+own decoder, and ``HELD_UPSTREAM_DECODERS`` records the reason. These
+tests stand a library decoder up where none exists yet (a stub module in
+``sys.modules``, so they run on every leg) and check that it is ignored
+until listed.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from custom_components.hair import protocol_decode
 from custom_components.hair.protocol_decode import (
     _REGISTRATIONS,
     ADOPTED_UPSTREAM_DECODERS,
+    HELD_UPSTREAM_DECODERS,
     UPSTREAM_ADOPTED,
     UPSTREAM_NONE,
     UPSTREAM_NOT_ADOPTED,
@@ -26,7 +28,9 @@ from custom_components.hair.protocol_decode import (
     get_spec,
     held_back_upstream_decoders,
     registered_protocols,
+    stored_identity_is_stale,
     try_decode_identity,
+    undecided_upstream_decoders,
 )
 
 ROOT_CONFTEST = Path(__file__).parents[3] / "conftest.py"
@@ -198,6 +202,22 @@ class TestTheList:
         }
         assert upstream_keys >= ADOPTED_UPSTREAM_DECODERS
 
+    def test_no_key_is_both_adopted_and_held(self):
+        assert not ADOPTED_UPSTREAM_DECODERS & set(HELD_UPSTREAM_DECODERS)
+
+    def test_every_held_key_has_both_decoders_registered(self):
+        """Held means HAIR's own is used in place of the library's, so
+        there has to be one of each."""
+        both = {
+            key for key, upstream, _name, local, *_ in _REGISTRATIONS
+            if upstream is not None and local is not None
+        }
+        assert set(HELD_UPSTREAM_DECODERS) <= both
+
+    def test_every_held_key_has_a_one_line_reason(self):
+        for key, reason in HELD_UPSTREAM_DECODERS.items():
+            assert reason.strip() and "\n" not in reason, key
+
     def test_unlisted_and_no_local_decoder_means_not_registered(self, monkeypatch):
         monkeypatch.setattr(
             protocol_decode, "ADOPTED_UPSTREAM_DECODERS", frozenset({"nec"})
@@ -232,11 +252,13 @@ class TestThisLeg:
     def test_no_library_decoder_is_waiting_for_a_decision(self):
         """If this fails, the installed library has gained a decoder HAIR
         does not use. Nothing is broken: HAIR keeps its own. Run the
-        parity census for that protocol and either list it in
-        ADOPTED_UPSTREAM_DECODERS or record why not, then update this."""
-        assert held_back_upstream_decoders() == []
+        parity census for that protocol, then list it in
+        ADOPTED_UPSTREAM_DECODERS, or in HELD_UPSTREAM_DECODERS with the
+        reason."""
+        assert undecided_upstream_decoders() == []
 
-    def test_the_run_summary_names_the_registry(self, request):
+    @staticmethod
+    def _summary(request) -> str:
         hook = next(
             plugin for plugin in request.config.pluginmanager.get_plugins()
             if getattr(plugin, "__file__", None)
@@ -245,5 +267,94 @@ class TestThisLeg:
         lines: list[str] = []
         hook(types.SimpleNamespace(write_line=lines.append))
         assert len(lines) == 1
-        assert lines[0].startswith("HAIR registry: upstream ")
-        assert lines[0].endswith("library decoders held back: none")
+        return lines[0]
+
+    def test_the_run_summary_names_the_registry(self, request):
+        line = self._summary(request)
+        assert line.startswith("HAIR registry: upstream ")
+        assert line.endswith("library decoders waiting for a decision: none")
+
+    def test_the_run_summary_names_only_what_has_no_reason(
+        self, monkeypatch, request
+    ):
+        """Sony has a reason on record and Sharp has none."""
+        for name, module in (("SonyCommand", "sony"), ("SharpCommand", "sharp")):
+            _install(monkeypatch, f"infrared_protocols.commands.{module}",
+                     **{name: _claims_everything(name)})
+        assert {"sony", "sharp"} <= set(held_back_upstream_decoders())
+        assert undecided_upstream_decoders() == ["sharp"]
+        assert self._summary(request).endswith("waiting for a decision: sharp")
+
+
+# ---------------------------------------------------------------------------
+# 4. Sony, whichever class serves it
+# ---------------------------------------------------------------------------
+
+SONY_CODES = [(5, 0x01, 0x15), (8, 0x97, 0x27), (13, 0x1A5A, 0x4C)]
+
+
+def _sony_press(address_bits: int, address: int, command: int, frames: int) -> list[int]:
+    from custom_components.hair.decoders.sony import SonyCommand
+
+    return SonyCommand(
+        address=address, address_bits=address_bits, command=command,
+        repeat_count=frames - 1,
+    ).get_raw_timings()
+
+
+@pytest.mark.parametrize("address_bits,address,command", SONY_CODES)
+class TestSonyPresses:
+    """What a Sony decoder has to read before it can serve HAIR.
+
+    Through the registry, so adopting a library decoder that cannot read
+    one of these fails here on every leg where it decodes.
+    """
+
+    def _expect(self, timings, address_bits, address, command):
+        fingerprint = f"SONY{address_bits + 7}:0x{address:04x}:0x{command:02x}"
+        identity = try_decode_identity(timings)
+        assert identity is not None
+        assert identity.fingerprint == fingerprint
+        assert not stored_identity_is_stale(fingerprint, timings)
+        return identity
+
+    @pytest.mark.parametrize("frames", [1, 2, 3, 5])
+    def test_whole_frames(self, address_bits, address, command, frames):
+        timings = _sony_press(address_bits, address, command, frames)
+        identity = self._expect(timings, address_bits, address, command)
+        assert identity.covers_capture is True
+
+    @pytest.mark.parametrize("frames", [2, 3])
+    def test_the_last_frame_cut_off(self, address_bits, address, command, frames):
+        timings = _sony_press(address_bits, address, command, frames)
+        for cut in range(2, len(timings) // frames - 1):
+            self._expect(timings[:-cut], address_bits, address, command)
+
+    def test_one_bad_mark_in_one_frame_of_three(self, address_bits, address, command):
+        timings = _sony_press(address_bits, address, command, 3)
+        timings[len(timings) // 3 + 4] = 2200
+        self._expect(timings, address_bits, address, command)
+
+    def test_the_rebuilt_send(self, address_bits, address, command):
+        built = build_protocol_command(f"SONY{address_bits + 7}", address, command)
+        assert built.modulation == 40000
+        assert built.get_raw_timings() == _sony_press(
+            address_bits, address, command, 1
+        )
+
+    def test_the_library_reads_whole_frames_the_same(
+        self, address_bits, address, command
+    ):
+        """Runs where the installed library's Sony decodes."""
+        module = pytest.importorskip("infrared_protocols.commands.sony")
+        library = module.SonyCommand
+        if not hasattr(library, "from_raw_timings"):
+            pytest.skip("this library's Sony does not decode")
+        for frames in (1, 3):
+            timings = _sony_press(address_bits, address, command, frames)
+            read = library.from_raw_timings(timings)
+            assert (read.address_bits, read.address, read.command) == (
+                address_bits, address, command
+            )
+            assert read.repeat_count == frames - 1
+            assert read.get_raw_timings() == timings

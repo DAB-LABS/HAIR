@@ -144,7 +144,10 @@ def _import_class(module_name: str, class_name: str) -> type | None:
 #: corpus row, the same label, fields and fingerprint from the library's
 #: decoder as from HAIR's, on each CI leg where the library decodes. For
 #: Sony it also carries the RC6 sweep (all 65,536 mode 0 pairs at each
-#: toggle, none read as Sony). Then the key goes here, one line.
+#: toggle, none read as Sony). Sony's corpus rows are all single
+#: frames, so a census also needs held presses: several frames, the last
+#: one cut off, and one frame of several with a bad pulse. Then the key
+#: goes here, one line. A decoder that fails goes in ``HELD_UPSTREAM_DECODERS``.
 #:
 #: The entries:
 #:
@@ -154,6 +157,24 @@ def _import_class(module_name: str, class_name: str) -> type | None:
 #:   that added it; it is registered identity-only, so a row it reads
 #:   sends its stored code.
 ADOPTED_UPSTREAM_DECODERS: frozenset[str] = frozenset({"nec", "geac"})
+
+#: The library decoders HAIR has checked and does not use: registry key to
+#: the reason, true of infrared-protocols 10.11.0. HAIR keeps its own
+#: decoder for each. An entry changes nothing at runtime; a library decoder
+#: on neither list is not used either, and the registry tests fail until it
+#: is on one of them.
+HELD_UPSTREAM_DECODERS: dict[str, str] = {
+    "samsung32": "refuses a frame whose stop mark is fused into the next leader",
+    "sony": "refuses a held press with one cut-off or damaged frame",
+    "rca": "fields are address and command; sends at 56 kHz, HAIR at 38 kHz",
+    "marantz": "refuses noisy frames HAIR reads; no real capture to compare",
+    "rc6": "no mode 6 (Media Center) and no customer field",
+    "rc5": "refuses noisy frames HAIR reads",
+    "kaseikyo": (
+        "multi-frame data; would label air conditioner states HAIR's "
+        "climate layer reads"
+    ),
+}
 
 #: What ``registered_protocols`` reports about the library's class.
 UPSTREAM_ADOPTED = "adopted"
@@ -580,15 +601,15 @@ _REGISTRATIONS: tuple[tuple, ...] = (
      _extract_sharp, _construct_sharp, ("SHARP",)),
     # RCA carries a strict whole-payload checksum (the second twelve bits
     # are the exact complement of the first), so it belongs in the strict
-    # tier rather than the checksum-free tail. Upstream ships no rca
-    # module today; the path is registered so a future library gains it
-    # automatically by feature detection, never by a version pin.
+    # tier rather than the checksum-free tail. The library's RCACommand
+    # decodes from 10.11.0; HELD_UPSTREAM_DECODERS says why it is not used.
     ("rca", "infrared_protocols.commands.rca", "RCACommand",
      "custom_components.hair.decoders.rca", True,
      _extract_rca, _construct_rca, ("RCA",)),
     # Upstream ships no Nokia32 yet, so this resolves to the local decoder;
-    # if the library ever adds Nokia32Command with from_raw_timings, HAIR
-    # defers to it automatically (rohrsh's branch, discussion #70).
+    # if the library ever adds Nokia32Command with from_raw_timings, it is
+    # used once it is on ADOPTED_UPSTREAM_DECODERS (rohrsh's branch,
+    # discussion #70).
     ("nokia32", "infrared_protocols.commands.nokia32", "Nokia32Command",
      "custom_components.hair.decoders.nokia32", True,
      _extract_nokia32, _construct_nokia32, ("NOKIA32",)),
@@ -600,9 +621,8 @@ _REGISTRATIONS: tuple[tuple, ...] = (
     # structured header where RC-5 has neither, so it is the more
     # specific match of the two Manchester formats -- the same
     # specific-before-generic reasoning that puts Marantz ahead of RC-5.
-    # Upstream ships no rc6 module today, so this resolves local; if the
-    # library ever adds RC6Command with from_raw_timings, HAIR defers to
-    # it automatically.
+    # The library's RC6Command has no mode 6, so this resolves local
+    # (HELD_UPSTREAM_DECODERS).
     ("rc6", "infrared_protocols.commands.rc6", "RC6Command",
      "custom_components.hair.decoders.rc6", True,
      _extract_rc6, _construct_rc6, ("RC6",)),
@@ -661,10 +681,9 @@ _REGISTRATIONS: tuple[tuple, ...] = (
     ("tdc38", None, "TDC38Command",
      "custom_components.hair.decoders.tdc38", True,
      _extract_tdc38, _construct_tdc38, ("TDC38",)),
-    # Upstream's DysonCoolCommand (7.3.0+) is encode-only with the
-    # rolling counter frozen into enum constants, so no upstream
-    # fallback is registered -- the local class serves both directions
-    # (revisit if upstream ever grows a real decoder). Checksum-free
+    # LOCAL ONLY: the library's Dyson classes decode (10.11.0), but they
+    # have not been compared with this one, so no upstream path is
+    # registered and the local class serves both directions. Checksum-free
     # 15-bit protocol, so it probes in the checksum-free
     # tail -- ahead of Symphony only because Symphony's short frames
     # are the loosest match in the registry and must stay last.
@@ -787,6 +806,14 @@ def held_back_upstream_decoders() -> list[str]:
         spec.key
         for spec in _ensure_registry()
         if spec.upstream_decoder == UPSTREAM_NOT_ADOPTED
+    ]
+
+
+def undecided_upstream_decoders() -> list[str]:
+    """The held-back keys with no reason in ``HELD_UPSTREAM_DECODERS``."""
+    return [
+        key for key in held_back_upstream_decoders()
+        if key not in HELD_UPSTREAM_DECODERS
     ]
 
 

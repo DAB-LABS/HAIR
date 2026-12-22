@@ -1394,9 +1394,9 @@ def _flipper_builders():
     #
     # THROUGH THE REGISTRY, NOT THROUGH THE LIBRARY. These three resolve
     # their class with ``get_spec``, which answers with whichever
-    # implementation is registered: upstream ships no RC-6 and no RCA,
-    # so those are this package's own decoders, and they are real
-    # encoders. A Flipper file carrying these lines therefore converts
+    # implementation is registered: for RC-6 and RCA those are this
+    # package's own decoders (``HELD_UPSTREAM_DECODERS``), and they are
+    # real encoders. A Flipper file carrying these lines therefore converts
     # with or without the optional library installed, which the block
     # above already established for the NEC family.
     #
