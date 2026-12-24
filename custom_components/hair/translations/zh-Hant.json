@@ -45,7 +45,7 @@
                     "event_type": {
                         "state": {
                             "single_press": "按下",
-                            "long_press_start": "按住",
+                            "long_press_start": "長按",
                             "long_press_end": "放開"
                         }
                     }
