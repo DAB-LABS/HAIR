@@ -21,7 +21,6 @@ import "./ir-wigs.js";
 import type {
     DeviceSummary,
     IRDevice,
-    PluckSource,
     TriggerRemoteInfo,
 } from "./types.js";
 import type { WigPickRow } from "./ir-wig-picker.js";
@@ -58,7 +57,6 @@ export class HaPanelIrDevices extends LitElement {
     @state() private _addDialogDropSource: WigPickRow | null = null;
     @state() private _addRemoteDialogDropSource: WigPickRow | null = null;
     @state() private _triggerRemotes: TriggerRemoteInfo[] = [];
-    @state() private _pluckSources: PluckSource[] = [];
     @state() private _pendingPluckEntity = "";
     /** Whether the panel must draw its own menu button on a phone.
      *  True only when HA's own <ha-menu-button> in the app bar has no
@@ -208,30 +206,6 @@ export class HaPanelIrDevices extends LitElement {
         this._api = new HairApi(this.hass);
         void this._refreshDevices({ showSpinner: true });
         void this._refreshTriggerRemotes();
-        void this._loadPluckSources();
-    }
-
-    /** The pluckable source roll, for the two add-dialogs.
-     *
-     *  This used to be `_checkPluckers()`, and it used to GATE the
-     *  Plucker tab. It no longer does, and that is the whole point of
-     *  this change: the tab renders always, like the other five, and
-     *  says what it is when it is empty. Gating it hid the feature on
-     *  exactly the hardware it was built for -- twice, once on the
-     *  vendors-only rule and again on vendors-or-stores, because both
-     *  asked "is there anything to pluck right now" of a surface whose
-     *  job is to answer "could there ever be".
-     *
-     *  What survives is the ACTION PICKER rule, which is a different
-     *  question and a legitimate one: see `anyPluckReadyNow`. The two
-     *  dialogs read it off this list; nothing here decides for them. */
-    private async _loadPluckSources(): Promise<void> {
-        if (!this._api) return;
-        try {
-            this._pluckSources = (await this._api.listLearnedStores()).sources ?? [];
-        } catch {
-            this._pluckSources = [];
-        }
     }
 
     private async _refreshDevices(
@@ -646,7 +620,6 @@ export class HaPanelIrDevices extends LitElement {
                       <ir-add-controlled-device-dialog
                           .api=${this._api}
                           .hass=${this.hass}
-                          .pluckSources=${this._pluckSources}
                           .triggerRemotes=${this._triggerRemotes}
                           .dropSource=${this._addDialogDropSource}
                           @closed=${this._closeAddDialog}
@@ -660,7 +633,6 @@ export class HaPanelIrDevices extends LitElement {
                       <ir-add-trigger-remote-dialog
                           .api=${this._api}
                           .hass=${this.hass}
-                          .pluckSources=${this._pluckSources}
                           .dropSource=${this._addRemoteDialogDropSource}
                           @closed=${this._closeAddRemoteDialog}
                           @remote-created=${this._onRemoteCreated}

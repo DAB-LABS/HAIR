@@ -44,6 +44,16 @@ import "./ir-assigned-popover.js";
 import "./ir-tx-knobs.js";
 import "./ir-held-pill.js";
 import "./ir-listen-row.js";
+import type { IrListenRow } from "./ir-listen-row.js";
+import { lengthLabel, listenPillStyles, pillTone } from "./ir-listen-chip.js";
+import {
+    firstScreen,
+    splitTokens,
+    type FirstLine,
+    type FirstList,
+    type FirstPill,
+    type InlinePill,
+} from "./first-screen.js";
 import "./ir-rolling-learn.js";
 import { namedRow, rowNameText, type RowName } from "./rolling-channel.js";
 import {
@@ -74,7 +84,7 @@ import {
     type SnifferShow,
 } from "./sniffer-filter.js";
 import { movedWithin, reorderInSlots } from "./reorder-slots.js";
-import { arrivalBloomKey, bandNumber, captureSignature, lastHeardTarget } from "./ir-listen-state.js";
+import { arrivalBloomKey, badgeSolid, bandNumber, captureSignature, lastHeardTarget } from "./ir-listen-state.js";
 import { MIRROR_DEVICE_FP, triggerMatchesSignal } from "./types.js";
 import type {
     AssignResult,
@@ -123,6 +133,10 @@ function relTime(iso: string): string {
         return "";
     }
 }
+
+// MDI path: mdi:access-point. The first screen's receiver.
+const ICON_RECEIVER =
+    "M4.93,4.93C3.12,6.74 2,9.24 2,12C2,14.76 3.12,17.26 4.93,19.07L6.34,17.66C4.89,16.22 4,14.22 4,12C4,9.79 4.89,7.78 6.34,6.34L4.93,4.93M19.07,4.93L17.66,6.34C19.11,7.78 20,9.79 20,12C20,14.22 19.11,16.22 17.66,17.66L19.07,19.07C20.88,17.26 22,14.76 22,12C22,9.24 20.88,6.74 19.07,4.93M7.76,7.76C6.67,8.85 6,10.35 6,12C6,13.65 6.67,15.15 7.76,16.24L9.17,14.83C8.45,14.11 8,13.11 8,12C8,10.89 8.45,9.89 9.17,9.17L7.76,7.76M16.24,7.76L14.83,9.17C15.55,9.89 16,10.89 16,12C16,13.11 15.55,14.11 14.83,14.83L16.24,16.24C17.33,15.15 18,13.65 18,12C18,10.35 17.33,8.85 16.24,7.76M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z";
 
 // Signal-stream (SVG Repo, scaled to a 24x24 box).
 const ICON_SIGNAL =
@@ -248,11 +262,12 @@ export class IrSignalMonitor extends LitElement {
     } | null = null;
     private _linkedPopoverPos = { top: 0, left: 0 };
     @state() private _error: string | null = null;
-    // False when no receiver is configured (no native receiver, no bridge
-    // events this session). Distinguishes "no receiver" from "no signals
-    // yet" in the empty state. Optimistic default so the page does not
-    // flash the no-receiver message before the status query returns.
-    @state() private _hasReceivers = true;
+    /** What the receiver pills show, as the Listen row reports it; null
+     *  until it has. */
+    @state() private _firstPills: FirstPill[] | null = null;
+    /** The receiver rows have been read: set by a read that worked. A
+     *  read that fails leaves it, and the rows held, as they were. */
+    @state() private _listenRowsLoaded = false;
     /** The SHOW chips (RF hear round 1): every remote, infrared only,
      *  radio only, or the hidden ones. Hidden is the one way to see a
      *  hidden remote; the bottom bar's button is gone. IR and RF are
@@ -578,14 +593,13 @@ export class IrSignalMonitor extends LitElement {
         this._loading = true;
         const seq = ++this._loadSeq;
         try {
-            const [unknowns, hairDevs, triggers, status] = await Promise.all([
+            const [unknowns, hairDevs, triggers] = await Promise.all([
                 this.api.getUnknownDevices({
                     include_dismissed: this._show.hidden,
                     source: "sniffed",
                 }),
                 this.api.listDevices(),
                 this.api.listTriggers(),
-                this.api.getSnifferStatus(),
             ]);
             // A later load owns the list: an earlier answer, say from a
             // hidden toggle flipped back, never overwrites it.
@@ -595,7 +609,6 @@ export class IrSignalMonitor extends LitElement {
                 : unknowns.filter((d) => !d.dismissed);
             this._hairDevices = hairDevs;
             this._triggers = triggers;
-            this._hasReceivers = status.has_receivers;
             this._error = null;
             void this._loadListenRows();
             // Best-effort: receiver names for the trigger popover scope labels.
@@ -621,8 +634,10 @@ export class IrSignalMonitor extends LitElement {
         try {
             // Every receiver, always-on infrared ones as status pills.
             this._listenRows = await this.api.captureReceivers(true);
+            this._listenRowsLoaded = true;
         } catch {
-            this._listenRows = [];
+            // Keep the rows held: a read that failed says nothing about
+            // which receivers there are.
         }
     }
 
@@ -1615,6 +1630,103 @@ export class IrSignalMonitor extends LitElement {
         }
     }
 
+    /** The card the Sniffer shows while it has no remote cards, said
+     *  for the receivers this install has (first-screen.ts). Until the
+     *  receiver rows are read, the scanning line. */
+    private _renderFirstScreen() {
+        const pills = this._listenRows.length === 0 ? [] : this._firstPills;
+        if (!this._listenRowsLoaded || pills === null) {
+            return html`<div class="loading">${t("sniffer.scanning")}</div>`;
+        }
+        const screen = firstScreen(pills);
+        const words = (k: { key: string; count?: number }) =>
+            k.count === undefined ? t(k.key) : tp(k.key, k.count);
+        return html`
+            <ha-card class="empty first-screen">
+                <ha-svg-icon class="empty-icon" .path=${ICON_RECEIVER}></ha-svg-icon>
+                <h3>${words(screen.title)}</h3>
+                ${screen.body ? html`<p class="first-body">${words(screen.body)}</p>` : nothing}
+                ${screen.groups.map(
+                    (group) => html`<section class="first-group">
+                        <h4>${t(group.heading)}</h4>
+                        ${group.lists.map((list) => this._renderFirstList(list))}
+                        ${group.hint
+                            ? html`<p class="first-hint">${this._renderFirstLine(group.hint)}</p>`
+                            : nothing}
+                    </section>`,
+                )}
+                ${screen.hint ? html`<p class="first-hint">${this._renderFirstLine(screen.hint)}</p>` : nothing}
+                ${screen.last ? html`<p class="first-last">${this._renderFirstLine(screen.last)}</p>` : nothing}
+                ${screen.link
+                    ? html`<a class="first-link" href=${screen.link.href} target="_blank" rel="noopener"
+                          >${t(screen.link.key)}</a
+                      >`
+                    : nothing}
+            </ha-card>
+        `;
+    }
+
+    /** One labelled list of the first screen: its label, its sentences,
+     *  and its pills on a line of their own. */
+    private _renderFirstList(list: FirstList) {
+        return html`<div class="first-list">
+            <div class="first-label">${t(list.label)}</div>
+            ${list.lines.map((l) => html`<p class="first-line">${this._renderFirstLine(l)}</p>`)}
+            <div class="first-pills">${list.pills.map((pill) => this._renderInlinePill(pill))}</div>
+        </div>`;
+    }
+
+    /** One sentence of the first screen, with the card button's own
+     *  word, bold, where ``{use}`` stands. */
+    private _renderFirstLine(line: FirstLine) {
+        const words = line.count === undefined
+            ? t(line.key, line.params)
+            : tp(line.key, line.count, line.params);
+        return splitTokens(words).map((part) => {
+            if ("text" in part) return part.text;
+            if (part.token === "use") return html`<b>${t("common.use")}</b>`;
+            return nothing;
+        });
+    }
+
+    /** A receiver pill inside the first screen, coloured as the pill
+     *  above. An always-on one is a label; any other is a button that
+     *  presses the pill above. */
+    private _renderInlinePill(pill: InlinePill) {
+        // What the pill above shows beside its name: a radio pill its
+        // frequency (or Sweep), an infrared one its window's length.
+        const extra = pill.badge === "RF"
+            ? pill.sweep
+                ? t("listen.sweep")
+                : pill.mhz
+                  ? t("rfedit.mhz", { mhz: pill.mhz })
+                  : pill.seconds ? lengthLabel(pill.seconds) : null
+            : pill.seconds ? lengthLabel(pill.seconds) : null;
+        const inner = html`<span class="rx-badge ${badgeSolid(pill.look) ? "solid" : "hollow"}"
+                >${pill.badge}</span
+            ><span class="pill-name">${pill.name}</span>${extra
+                ? html`<span class="first-pill-extra">${extra}</span>`
+                : nothing}`;
+        if (pill.always) {
+            return html`<span class="pill first-pill look-${pill.look}" style="--tone:${pillTone(pill.look)}"
+                >${inner}</span
+            >`;
+        }
+        return html`<button
+            class="pill first-pill look-${pill.look}"
+            style="--tone:${pillTone(pill.look)}"
+            ?disabled=${!pill.pressable}
+            @click=${() => this._pressInline(pill.receiver)}
+        >${inner}</button>`;
+    }
+
+    /** An inline pill's click: the pill above does what its own click
+     *  does, and says how it went. */
+    private _pressInline(receiver: string): void {
+        const row = this.renderRoot.querySelector<IrListenRow>("ir-listen-row");
+        row?.press(receiver);
+    }
+
     /** The remotes the lit glyphs show. */
     private _visibleDevices(): UnknownDeviceSummary[] {
         return this._devices.filter((d) => snifferShows(this._show, d));
@@ -1676,6 +1788,7 @@ export class IrSignalMonitor extends LitElement {
                           .api=${this.api}
                           .rows=${this._listenRows}
                           .show=${this._show}
+                          @first-pills=${(e: CustomEvent<FirstPill[]>) => (this._firstPills = e.detail)}
                           @capture-switch-changed=${() => void this._loadListenRows()}
                           @hold-ear-changed=${() => void this._loadListenRows()}
                       ></ir-listen-row>`
@@ -1690,23 +1803,7 @@ export class IrSignalMonitor extends LitElement {
             ${this._loading && this._devices.length === 0
                 ? html`<div class="loading">${t("sniffer.scanning")}</div>`
                 : this._devices.length === 0
-                  ? this._hasReceivers
-                    ? html`
-                        <ha-card class="empty">
-                            <ha-svg-icon class="empty-icon" .path=${ICON_SIGNAL}></ha-svg-icon>
-                            <h3>${t("sniffer.empty_title")}</h3>
-                            <p>${t("sniffer.empty_body")}</p>
-                            <p class="hint">${t("sniffer.empty_hint")}</p>
-                        </ha-card>
-                    `
-                    : html`
-                        <ha-card class="empty">
-                            <ha-svg-icon class="empty-icon" .path=${ICON_SIGNAL}></ha-svg-icon>
-                            <h3>${t("sniffer.norx_title")}</h3>
-                            <p>${t("sniffer.norx_body")}</p>
-                            <p class="hint">${t("sniffer.norx_hint")}</p>
-                        </ha-card>
-                    `
+                  ? this._renderFirstScreen()
                   : this._visibleDevices().length === 0
                     ? html`<div class="filter-empty">${t("sniffer.filter.none")}</div>`
                     : html`
@@ -2703,7 +2800,7 @@ export class IrSignalMonitor extends LitElement {
         `;
     }
 
-    static styles = [actionChipStyles, syncDotsStyles, popoverStyles, trashButtonStyles, editButtonStyles, bloomStyles, headerChipStyles, protoGlyphStyles, bottomToastStyles, filterGlyphStyles, hiddenActivityStyles, css`
+    static styles = [actionChipStyles, syncDotsStyles, listenPillStyles, popoverStyles, trashButtonStyles, editButtonStyles, bloomStyles, headerChipStyles, protoGlyphStyles, bottomToastStyles, filterGlyphStyles, hiddenActivityStyles, css`
         /* Edit + trash sit as one unit, hover boxes butted with zero
            gap -- same pairing ir-command-row.ts's device-detail rows
            use (edit-and-actions bench passes, 2026-08-11), rolled out
@@ -2815,6 +2912,99 @@ export class IrSignalMonitor extends LitElement {
         .hint {
             font-size: 0.85rem;
             font-style: italic;
+        }
+        /* The first screen: a centered card, a group per medium with a
+           modest heading, the receivers named as pills that wrap on a
+           phone. */
+        .first-screen {
+            max-width: 620px;
+            margin: 8px auto 0;
+            padding: 32px 28px 24px;
+            box-sizing: border-box;
+        }
+        .first-screen .empty-icon {
+            margin-bottom: 8px;
+            color: var(--secondary-text-color);
+        }
+        .first-screen h3 {
+            font-size: 1.15rem;
+            font-weight: 500;
+        }
+        .first-body {
+            margin: 6px 0 0;
+            color: var(--primary-text-color);
+            line-height: 1.5;
+        }
+        .first-group,
+        .first-last {
+            max-width: 460px;
+            margin: 20px auto 0;
+            text-align: left;
+            color: var(--primary-text-color);
+        }
+        .first-group h4 {
+            margin: 0 0 -4px;
+            font-size: 1rem;
+            font-weight: 500;
+        }
+        .first-list {
+            margin: 14px 0 0;
+        }
+        .first-label {
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: var(--secondary-text-color);
+        }
+        .first-line {
+            margin: 2px 0 0;
+            line-height: 1.5;
+        }
+        .first-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 6px;
+        }
+        .first-group .first-hint {
+            margin-top: 8px;
+            text-align: left;
+        }
+        .first-last {
+            line-height: 1.6;
+            padding-top: 14px;
+            border-top: 1px solid var(--divider-color);
+        }
+        .first-hint {
+            margin: 12px 0 0;
+            font-size: 0.85rem;
+            line-height: 1.55;
+            color: var(--secondary-text-color);
+        }
+        .first-link {
+            display: inline-block;
+            margin-top: 14px;
+            font-size: 0.85rem;
+            color: var(--primary-color);
+            text-decoration: none;
+        }
+        .first-link:hover {
+            text-decoration: underline;
+        }
+        .first-pill {
+            vertical-align: middle;
+            margin: 0;
+            font-family: inherit;
+            line-height: normal;
+        }
+        button.first-pill:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+        .first-pill-extra {
+            color: var(--secondary-text-color);
+            white-space: nowrap;
         }
 
         .device-list {

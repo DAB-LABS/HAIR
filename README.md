@@ -103,6 +103,14 @@ To capture a remote:
 4. Click **Test** on a signal to fire it through an emitter and confirm it works.
 5. Click a signal to assign it to a device, or **USE** the whole remote to make a new Device or Remote.
 
+To capture a radio remote:
+
+1. Click the receiver's pill at the top of the Sniffer to listen.
+2. Press a button on the remote while it listens.
+3. Click **USE** on the remote's card.
+
+A receiver that tunes hears one frequency at a time: the one on its pill.
+
 When you assign a signal, pick a name from the device-type template list (Power On, Volume Up, Mode: Cool) or type your own, and set a Send Times count if the device needs a command repeated to register; you can change this later in the editor. For an AC device, naming commands "Temp 22" or "Temp 24" wires them straight into the climate card's thermostat control, stepped to whatever temperatures you name. Assigning copies the signal into the device rather than removing it from the Sniffer, so you can assign the same signal to several devices or commands; an assigned row keeps flashing when you press its button, so you can tell the remote is still alive. Drag the grip handle on a remote, or on a signal row, to reorder them; the order sticks.
 
 A remote that leaks in from outside (a neighbor's clicker, for example) can be hidden with the eye at the bottom-right corner of its row. Bring it back by turning on the hidden glyph at the right of the receiver row. A hidden remote wears a small "hidden" badge, and the open eye restores it. The hidden glyph glows each time a hidden remote is heard. The X at the top-right corner of a row deletes the remote, and the trash can on a signal row deletes that one signal; both controls stay faint until you hover the row. Anything a receiver hears again comes right back after a delete, so hiding is the tool for keeping a remote out of the way for good. A remote already used to make a Device or Remote shows a count dot on **USE**; click it to jump to what you made, or use it again for a second room.
