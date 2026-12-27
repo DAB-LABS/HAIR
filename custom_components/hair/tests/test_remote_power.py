@@ -28,7 +28,12 @@ from homeassistant.core import State
 from custom_components.hair import models, remote_state
 from custom_components.hair import power_monitor as pm
 from custom_components.hair.const import DOMAIN, DeviceType
-from custom_components.hair.models import EntityConfig, IRDevice, TriggerRemote
+from custom_components.hair.models import (
+    ON_OFF_DOMAINS,
+    EntityConfig,
+    IRDevice,
+    TriggerRemote,
+)
 from custom_components.hair.power_monitor import (
     SIGNAL_POWER_VERDICT,
     PowerMonitor,
@@ -549,6 +554,17 @@ class TestTheDoor:
         assert remote.power_settle_s == 300
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("domain", ON_OFF_DOMAINS)
+    async def test_every_on_off_domain_is_accepted(self, fake_hass, domain):
+        remote = _remote()
+        conn, _store, _monitor = await _set(
+            fake_hass, remote, power_sensor_entity_id=f"{domain}.tv",
+        )
+        conn.send_result.assert_called_once()
+        assert remote.power_sensor_entity_id == f"{domain}.tv"
+        assert remote.power_off_below_w is None and remote.power_on_above_w is None
+
+    @pytest.mark.asyncio
     async def test_clearing_the_source_clears_all_four(self, fake_hass):
         remote = _remote(power_settle_s=40.0)
         conn, _store, _monitor = await _set(
@@ -566,7 +582,7 @@ class TestTheDoor:
     @pytest.mark.parametrize(
         ("fields", "message"),
         [
-            ({"power_sensor_entity_id": "light.tv"}, "sensor entity or an on/off"),
+            ({"power_sensor_entity_id": "climate.tv"}, "sensor entity or an on/off"),
             ({"power_off_below_w": 20, "power_on_above_w": 5}, "at or above"),
             ({"power_settle_s": 500}, "from 0 to 120 seconds"),
         ],

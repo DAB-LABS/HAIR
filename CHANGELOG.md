@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Device's power state can now come from a media player, remote, light, fan or humidifier as well as a binary sensor, switch, helper or device tracker. A media player counts as on when it is on, idle, playing, paused or buffering, and off when it is off or in standby. Unavailable or unknown keeps the current state. Typed Remotes take the same sources. Requested by @philkernick (#412).
+
 ### Changed
 
 - The Closet shows a short animation while it loads, in place of the plain "Loading..." line. A load that finishes quickly skips it, and it holds still if your device is set to reduce motion.

@@ -438,11 +438,15 @@ filters narrow the Mirror to what you are chasing.
 
 **Power sensor.** Any Device that plausibly draws current can be pointed at a
 sensor that knows whether it is on: a power reading, such as a smart plug's
-wattage, or an on/off entity (a binary sensor, switch, input boolean or device
-tracker, such as a TV's network tracker). For a power reading, set two
+wattage, or an on/off entity (a binary sensor, switch, input boolean, device
+tracker, media player, remote, light, fan or humidifier, such as a TV's network
+tracker or the media player its own integration adds). For a power reading, set two
 thresholds and the Device counts as off at or below the lower one and on at or
 above the higher one; an on/off entity counts as on when it is on or home and
-off when it is off or not_home. A reading that says on or off overrides what
+off when it is off or not_home, and a media player also counts as on when it is
+idle, playing, paused or buffering and off in standby. Any other state,
+unavailable and unknown included, keeps the current state, so a source that
+drops off the network never turns the Device off or on. A reading that says on or off overrides what
 HAIR assumed from the last command sent, so a device switched off with its
 original remote stops claiming to be on. After each HAIR send the sensor waits out a settle time
 (20 seconds by default, 180 for a new on/off entity, 0 for none) before it can

@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensor",
     "devsettings.sensor_none": "Nenhum",
     "devsettings.onoff_group_label": "Liga/desliga",
-    "devsettings.onoff_group_hint": "Sensores binários, interruptores, auxiliares de alternância e rastreadores de dispositivos",
+    "devsettings.onoff_group_hint": "Sensores binários, interruptores, auxiliares, rastreadores, reprodutores de mídia, controles, luzes, ventiladores e umidificadores",
     "devsettings.power_group_label": "Sensores de potência",
     "devsettings.source_search": "Pesquisar sensores...",
     "devsettings.source_no_match": "Nenhum resultado.",

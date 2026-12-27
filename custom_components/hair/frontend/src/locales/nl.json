@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensor",
     "devsettings.sensor_none": "Geen",
     "devsettings.onoff_group_label": "Aan/uit",
-    "devsettings.onoff_group_hint": "Binaire sensoren, schakelaars, schakel-helpers en apparaattrackers",
+    "devsettings.onoff_group_hint": "Binaire sensoren, schakelaars, helpers, trackers, mediaspelers, afstandsbedieningen, lampen, ventilatoren en luchtbevochtigers",
     "devsettings.power_group_label": "Vermogenssensoren",
     "devsettings.source_search": "Sensoren zoeken...",
     "devsettings.source_no_match": "Niets gevonden.",

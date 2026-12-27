@@ -3,7 +3,7 @@
  *
  * A source is either a power sensor in watts, classified against two
  * thresholds, or an on/off entity read by its state (models.py
- * ON_OFF_DOMAINS: on and home are on, off and not_home are off). This
+ * ON_OFF_DOMAINS; power_monitor.py says which states are on and off). This
  * module decides which entities the picker offers, in which group, what
  * a search leaves, how the closed field and its floating list respond
  * to clicks and keys, where the list goes, how long the settle time may
@@ -17,6 +17,11 @@ export const ON_OFF_DOMAINS: readonly string[] = [
     "switch",
     "input_boolean",
     "device_tracker",
+    "media_player",
+    "remote",
+    "light",
+    "fan",
+    "humidifier",
 ];
 
 /** Mirror models.py MAX_POWER_SETTLE_S and MAX_ON_OFF_SETTLE_S; a test
@@ -114,7 +119,7 @@ function looksLikePower(entityId: string, st: SourceStateShape): boolean {
  *
  * Power sensors are the `sensor.` entities that look like power
  * (device_class power, or a W/kW unit). On/off entities are every entity
- * in the four domains, except HAIR's own (registry platform "hair"):
+ * in ON_OFF_DOMAINS, except HAIR's own (registry platform "hair"):
  * their state is what HAIR assumed, so as a source they would only
  * confirm themselves. The saved source always stays selectable, in the
  * group its domain belongs to, so reopening the dialog never drops it.

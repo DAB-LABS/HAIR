@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "传感器",
     "devsettings.sensor_none": "无",
     "devsettings.onoff_group_label": "开关",
-    "devsettings.onoff_group_hint": "二元传感器、开关、切换辅助元素和设备追踪器",
+    "devsettings.onoff_group_hint": "二元传感器、开关、辅助元素、追踪器、媒体播放器、遥控器、灯、风扇和加湿器",
     "devsettings.power_group_label": "功率传感器",
     "devsettings.source_search": "搜索传感器...",
     "devsettings.source_no_match": "没有匹配项。",
