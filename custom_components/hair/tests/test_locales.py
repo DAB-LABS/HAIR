@@ -389,6 +389,14 @@ class TestBackendTranslationParity:
         assert not extra, f"{path.name} extra: {extra[:8]}"
 
 
+def test_strings_json_equals_the_english_translation():
+    """Home Assistant shows ``translations/en.json``; ``strings.json`` is
+    the same text under the name its tools read. A key goes in both."""
+    assert _load(COMPONENT_DIR / "strings.json") == _load(
+        TRANSLATIONS_DIR / "en.json"
+    )
+
+
 class TestTheKindVocabulary:
     """One list, one dropdown (ruled 2026-09-16). KIND_LIST is the
     vocabulary and the panel renders it through ``t(label_key)``, so a
