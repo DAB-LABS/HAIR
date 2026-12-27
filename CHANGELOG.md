@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-27 -- Power Fade
+
 ### Added
 
 - A Device's power state can now come from a media player, remote, light, fan or humidifier as well as a binary sensor, switch, helper or device tracker. A media player counts as on when it is on, idle, playing, paused or buffering, and off when it is off or in standby. Unavailable or unknown keeps the current state. Typed Remotes take the same sources. Requested by @philkernick (#412).
@@ -23,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When none of a Device's emitters can send a command, the message says that all its emitters are unavailable. It used to show "'SignalMonitor' object has no attribute 'cancel_power_retry'". Reported by @philkernick (#410).
 - An install with only radio receivers no longer says no infrared receiver is set up.
 - The setup dialog lists radio transmitters among the emitters it found.
-- A radio remote whose code changes on every press gets the "Changing codes detected." line on its Sniffer card also when HAIR can't read its format: five different codes in a row mark the card, which then keeps the last eight codes and never sends them. Recognize Remote is not offered on such a card. A button on the same card that HAIR can read, or has heard on two presses, stays and can still be sent. If the line appears on an ordinary remote after you press several of its buttons once each, press one of them twice, a few seconds apart, and the line goes.
+- A radio remote whose code changes on every press gets the "Changing codes detected." line on its Sniffer card also when HAIR can't read its format: five different codes in a row mark the card, which then keeps the last eight codes and never sends them. Recognize Remote is not offered on such a card. A button on the same card that HAIR can read, or has heard on two presses, stays and can still be sent. If the line appears on an ordinary remote after you press several of its buttons once each, press one of them twice, a few seconds apart, and the line goes. Reported by @snattanzi (#401).
 
 ## [1.8.0] - 2026-12-19 -- Clock-In
 
