@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Capteur",
     "devsettings.sensor_none": "Aucun",
     "devsettings.onoff_group_label": "Marche/arrêt",
-    "devsettings.onoff_group_hint": "Capteurs binaires, interrupteurs, assistants interrupteur et suivis d'appareils",
+    "devsettings.onoff_group_hint": "Capteurs binaires, interrupteurs, assistants, suivis d'appareils, lecteurs multimédias, télécommandes, lumières, ventilateurs et humidificateurs",
     "devsettings.power_group_label": "Capteurs de puissance",
     "devsettings.source_search": "Rechercher des capteurs...",
     "devsettings.source_no_match": "Aucun résultat.",

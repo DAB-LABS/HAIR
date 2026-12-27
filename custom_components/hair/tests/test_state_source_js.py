@@ -53,8 +53,8 @@ const states = {
     "switch.amp_plug": st("Amp plug"),
     "input_boolean.tv_on": st("A TV helper", {}, "off"),
     "device_tracker.living_room_tv": st("Living room TV", {}, "home"),
-    "light.tv_backlight": st("Backlight"),
-    "media_player.tv": st("Media TV"),
+    "climate.den": st("Den TV room"),
+    "cover.blind": st("TV blind"),
     "switch.hair_bench_fan": st("Bench fan"),
     "binary_sensor.no_name": { state: "off", attributes: {} },
 };
@@ -81,11 +81,27 @@ const groups = {
         stateSourceCandidates(states, entities, "switch.hair_bench_fan"),
     ),
     empty: ids(stateSourceCandidates({}, {}, null)),
+    more_kinds: ids(stateSourceCandidates({
+        "media_player.projector": st("Projector", {}, "playing"),
+        "remote.apple_tv": st("Apple TV"),
+        "light.lamp": st("Lamp"),
+        "fan.bedroom": st("Bedroom fan"),
+        "humidifier.bedroom": st("Bedroom humidifier"),
+        "media_player.hair_tv": st("HAIR TV"),
+        "light.hair_lamp": st("HAIR lamp"),
+        "fan.hair_fan": st("HAIR fan"),
+    }, {
+        "media_player.projector": { platform: "lg_projector" },
+        "media_player.hair_tv": { platform: "hair" },
+        "light.hair_lamp": { platform: "hair" },
+        "fan.hair_fan": { platform: "hair" },
+    }, null)),
 };
 const kinds = {};
 for (const id of [
     "binary_sensor.x", "switch.x", "input_boolean.x", "device_tracker.x",
-    "sensor.x", "light.x", "media_player.x", "remote.x", "switch", ".x", "",
+    "media_player.x", "remote.x", "light.x", "fan.x", "humidifier.x",
+    "sensor.x", "climate.x", "switch", ".x", "",
 ]) {
     kinds[id] = isOnOffEntity(id);
 }
@@ -235,9 +251,15 @@ class TestThePicker:
             run["groups"]["plain"]["power"] + run["groups"]["plain"]["onOff"]
         )
         assert "switch.hair_bench_fan" not in everything
-        assert "light.tv_backlight" not in everything
-        assert "media_player.tv" not in everything
+        assert "climate.den" not in everything
+        assert "cover.blind" not in everything
         assert "sensor.outdoor_temp" not in everything
+
+    def test_the_other_kinds_are_offered_and_hairs_own_are_not(self, run):
+        assert run["groups"]["more_kinds"] == {"power": [], "onOff": [
+            "remote.apple_tv", "fan.bedroom", "humidifier.bedroom",
+            "light.lamp", "media_player.projector",
+        ]}
 
     def test_a_saved_source_that_is_gone_stays_in_its_group(self, run):
         on_off_gone = run["groups"]["saved_on_off_gone"]
@@ -264,8 +286,9 @@ class TestThePicker:
         assert run["kinds"] == {
             "binary_sensor.x": True, "switch.x": True,
             "input_boolean.x": True, "device_tracker.x": True,
-            "sensor.x": False, "light.x": False, "media_player.x": False,
-            "remote.x": False, "switch": False, ".x": False, "": False,
+            "media_player.x": True, "remote.x": True, "light.x": True,
+            "fan.x": True, "humidifier.x": True,
+            "sensor.x": False, "climate.x": False, "switch": False, ".x": False, "": False,
             "null": False,
         }
 

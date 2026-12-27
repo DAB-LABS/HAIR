@@ -1,15 +1,15 @@
 """A Device's state read from an on/off entity (GH #232).
 
-A Device's state source can be a power sensor in watts or an on/off
-entity: a binary sensor, switch, input boolean or device tracker. The
-on/off kind is read by its state alone (``on`` and ``home`` are on,
-``off`` and ``not_home`` are off, anything else holds) and everything
-after the verdict is shared with the watts kind: the settle window and
-the seed at subscribe. Three things differ: the settle time's ceiling
-(600 s for an on/off source, 120 s for watts), its default (180 s and
-20 s), and the handback at the end of the window, where an on/off
-source's state wins whenever it was reported, since it may never report
-again (``test_onoff_source_wins.py``).
+A Device's state source can be a power sensor in watts or an on/off entity
+(``ON_OFF_DOMAINS``: a binary sensor, switch, media player and so on). The
+on/off kind is read by its state alone, by its own domain's words (``on``
+and ``home`` are on for a device tracker, ``playing`` is on for a media
+player; anything not listed holds), and everything after the verdict is
+shared with the watts kind: the settle window and the seed at subscribe.
+Three things differ: the settle time's ceiling (600 s for an on/off source,
+120 s for watts), its default (180 s and 20 s), and the handback at the end
+of the window, where an on/off source's state wins whenever it was reported,
+since it may never report again (``test_onoff_source_wins.py``).
 """
 from __future__ import annotations
 
@@ -19,16 +19,19 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.components.media_player import MediaPlayerState
 from homeassistant.core import State
 
 from custom_components.hair import power_monitor as pm
-from custom_components.hair.const import DOMAIN
+from custom_components.hair.const import DOMAIN, DeviceType
+from custom_components.hair.media_player import HAIRMediaPlayerEntity
 from custom_components.hair.models import (
     DEFAULT_ON_OFF_SETTLE_S,
     MAX_ON_OFF_SETTLE_S,
     MAX_POWER_SETTLE_S,
     ON_OFF_DOMAINS,
     IRDevice,
+    default_power_settle_s,
     is_on_off_entity,
     max_power_settle_s,
 )
@@ -38,6 +41,7 @@ from custom_components.hair.tests.test_power_settle_window import (
     _device,
     _Rig,
 )
+from custom_components.hair.tests.test_power_verdict_corrections import _wired_entity
 from custom_components.hair.tests.test_websocket_api import (
     _make_connection,
     _wire_hass,
@@ -50,7 +54,16 @@ SOURCES = {
     "switch": "switch.tv_plug",
     "input_boolean": "input_boolean.tv_on",
     "device_tracker": TRACKER,
+    "media_player": "media_player.projector",
+    "remote": "remote.apple_tv",
+    "light": "light.tv_backlight",
+    "fan": "fan.bedroom",
+    "humidifier": "humidifier.bedroom",
 }
+HAIR_REFUSED = [
+    "switch.hair_bench_fan", "media_player.hair_tv", "light.hair_lamp",
+    "fan.hair_fan",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -69,14 +82,43 @@ READINGS = {
     "idle": None,
     "": None,
 }
+FIRST_FOUR = ("binary_sensor", "switch", "input_boolean", "device_tracker")
+PLAIN = ("remote", "light", "fan", "humidifier")
+PLAIN_READINGS = {"on": "on", "off": "off"}
+PLAYER_READINGS = {
+    "on": "on", "idle": "on", "playing": "on", "paused": "on",
+    "buffering": "on", "off": "off", "standby": "off",
+}
+# Every word any domain knows, and some none does: each domain is asked all
+# of them, so a word that leaks from one domain to another fails.
+EVERY_WORD = sorted(
+    {*READINGS, *PLAYER_READINGS, "opening", "ON", "heat", "50"}
+)
 
 
 class TestVerdict:
-    @pytest.mark.parametrize("domain", ON_OFF_DOMAINS)
+    @pytest.mark.parametrize("domain", FIRST_FOUR)
     @pytest.mark.parametrize("reading,verdict", sorted(READINGS.items()))
-    def test_every_domain_and_state(self, domain, reading, verdict):
+    def test_the_first_four_domains(self, domain, reading, verdict):
         state = State(f"{domain}.source", reading)
         assert classify_power_reading(state, None, None) == verdict
+
+    @pytest.mark.parametrize("domain", FIRST_FOUR)
+    def test_a_players_words_hold_for_the_first_four(self, domain):
+        for reading in ("playing", "paused", "buffering", "standby"):
+            state = State(f"{domain}.source", reading)
+            assert classify_power_reading(state, None, None) is None
+
+    @pytest.mark.parametrize("domain", [*PLAIN, "media_player"])
+    @pytest.mark.parametrize("reading", EVERY_WORD)
+    def test_the_other_domains(self, domain, reading):
+        words = PLAYER_READINGS if domain == "media_player" else PLAIN_READINGS
+        state = State(f"{domain}.source", reading)
+        assert classify_power_reading(state, None, None) == words.get(reading)
+
+    def test_every_domain_has_its_states(self):
+        assert set(pm._ON_OFF_STATES) == set(ON_OFF_DOMAINS)
+        assert {*FIRST_FOUR, *PLAIN, "media_player"} == set(ON_OFF_DOMAINS)
 
     @pytest.mark.parametrize("domain", ON_OFF_DOMAINS)
     def test_thresholds_are_ignored(self, domain):
@@ -94,20 +136,18 @@ class TestVerdict:
         assert classify_power_reading(None, None, None) is None
 
     @pytest.mark.parametrize("entity_id", [
-        "light.tv_backlight", "media_player.tv", "sensor.tv_power",
+        "climate.den", "cover.blind", "sensor.tv_power",
         "binary_sensors.typo", "switch", "",
     ])
     def test_other_domains_are_not_on_off(self, entity_id):
         assert not is_on_off_entity(entity_id)
 
     def test_other_domains_take_the_watts_path(self):
-        # "on" from a light is not a number, so the watts path holds.
-        assert classify_power_reading(State("light.x", "on"), 2.0, 10.0) is None
+        # "on" from a siren is not a number, so the watts path holds.
+        assert classify_power_reading(State("siren.x", "on"), 2.0, 10.0) is None
 
-    def test_the_four_domains(self):
-        assert set(ON_OFF_DOMAINS) == {
-            "binary_sensor", "switch", "input_boolean", "device_tracker",
-        }
+    def test_the_domains(self):
+        assert set(ON_OFF_DOMAINS) == set(SOURCES)
         for domain, entity_id in SOURCES.items():
             assert is_on_off_entity(entity_id), domain
 
@@ -233,6 +273,86 @@ class TestTrackerThroughTheWindow:
 
 
 # ---------------------------------------------------------------------------
+# A media player as the source of a HAIR media player
+# ---------------------------------------------------------------------------
+
+
+class TestAPlayerFollowsAPlayer:
+    PLAYER = SOURCES["media_player"]
+
+    @pytest.fixture
+    async def tv(self):
+        """A HAIR media player and the monitor that corrects it: every
+        verdict the monitor sends reaches the entity."""
+        device = _device(
+            id="tv-1", name="TV", device_type=DeviceType.MEDIA_PLAYER,
+            power_sensor_entity_id=self.PLAYER,
+            power_off_below_w=None, power_on_above_w=None,
+        )
+        entity, on_verdict, _manager = await _wired_entity(
+            HAIRMediaPlayerEntity, "custom_components.hair.media_player", device,
+        )
+        with patch.object(pm, "_utcnow", return_value=SENT_WALL):
+            rig = _Rig(device)
+            rig.start()
+
+            def report(state, seconds=0):
+                reading = State(
+                    self.PLAYER, state,
+                    last_reported=SENT_WALL + timedelta(seconds=seconds),
+                )
+                rig.readings[self.PLAYER] = reading
+                event = MagicMock()
+                event.data = {"new_state": reading}
+                rig.state_callbacks[self.PLAYER](event)
+                return deliver()
+
+            def deliver():
+                verdicts = rig.take()
+                for device_id, verdict in verdicts:
+                    on_verdict(device_id, verdict)
+                return [verdict for _, verdict in verdicts]
+
+            yield MagicMock(
+                rig=rig, entity=entity, report=report, deliver=deliver,
+            )
+            rig.close()
+
+    async def test_playing_unavailable_then_off(self, tv):
+        assert tv.report("playing") == ["on"]
+        assert tv.entity.state == MediaPlayerState.ON
+        assert tv.report("unavailable") == []
+        assert tv.report("unknown") == []
+        assert tv.entity.state == MediaPlayerState.ON
+        assert tv.report("off") == ["off"]
+        assert tv.entity.state == MediaPlayerState.OFF
+        # Gone again while off: still off, never back on.
+        assert tv.report("unavailable") == []
+        assert tv.entity.state == MediaPlayerState.OFF
+
+    async def test_standby_is_off(self, tv):
+        tv.report("paused")
+        assert tv.report("standby") == ["off"]
+        assert tv.entity.state == MediaPlayerState.OFF
+
+    async def test_a_send_waits_the_on_off_default(self, tv):
+        tv.report("playing")
+        tv.rig.send(device_id="tv-1")
+        tv.rig.loop.advance(DEFAULT_ON_OFF_SETTLE_S - 1)
+        assert tv.report("off") == []
+        tv.rig.loop.advance(1)
+        assert tv.deliver() == ["off"]
+
+    async def test_unavailable_when_the_window_ends_changes_nothing(self, tv):
+        tv.report("playing")
+        tv.rig.send(device_id="tv-1")
+        assert tv.report("unavailable") == []
+        tv.rig.loop.advance(DEFAULT_ON_OFF_SETTLE_S)
+        assert tv.deliver() == []
+        assert tv.entity.state == MediaPlayerState.ON
+
+
+# ---------------------------------------------------------------------------
 # The websocket door
 # ---------------------------------------------------------------------------
 
@@ -269,7 +389,7 @@ class TestWebsocket:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("entity_id", [
-        "light.tv_backlight", "media_player.tv", "remote.tv", "tv",
+        "climate.den", "cover.blind", "vacuum.hall", "tv",
     ])
     async def test_anything_else_is_refused(
         self, fake_hass, mock_device, entity_id
@@ -283,7 +403,10 @@ class TestWebsocket:
         assert mock_device.power_sensor_entity_id is None
 
     @pytest.mark.asyncio
-    async def test_a_hair_entity_is_refused(self, fake_hass, mock_device):
+    @pytest.mark.parametrize("entity_id", HAIR_REFUSED)
+    async def test_a_hair_entity_is_refused(
+        self, fake_hass, mock_device, entity_id
+    ):
         registry = MagicMock()
         registry.async_get.return_value = MagicMock(platform=DOMAIN)
         with patch(
@@ -292,7 +415,7 @@ class TestWebsocket:
         ):
             conn, manager = await _update(
                 fake_hass, mock_device,
-                power_sensor_entity_id="switch.hair_bench_fan",
+                power_sensor_entity_id=entity_id,
             )
         conn.send_error.assert_called_once()
         assert "HAIR entity" in conn.send_error.call_args[0][2]
@@ -342,7 +465,8 @@ class TestSettleCap:
         assert (MAX_POWER_SETTLE_S, MAX_ON_OFF_SETTLE_S) == (120.0, 600.0)
         for entity_id in SOURCES.values():
             assert max_power_settle_s(entity_id) == 600.0
-        for entity_id in ("sensor.tv_power", None, "", "light.x"):
+            assert default_power_settle_s(entity_id) == DEFAULT_ON_OFF_SETTLE_S
+        for entity_id in ("sensor.tv_power", None, "", "climate.x"):
             assert max_power_settle_s(entity_id) == 120.0
 
     @pytest.mark.parametrize("entity_id", sorted(SOURCES.values()))

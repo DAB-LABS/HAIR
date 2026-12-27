@@ -8,8 +8,8 @@ instead of lying until the next HAIR send.
 
 Owns one ``async_track_state_change_event`` subscription per device that
 has ``power_sensor_entity_id`` configured. The source is either a power
-sensor in watts or an on/off entity (models.py ``ON_OFF_DOMAINS``: a binary sensor,
-switch, input boolean or device tracker). On each reading it classifies
+sensor in watts or an on/off entity (models.py ``ON_OFF_DOMAINS``: a binary
+sensor, switch, media player and so on). On each reading it classifies
 the value, against the device's two thresholds for watts or by the state
 itself for an on/off entity, and dispatches a verdict
 that platform entities apply to their assumed state. A verdict is EVERY
@@ -133,16 +133,32 @@ SIGNAL_POWER_VERDICT = f"{DOMAIN}_power_verdict"
 
 PowerVerdict = Literal["on", "off"]
 
-# An on/off entity's state is the verdict (``ON_OFF_DOMAINS`` in
-# models.py): ``on`` and ``home`` mean on, ``off`` and ``not_home`` mean
-# off. Anything else holds, which covers unavailable, unknown, and a GPS
-# tracker's zone names ("Work"), none of which says whether the device
-# is on. Thresholds do not apply to them.
-_ON_OFF_STATES: dict[str, PowerVerdict] = {
-    "on": "on",
-    "home": "on",
-    "off": "off",
-    "not_home": "off",
+# An on/off entity's state is the verdict, by its own domain's words: one
+# row for each of ``ON_OFF_DOMAINS`` (models.py), so a word means
+# something only where it is listed. Anything else holds, which covers
+# unavailable, unknown, and a GPS tracker's zone names ("Work"), none of
+# which says whether the device is on. Thresholds do not apply to them.
+_ON_OFF: dict[str, PowerVerdict] = {"on": "on", "off": "off"}
+_ON_OFF_OR_HOME: dict[str, PowerVerdict] = {
+    **_ON_OFF, "home": "on", "not_home": "off",
+}
+_ON_OFF_STATES: dict[str, dict[str, PowerVerdict]] = {
+    "binary_sensor": _ON_OFF_OR_HOME,
+    "switch": _ON_OFF_OR_HOME,
+    "input_boolean": _ON_OFF_OR_HOME,
+    "device_tracker": _ON_OFF_OR_HOME,
+    "media_player": {
+        **_ON_OFF,
+        "idle": "on",
+        "playing": "on",
+        "paused": "on",
+        "buffering": "on",
+        "standby": "off",
+    },
+    "remote": _ON_OFF,
+    "light": _ON_OFF,
+    "fan": _ON_OFF,
+    "humidifier": _ON_OFF,
 }
 
 
@@ -165,7 +181,8 @@ def classify_power_reading(
     only ever compare in watts.
     """
     if state is not None and is_on_off_entity(state.entity_id):
-        return _ON_OFF_STATES.get(state.state)
+        domain = state.entity_id.split(".", 1)[0]
+        return _ON_OFF_STATES[domain].get(state.state)
     if off_below_w is None or on_above_w is None:
         return None
     if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):

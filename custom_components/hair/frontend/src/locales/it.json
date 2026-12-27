@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensore",
     "devsettings.sensor_none": "Nessuno",
     "devsettings.onoff_group_label": "Acceso/spento",
-    "devsettings.onoff_group_hint": "Sensori binari, interruttori, aiutanti interruttore e tracker dei dispositivi",
+    "devsettings.onoff_group_hint": "Sensori binari, interruttori, aiutanti, tracker, lettori multimediali, telecomandi, luci, ventilatori e umidificatori",
     "devsettings.power_group_label": "Sensori di potenza",
     "devsettings.source_search": "Cerca sensori...",
     "devsettings.source_no_match": "Nessun risultato.",

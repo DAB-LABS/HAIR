@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensor",
     "devsettings.sensor_none": "Keiner",
     "devsettings.onoff_group_label": "Ein/Aus",
-    "devsettings.onoff_group_hint": "Binärsensoren, Schalter, Umschalter-Helfer und Geräte-Tracker",
+    "devsettings.onoff_group_hint": "Binärsensoren, Schalter, Helfer, Tracker, Medienplayer, Fernbedienungen, Lichter, Ventilatoren und Luftbefeuchter",
     "devsettings.power_group_label": "Leistungssensoren",
     "devsettings.source_search": "Sensoren suchen...",
     "devsettings.source_no_match": "Keine Treffer.",

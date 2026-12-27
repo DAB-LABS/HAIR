@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "センサー",
     "devsettings.sensor_none": "なし",
     "devsettings.onoff_group_label": "オン/オフ",
-    "devsettings.onoff_group_hint": "バイナリセンサー、スイッチ、切り替えヘルパー、デバイストラッカー",
+    "devsettings.onoff_group_hint": "バイナリセンサー、スイッチ、ヘルパー、トラッカー、メディアプレーヤー、リモコン、照明、扇風機、加湿器",
     "devsettings.power_group_label": "電力センサー",
     "devsettings.source_search": "センサーを検索...",
     "devsettings.source_no_match": "一致するものはありません。",

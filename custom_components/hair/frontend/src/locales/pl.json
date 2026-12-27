@@ -1355,7 +1355,7 @@
     "devsettings.sensor_label": "Czujnik",
     "devsettings.sensor_none": "Brak",
     "devsettings.onoff_group_label": "Wł./wył.",
-    "devsettings.onoff_group_hint": "Czujniki binarne, przełączniki, pomocniki przełącznika i lokalizatory urządzeń",
+    "devsettings.onoff_group_hint": "Czujniki binarne, przełączniki, pomocniki, lokalizatory, odtwarzacze multimedialne, piloty, światła, wentylatory i nawilżacze",
     "devsettings.power_group_label": "Czujniki mocy",
     "devsettings.source_search": "Szukaj czujników...",
     "devsettings.source_no_match": "Brak wyników.",

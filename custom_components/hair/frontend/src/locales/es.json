@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensor",
     "devsettings.sensor_none": "Ninguno",
     "devsettings.onoff_group_label": "Encendido/apagado",
-    "devsettings.onoff_group_hint": "Sensores binarios, interruptores, ayudantes de interruptor y rastreadores de dispositivos",
+    "devsettings.onoff_group_hint": "Sensores binarios, interruptores, ayudantes, rastreadores, reproductores multimedia, mandos, luces, ventiladores y humidificadores",
     "devsettings.power_group_label": "Sensores de potencia",
     "devsettings.source_search": "Buscar sensores...",
     "devsettings.source_no_match": "No hay coincidencias.",

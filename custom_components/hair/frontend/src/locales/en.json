@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "Sensor",
     "devsettings.sensor_none": "None",
     "devsettings.onoff_group_label": "On/off",
-    "devsettings.onoff_group_hint": "Binary sensors, switches, toggle helpers and device trackers",
+    "devsettings.onoff_group_hint": "Binary sensors, switches, helpers, trackers, media players, remotes, lights, fans and humidifiers",
     "devsettings.power_group_label": "Power sensors",
     "devsettings.source_search": "Search sensors...",
     "devsettings.source_no_match": "Nothing matches.",

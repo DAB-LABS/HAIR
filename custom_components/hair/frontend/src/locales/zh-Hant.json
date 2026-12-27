@@ -1247,7 +1247,7 @@
     "devsettings.sensor_label": "感測器",
     "devsettings.sensor_none": "無",
     "devsettings.onoff_group_label": "開／關",
-    "devsettings.onoff_group_hint": "二元感測器、開關、切換輔助元件與裝置追蹤器",
+    "devsettings.onoff_group_hint": "二元感測器、開關、輔助元件、追蹤器、媒體播放器、遙控器、燈具、風扇與加濕器",
     "devsettings.power_group_label": "功率感測器",
     "devsettings.source_search": "搜尋感測器...",
     "devsettings.source_no_match": "沒有符合的項目。",

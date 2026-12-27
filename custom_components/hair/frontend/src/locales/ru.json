@@ -1356,7 +1356,7 @@
     "devsettings.sensor_label": "Датчик",
     "devsettings.sensor_none": "Нет",
     "devsettings.onoff_group_label": "Вкл./выкл.",
-    "devsettings.onoff_group_hint": "Бинарные датчики, выключатели, вспомогательные переключатели и трекеры устройств",
+    "devsettings.onoff_group_hint": "Бинарные датчики, выключатели, помощники, трекеры, медиаплееры, пульты, освещение, вентиляторы и увлажнители",
     "devsettings.power_group_label": "Датчики мощности",
     "devsettings.source_search": "Поиск датчиков...",
     "devsettings.source_no_match": "Ничего не найдено.",
