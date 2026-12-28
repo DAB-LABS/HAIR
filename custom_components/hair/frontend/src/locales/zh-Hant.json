@@ -250,7 +250,7 @@
     "editor.converted_from_globalcache": "由 Global Cache sendir 指令碼轉換而來；載波取自指令碼本身。",
     "editor.converted_from_tasmota": "由 Tasmota 指令碼轉換而來；載波取自指令碼本身或其協定。",
     "editor.converted_from_tasmota_raw": "由 Tasmota 原始指令碼轉換而來；假設為 38 kHz（此指令碼不紀錄載波）。",
-    "editor.converted_from_timings": "由原始時序轉換而來；假設為 38 kHz（時序不紀錄載波）。",
+    "editor.converted_from_timings": "由 raw timings 轉換而來；假設為 38 kHz（timings 不紀錄載波）。",
     "editor.converted_repaired": "由長度已修正的 Broadlink 指令碼轉換而來；假設為 38 kHz。使用前請先測試。",
     "editor.repair.broadlink_header": "這看起來是長度寫錯的 Broadlink 指令碼，有些萬用遙控器會這樣。HAIR 可以修正它，但時序可能會有些微偏差。",
     "editor.repair.apply": "修正",
