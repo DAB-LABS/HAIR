@@ -36,7 +36,9 @@ import "./ir-listen-chip.js";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import type { CaptureReceiverRow, ReceiverTuning, RfReceiverItem } from "./types.js";
-import { pillLive, pillShown } from "./ir-listen-state.js";
+import { currentLength, pillLive, pillLook, pillOnline, pillShown } from "./ir-listen-state.js";
+import type { FirstPill } from "./first-screen.js";
+import type { IrListenChip } from "./ir-listen-chip.js";
 
 /** The "can't read" lines under the pills: one per radio receiver
  *  whose last window heard a code HAIR couldn't read and filed nothing,
@@ -146,7 +148,53 @@ export class IrListenRow extends LitElement {
         this._unsubscribe();
     }
 
+    /** Press one receiver's pill: exactly what a click on it does,
+     *  including when it cannot be pressed (nothing). A pill the filters
+     *  hide is not on screen, so nothing happens. */
+    public press(receiverEntityId: string): void {
+        const chips = this.renderRoot.querySelectorAll<IrListenChip>("ir-listen-chip");
+        for (const chip of chips) {
+            if (chip.row?.receiver_entity_id === receiverEntityId) {
+                chip.press();
+                return;
+            }
+        }
+    }
+
+    /** What each pill shows, for the Sniffer's first screen: its look,
+     *  whether it is on screen, its tuning and its window length, from
+     *  the same sources the pill reads. */
+    private _firstPills(): FirstPill[] {
+        const states = this.hass?.states;
+        return this.rows.map((row) => {
+            const item = this._items[row.receiver_entity_id] ?? null;
+            const online = pillOnline(states, row);
+            const live = online
+                ? pillLive(states, row, item)
+                : { on: false, endsAt: null, phase: null, frequencyHz: null };
+            const tuning = this._tuning[row.receiver_entity_id] ?? null;
+            return {
+                receiver: row.receiver_entity_id,
+                name: row.name,
+                medium: row.medium,
+                look: pillLook(row, online, live),
+                shown: pillShown(this.show, row, live),
+                tune: tuning ? { form: tuning.form, now: { kind: tuning.now.kind, hz: tuning.now.hz } } : null,
+                seconds: currentLength(states, row),
+            };
+        });
+    }
+
+    private _firstSeen = "";
+
     protected updated(changed: PropertyValues): void {
+        // Tell the Sniffer when what its first screen reads has changed.
+        const pills = this._firstPills();
+        const seen = JSON.stringify(pills);
+        if (seen !== this._firstSeen) {
+            this._firstSeen = seen;
+            this.dispatchEvent(new CustomEvent("first-pills", { detail: pills }));
+        }
         if (changed.has("hass")) this._rereadOnChange();
         if (!changed.has("rows") && !changed.has("api")) return;
         if (this.api && !this._tuningAsked && this.rows.some((r) => r.medium === "rf")) {

@@ -331,3 +331,51 @@ class TestEveryCardHasAGlyph:
         src = (Path(__file__).parent.parent / "websocket_api.py").read_text(encoding="utf-8")
         assert '"media": _media(device.commands, matrix=device.climate_matrix),' in src
         assert '"media": _media(triggers, matrix=remote.climate_matrix),' in src
+
+
+class TestTwoReceiversOnOneDevice:
+    """Two infrared receivers on one board would both show the board's
+    name; each gains its own entity name."""
+
+    HOLD_RX = "infrared.athom_hold"
+
+    def _setup(self, hold_name, proxy_name="Athom IR Proxy IR Proxy Receiver"):
+        from custom_components.hair.tests.test_receiver_window import (
+            ATHOM_DEVICE,
+            _entry,
+        )
+
+        hass = _Hass({
+            RX: v020(),
+            ATHOM_RX: _state(friendly_name=proxy_name),
+            self.HOLD_RX: _state(friendly_name=hold_name),
+            OFFICE_RX: _state("unavailable"),
+        })
+        entries = [*_entries(), _entry(self.HOLD_RX, "reg-0032", ATHOM_DEVICE)]
+        return hass, entries
+
+    @pytest.mark.asyncio
+    async def test_each_gains_its_own_name(self):
+        hass, entries = self._setup("Hold Receiver")
+        store = await _loaded_store(hass)
+        receivers = (RX, OFFICE_RX, ATHOM_RX, self.HOLD_RX)
+        with _registry(_Registry(entries)), _infrared(hass, receivers):
+            rows = rw.capture_receivers(hass, store, include_always_on=True)
+        names = {r["receiver_entity_id"]: r["name"] for r in rows}
+        # Already starting with the device's name: used as it is.
+        assert names[ATHOM_RX] == "Athom IR Proxy IR Proxy Receiver"
+        # Not starting with it: the device's name, then the entity's.
+        assert names[self.HOLD_RX] == "Athom IR Proxy Hold Receiver"
+        # Alone on their devices: the device's name.
+        assert names[RX] == "Living Room RM4"
+        assert names[OFFICE_RX] == "Office RM mini"
+
+    @pytest.mark.asyncio
+    async def test_one_receiver_on_its_device_keeps_the_device_name(self):
+        hass = _hass()
+        hass.set(ATHOM_RX, _state(friendly_name="Athom IR Proxy IR Proxy Receiver"))
+        store = await _loaded_store(hass)
+        with _registry(_Registry(_entries())), _infrared(hass):
+            rows = rw.capture_receivers(hass, store, include_always_on=True)
+        athom = next(r for r in rows if r["receiver_entity_id"] == ATHOM_RX)
+        assert athom["name"] == "Athom IR Proxy"

@@ -4,7 +4,8 @@ HAIR is a hub integration: a single config entry hosts all IR devices.
 The user-facing "add a device" experience lives in the admin panel; the
 config flow is just a one-time initial setup that:
 
-1. Detects available IR hardware (emitters via the native infrared
+1. Detects available hardware (infrared emitters via the native
+   infrared platform, radio transmitters via the radio_frequency
    platform, capture-capable devices via the native receiver API or the
    ESPHome event-bus bridge).
 2. Aborts gracefully when nothing is found and points the user at the
@@ -20,20 +21,25 @@ import voluptuous as vol
 from homeassistant import config_entries
 
 from .const import DOMAIN, TWEEZER_OBSERVER_ATTR
+from .emitters import RADIO_FREQUENCY_DOMAIN
 from .receiver_discovery import list_receiver_hardware
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def _async_get_emitters(hass) -> list:
-    """Best-effort lookup of native IR emitters.
+    """Best-effort lookup of the emitters the setup dialog lists.
 
-    Returns a list of state objects in domain ``infrared``. The native
-    HA infrared platform (2026.4+) registers emitters as entities.
+    Infrared emitters first: the state objects in domain ``infrared``.
+    The native HA infrared platform (2026.4+) registers emitters as
+    entities. On HA 2026.6+, receiver entities also live in the
+    ``infrared`` domain; those are filtered out by checking against the
+    native receiver list when available.
 
-    On HA 2026.6+, receiver entities also live in the ``infrared``
-    domain.  We filter those out by checking against the native
-    receiver list when available.
+    Then radio transmitters: the ``radio_frequency`` states whose
+    ``device_class`` is ``transmitter``, as the panel's transmitter
+    picker reads them (``emitters.transmitter_items``). An entity is
+    listed once.
     """
     # Exclude HAIR's own observer emitter (the Tweezer): it is an internal
     # capture target for the Plucker, never a user-selectable TX emitter.
@@ -43,10 +49,17 @@ async def _async_get_emitters(hass) -> list:
         if not s.attributes.get(TWEEZER_OBSERVER_ATTR)
     ]
     receiver_ids = await _async_get_native_receivers(hass)
-    if not receiver_ids:
-        return all_infrared
-    # Exclude receiver entities from the emitter list.
-    return [s for s in all_infrared if s.entity_id not in receiver_ids]
+    infrared = [s for s in all_infrared if s.entity_id not in receiver_ids]
+    seen = {s.entity_id for s in infrared}
+    radio = []
+    for s in hass.states.async_all(RADIO_FREQUENCY_DOMAIN):
+        if (s.attributes or {}).get("device_class") != "transmitter":
+            continue
+        if s.entity_id in seen:
+            continue
+        seen.add(s.entity_id)
+        radio.append(s)
+    return infrared + radio
 
 
 async def _async_get_native_receivers(hass) -> set[str]:

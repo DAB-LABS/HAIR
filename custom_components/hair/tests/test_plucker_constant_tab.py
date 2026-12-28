@@ -15,7 +15,8 @@ exactly what a reviewer would otherwise have to re-derive from a
 screenshot months later:
 
 - the tab has no gate at all, and nothing bounces you off it;
-- the two ACTION PICKERS still have one, through one shared helper;
+- the two create dialogs show Plucker only while it has a remote to
+  create from, as their other source tabs;
 - the empty card exists, is source-driven, and is not a blank pane;
 - the owner's copy is present verbatim in en, in every language, and
   keeps the tokens the parity suite cannot check for it.
@@ -134,30 +135,28 @@ class TestTheGateIsGone:
             )
 
 
-class TestTheActionPickersKeepTheirs:
-    def test_one_helper_not_a_copy_per_site(self):
-        api = _read("api.ts")
-        assert "export function anyPluckReadyNow" in api
+class TestTheActionPickersCountTheirRows:
+    """The create dialogs show Plucker by the same rule as their other
+    source tabs: only while there is a Plucker remote to create from
+    (create-tabs.ts). They do not read the pluckable source roll."""
 
-    def test_the_helper_states_the_distinction_it_protects(self):
-        """The sentence is load-bearing: it is what stops the next
-        person collapsing the two rules back into one."""
-        api = _read("api.ts")
-        assert "discovery surfaces always show" in api.lower()
-        assert "action pickers show what works now" in api.lower()
+    def test_the_helper_is_gone(self):
+        assert "anyPluckReadyNow" not in _read("api.ts")
 
     @pytest.mark.parametrize(
         "name",
         ["ir-add-controlled-device-dialog.ts", "ir-add-trigger-remote-dialog.ts"],
     )
-    def test_both_dialogs_go_through_the_helper(self, name):
+    def test_both_dialogs_count_their_plucker_rows(self, name):
         source = _read(name)
-        assert "anyPluckReadyNow(this.pluckSources)" in source
+        assert "anyPluckReadyNow" not in source and "pluckSources" not in source
+        assert "plucker: rows.plucker?.length ?? 0," in source
         assert "pluckerConfigured" not in source
 
-    def test_the_panel_hands_both_dialogs_the_sources(self):
+    def test_the_panel_hands_the_dialogs_no_sources(self):
         panel = _read("ha-panel-ir-devices.ts")
-        assert panel.count(".pluckSources=${this._pluckSources}") == 2
+        assert ".pluckSources=" not in panel
+        assert "_loadPluckSources" not in panel
 
 
 class TestTheEmptyCard:

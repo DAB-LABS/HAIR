@@ -12,6 +12,7 @@ import { LitElement, html, css, nothing, unsafeCSS, type PropertyValues } from "
 import { toolbarStyles } from "./ir-toolbar-styles.js";
 import { customElement, property, state } from "./decorators.js";
 import { t, tp, tv } from "./localize.js";
+import { splitTokens } from "./first-screen.js";
 import {
     ICON_PAIRED,
     ICON_TRASH,
@@ -2635,6 +2636,22 @@ export class IrDeviceList extends LitElement {
             .catch(() => undefined);
     }
 
+    /** Under an empty trigger list: where a handheld remote's buttons
+     *  come from. "Use" is the Sniffer card button's own word. */
+    private _renderHandheldLine() {
+        return html`<div class="trigger-drawer-handheld">
+            ${splitTokens(t("trow.handheld")).map((part) =>
+                "text" in part
+                    ? part.text
+                    : part.token === "lead"
+                      ? html`<b>${t("trow.handheld_lead")}</b>`
+                      : part.token === "use"
+                        ? html`<b>${t("common.use")}</b>`
+                        : nothing,
+            )}
+        </div>`;
+    }
+
     render() {
         if (this.loading) {
             return html`<div class="loading">${t("devlist.loading")}</div>`;
@@ -2946,7 +2963,7 @@ export class IrDeviceList extends LitElement {
                                             )}
                                         </div>
                                     `
-                                  : html`<div class="trigger-drawer-empty">${t("trow.empty_state")}</div>`}
+                                  : html`<div class="trigger-drawer-empty">${t("trow.empty_state")}</div>${this._renderHandheldLine()}`}
                           </div>
                       `
                     : nothing}
@@ -3179,7 +3196,7 @@ export class IrDeviceList extends LitElement {
                                                     )}
                                                 </div>
                                             `
-                                          : html`<div class="trigger-drawer-empty">${t("trow.empty_state")}</div>`}
+                                          : html`<div class="trigger-drawer-empty">${t("trow.empty_state")}</div>${this._renderHandheldLine()}`}
                                   </div>
                               `
                             : nothing}
@@ -4503,6 +4520,17 @@ export class IrDeviceList extends LitElement {
             font-size: 0.85rem;
             color: var(--secondary-text-color);
             font-style: italic;
+        }
+        .trigger-drawer-handheld {
+            padding: 12px 16px 16px;
+            border-top: 1px solid var(--divider-color);
+            font-size: 0.85rem;
+            line-height: 1.5;
+            color: var(--secondary-text-color);
+        }
+        .trigger-drawer-handheld b {
+            color: var(--primary-text-color);
+            font-weight: 600;
         }
     `,
         toolbarStyles,

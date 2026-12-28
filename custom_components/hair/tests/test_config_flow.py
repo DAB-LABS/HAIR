@@ -142,3 +142,113 @@ async def test_creates_entry_on_submit(fake_hass):
     assert result["type"] == "create_entry"
     assert result["title"] == "HAIR"
     assert result["data"] == {}
+
+
+# ---------------------------------------------------------------------------
+# Radio transmitters in the dialog's Emitters list
+# ---------------------------------------------------------------------------
+
+
+def _make_state(entity_id: str, friendly_name: str, **attrs):
+    state = MagicMock()
+    state.entity_id = entity_id
+    state.attributes = {"friendly_name": friendly_name, **attrs}
+    return state
+
+
+def _states_by_domain(fake_hass, by_domain: dict):
+    """``states.async_all(domain)`` answers per domain, as Home Assistant
+    does."""
+    fake_hass.states = MagicMock()
+    fake_hass.states.async_all = MagicMock(
+        side_effect=lambda domain=None: list(by_domain.get(domain, []))
+    )
+    fake_hass.states.get = MagicMock(return_value=None)
+    fake_hass.config.components = set()
+    fake_hass.config_entries.async_entries = MagicMock(return_value=[])
+
+
+@pytest.mark.asyncio
+async def test_radio_transmitters_are_listed_after_infrared(fake_hass):
+    ir = _make_state("infrared.living_tx", "Living Room Blaster")
+    tx = _make_state(
+        "radio_frequency.cc1101_tx", "CC1101 Transmitter", device_class="transmitter"
+    )
+    _states_by_domain(fake_hass, {"infrared": [ir], "radio_frequency": [tx]})
+
+    flow = _make_flow(fake_hass)
+    result = await flow.async_step_user(user_input=None)
+    placeholders = result["description_placeholders"]
+    assert placeholders["emitter_count"] == "2"
+    assert (
+        "**Emitters:** Living Room Blaster, CC1101 Transmitter"
+        in placeholders["hardware_summary"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_radio_receiver_is_not_an_emitter(fake_hass):
+    rx = _make_state(
+        "radio_frequency.cc1101_rx", "CC1101 Receiver", device_class="receiver"
+    )
+    bare = _make_state("radio_frequency.unknown", "No Class")
+    tx = _make_state(
+        "radio_frequency.cc1101_tx", "CC1101 Transmitter", device_class="transmitter"
+    )
+    _states_by_domain(fake_hass, {"radio_frequency": [rx, bare, tx]})
+
+    flow = _make_flow(fake_hass)
+    result = await flow.async_step_user(user_input=None)
+    placeholders = result["description_placeholders"]
+    assert placeholders["emitter_count"] == "1"
+    assert "**Emitters:** CC1101 Transmitter" in placeholders["hardware_summary"]
+    assert "No Class" not in placeholders["hardware_summary"]
+
+
+@pytest.mark.asyncio
+async def test_radio_transmitters_alone(fake_hass):
+    tx = _make_state(
+        "radio_frequency.rm4_tx", "RM4 Pro Radio", device_class="transmitter"
+    )
+    _states_by_domain(fake_hass, {"radio_frequency": [tx]})
+
+    flow = _make_flow(fake_hass)
+    result = await flow.async_step_user(user_input=None)
+    assert result["description_placeholders"]["emitter_count"] == "1"
+    assert "RM4 Pro Radio" in result["description_placeholders"]["hardware_summary"]
+
+
+@pytest.mark.asyncio
+async def test_an_entity_is_listed_once(fake_hass):
+    """A state that both scans return (as the single-list mocks above do)
+    counts once."""
+    tx = _make_state(
+        "radio_frequency.cc1101_tx", "CC1101 Transmitter", device_class="transmitter"
+    )
+    fake_hass.states = MagicMock()
+    fake_hass.states.async_all = MagicMock(return_value=[tx])
+    fake_hass.states.get = MagicMock(return_value=None)
+    fake_hass.config.components = set()
+    fake_hass.config_entries.async_entries = MagicMock(return_value=[])
+
+    flow = _make_flow(fake_hass)
+    result = await flow.async_step_user(user_input=None)
+    assert result["description_placeholders"]["emitter_count"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_infrared_scan_unchanged_by_the_radio_scan(fake_hass):
+    """The tests above that answer every domain with one infrared
+    emitter: that state carries no transmitter class, so the radio scan
+    adds nothing and the count stays one."""
+    emitter = _make_emitter()
+    fake_hass.states = MagicMock()
+    fake_hass.states.async_all = MagicMock(return_value=[emitter])
+    fake_hass.config.components = set()
+    fake_hass.config_entries.async_entries = MagicMock(return_value=[])
+
+    flow = _make_flow(fake_hass)
+    result = await flow.async_step_user(user_input=None)
+    assert result["description_placeholders"]["emitter_count"] == "1"
+    domains = [c.args[0] for c in fake_hass.states.async_all.call_args_list if c.args]
+    assert "infrared" in domains and "radio_frequency" in domains

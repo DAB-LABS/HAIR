@@ -73,7 +73,7 @@
  * rule (`hair/rf/transmitters`): one that cannot send it is greyed with
  * the reason and cannot be turned on, though it can still be turned off.
  */
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "./decorators.js";
 import { t } from "./localize.js";
 import type { HairApi } from "./api.js";
@@ -111,6 +111,9 @@ export class IrEmitterPicker extends LitElement {
 
     /** A radio code's frequency, to check each transmitter against. */
     @property({ attribute: false }) public rfFrequencyHz: number | null = null;
+
+    /** Draw no heading: the dialog around the picker has its own. */
+    @property({ type: Boolean, attribute: "no-label" }) public noLabel = false;
 
     @state() private _fits = new Map<string, RfFit>();
     private _fitsFor: number | null | undefined = undefined;
@@ -244,9 +247,10 @@ export class IrEmitterPicker extends LitElement {
             ? t("picker.transmitters_label")
             : this.media?.length === 1 || !groups.some((g) => g.medium === "rf")
               ? t("picker.emitters_label")
-              : t("picker.both_label");
+              : t("devlist.emitters");
+        const heading = this.noLabel ? nothing : html`<label>${label}</label>`;
         if (groups.length === 0) {
-            return html`<label>${label}</label>
+            return html`${heading}
                 <div class="chips">
                     <span class="no-emitters"
                         >${onlyRf ? t("picker.no_transmitters") : t("picker.no_emitters")}</span
@@ -256,7 +260,7 @@ export class IrEmitterPicker extends LitElement {
         // One medium: one row of chips, as before. Both: a small heading
         // over each group.
         return html`
-            <label>${label}</label>
+            ${heading}
             ${groups.length === 1
                 ? html`<div class="chips">${groups[0].items.map((em) => this._renderChip(em))}</div>`
                 : groups.map(

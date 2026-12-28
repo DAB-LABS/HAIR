@@ -431,3 +431,118 @@ class TestTrailingTerminator:
         wire = sent_cmd.get_raw_timings()
         assert wire[-1] == -TERMINATOR_SPACE_US
         assert all(w > 0 or -w <= 0xFFFF for w in wire)
+
+
+class _PowerMonitor:
+    """The retry half of the power monitor: one armed retry, by send."""
+
+    def __init__(self):
+        self.pending = {}
+
+    def prepare_power_retry(self, device, sent, resend, *, pinned):
+        self.pending[device.id] = sent
+        return True
+
+    def cancel_power_retry(self, device_id, sent=None):
+        if sent is None or self.pending.get(device_id) is sent:
+            self.pending.pop(device_id, None)
+
+
+class TestFailedSendAndThePowerRetry:
+    """A send that lands nowhere says so and leaves no retry waiting,
+    with or without a power monitor. The signal monitor in place here has
+    only what the send path may ask of it."""
+
+    @pytest.fixture(autouse=True)
+    def _signal_monitor(self, manager):
+        signal_monitor = MagicMock(spec=["record_send"])
+        with patch.object(
+            manager, "_signal_monitor", return_value=signal_monitor
+        ):
+            yield signal_monitor
+
+    @pytest.fixture(params=[True, False], ids=["watched", "unwatched"])
+    def power(self, request, manager):
+        manager._power_monitor = _PowerMonitor() if request.param else None
+        return manager._power_monitor
+
+    @pytest.mark.parametrize("spacing", [None, 100], ids=["plain", "spaced"])
+    @pytest.mark.parametrize("how", ["raises", "times_out"])
+    async def test_every_emitter_fails(self, manager, power, how, spacing):
+        dev = _dyson_device(["infrared.a", "infrared.b"])
+        dev.commands[0].send_spacing_ms = spacing
+        manager._store.add_device(dev)
+        error = TimeoutError() if how == "times_out" else RuntimeError("no link")
+        ir_send = AsyncMock(side_effect=error)
+        with patch.object(_infrared_mod, "async_send_command", ir_send), \
+                patch(_BDC, return_value=_decoded_stub()), \
+                pytest.raises(RuntimeError) as caught:
+            await manager.async_send_command(dev.id, "c1")
+        assert str(caught.value) == "All emitters for Fan are unavailable"
+        assert ir_send.await_count == 2
+        if power is not None:
+            assert power.pending == {}
+
+    async def test_no_signal_monitor(self, manager, power, _signal_monitor):
+        manager._signal_monitor.return_value = None
+        dev = _dyson_device(["infrared.a"])
+        manager._store.add_device(dev)
+        with patch.object(
+            _infrared_mod, "async_send_command", _failing_sender({"infrared.a"})
+        ), patch(_BDC, return_value=_decoded_stub()), \
+                pytest.raises(RuntimeError, match="All emitters for Fan"):
+            await manager.async_send_command(dev.id, "c1")
+        if power is not None:
+            assert power.pending == {}
+
+    async def test_an_emitter_that_does_not_exist(
+        self, manager, power, fake_hass, _signal_monitor
+    ):
+        """No state is not "unavailable": the send is tried, Home Assistant
+        refuses the id, and the person gets the same plain message."""
+        assert fake_hass.states.get("infrared.gone") is None
+        dev = _dyson_device(["infrared.gone"])
+        manager._store.add_device(dev)
+        ir_send = AsyncMock(
+            side_effect=RuntimeError("Infrared entity infrared.gone not found")
+        )
+        with patch.object(_infrared_mod, "async_send_command", ir_send), \
+                patch(_BDC, return_value=_decoded_stub()), \
+                patch.object(manager, "_notify_emitter_degraded") as notify, \
+                pytest.raises(RuntimeError) as caught:
+            await manager.async_send_command(dev.id, "c1")
+        assert str(caught.value) == "All emitters for Fan are unavailable"
+        ir_send.assert_awaited_once()
+        assert notify.call_args.args[1] == {
+            "infrared.gone": "Infrared entity infrared.gone not found"
+        }
+        if power is not None:
+            assert power.pending == {}
+
+    @pytest.mark.parametrize(
+        "emitters", [["infrared.a"], ["radio_frequency.a"]],
+        ids=["unavailable", "no_infrared_emitter"],
+    )
+    async def test_nothing_to_try(self, manager, power, fake_hass, emitters):
+        fake_hass.states.get = MagicMock(
+            return_value=MagicMock(state="unavailable")
+        )
+        dev = _dyson_device(emitters)
+        manager._store.add_device(dev)
+        ir_send = AsyncMock()
+        with patch.object(_infrared_mod, "async_send_command", ir_send), \
+                patch(_BDC, return_value=_decoded_stub()), \
+                pytest.raises(Exception, match=r"unavailable|no infrared emitter"):
+            await manager.async_send_command(dev.id, "c1")
+        ir_send.assert_not_awaited()
+        if power is not None:
+            assert power.pending == {}
+
+    async def test_a_send_that_lands_keeps_its_retry(self, manager):
+        manager._power_monitor = power = _PowerMonitor()
+        dev = _dyson_device(["infrared.a"])
+        manager._store.add_device(dev)
+        with patch.object(_infrared_mod, "async_send_command", AsyncMock()), \
+                patch(_BDC, return_value=_decoded_stub()):
+            await manager.async_send_command(dev.id, "c1")
+        assert list(power.pending) == [dev.id]

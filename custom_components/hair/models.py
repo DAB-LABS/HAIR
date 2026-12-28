@@ -996,6 +996,11 @@ ON_OFF_DOMAINS: tuple[str, ...] = (
     "switch",
     "input_boolean",
     "device_tracker",
+    "media_player",
+    "remote",
+    "light",
+    "fan",
+    "humidifier",
 )
 
 

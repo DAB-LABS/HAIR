@@ -429,7 +429,7 @@ async def test_update_device_power_sensor_rejects_non_sensor_domain(
             "id": 4,
             "type": "hair/device/update",
             "device_id": mock_device.id,
-            "power_sensor_entity_id": "light.not_a_sensor",
+            "power_sensor_entity_id": "climate.living_room",
         },
     )
     conn.send_error.assert_called_once()

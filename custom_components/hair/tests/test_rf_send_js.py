@@ -95,7 +95,20 @@ class TestThePicker:
     def test_both_kinds_split_into_two_groups(self):
         picker = _flat("ir-emitter-picker.ts")
         assert 't(group.medium === "rf" ? "picker.group_rf" : "picker.group_ir")' in picker
-        assert 't("picker.both_label")' in picker
+        assert 't("picker.both_label")' not in picker
+        assert ': t("devlist.emitters");' in picker
+
+    def test_one_heading_in_a_dialog_with_its_own(self):
+        """A dialog that heads the picker itself asks it for no heading,
+        so the section reads Emitters, then Infrared and Radio."""
+        picker = _flat("ir-emitter-picker.ts")
+        assert 'attribute: "no-label" }) public noLabel = false;' in picker
+        assert "const heading = this.noLabel ? nothing : html`<label>${label}</label>`;" in picker
+        dialog = _src("ir-add-controlled-device-dialog.ts")
+        head = dialog.index('<h5>${t("devlist.emitters")}</h5>')
+        assert "<ir-emitter-picker\n                    no-label" in dialog[head:]
+        for name in ("ir-promote-dialog.ts", "ir-assign-signal-dialog.ts"):
+            assert "no-label" not in _src(name)
 
 
 class TestTestByMedium:

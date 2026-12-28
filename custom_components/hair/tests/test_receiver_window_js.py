@@ -584,7 +584,8 @@ class TestTheChipWiring:
         # Every receiver, always-on infrared ones as status pills (fix
         # round 1, item 6).
         assert "this._listenRows = await this.api.captureReceivers(true);" in monitor
-        assert re.search(r"catch \{\s*this\._listenRows = \[\];", monitor)
+        # A read that fails keeps the rows held.
+        assert "this._listenRows = [];" not in monitor
         # The pills the Sniffer's glyphs show (item 15); none, no row.
         assert "if (rows.length === 0) return nothing;" in _src("ir-listen-row.ts")
         assert re.search(
@@ -635,7 +636,11 @@ class TestTheChipWiring:
         assert 'role="switch"' in chip
         # The whole pill is the press; the pickers and the glyph stop
         # their clicks first.
-        assert "if (pressable) void this._press(look, live.on);" in chip
+        assert "this.press();" in chip
+        assert (
+            "if (!pillPressable(look) || this._busy) return;\n"
+            "        void this._press(look, live.on);"
+        ) in chip
         assert '<span class="pickers" @click=${this._stop}>' in chip
         assert '<span class="exit" @click=${this._stop}' in chip
 
@@ -661,9 +666,10 @@ class TestTheChipWiring:
         assert 'export const HAIR_GOLD = "#f5a623";' in colors
         assert 'export const PICKED_GREEN = "#43a047";' in colors
         assert (
-            'const tone = look === "offline" ? EMBER_VAR.cssText : look === "waiting" '
+            'return look === "offline" ? EMBER_VAR.cssText : look === "waiting" '
             '? WAITING_TONE : look === "idle" ? LISTEN_GOLD : LISTEN_GREEN;'
         ) in chip
+        assert "const tone = pillTone(look);" in chip
         assert 'style="--tone:${tone}"' in chip
 
     def test_the_badge_spells_the_medium(self):

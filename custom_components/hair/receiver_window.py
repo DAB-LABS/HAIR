@@ -772,8 +772,33 @@ def capture_receivers(
         rows.extend(
             _always_on_rows(hass, [c for c in candidates if c not in listed], store)
         )
+    _name_apart(hass, rows)
     rows.sort(key=lambda row: (row["name"].casefold(), row["medium"] != "ir"))
     return rows
+
+
+def _name_apart(hass: HomeAssistant, rows: list[dict[str, Any]]) -> None:
+    """Rows of one medium on one device would all show the device's
+    name; each of those gains its entity's own name, so the pills read
+    apart ("Athom IR-RF IR Hold Receiver"). An entity name that already
+    starts with the device name is used as it is. A row alone on its
+    device keeps the device name."""
+    shared: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        if row.get("ha_device_id"):
+            shared.setdefault((row["ha_device_id"], row["medium"]), []).append(row)
+    for group in shared.values():
+        if len(group) < 2:
+            continue
+        for row in group:
+            device = row["name"]
+            own = _entity_name(hass, row["receiver_entity_id"])
+            if own == row["receiver_entity_id"] or own.casefold() == device.casefold():
+                continue
+            if own.casefold().startswith(device.casefold()):
+                row["name"] = own
+            else:
+                row["name"] = f"{device} {own}"
 
 
 def _always_on_rows(

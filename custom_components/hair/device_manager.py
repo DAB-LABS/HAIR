@@ -1587,8 +1587,8 @@ class DeviceManager:
         )
         from .tx_gate import gated_send
 
-        monitor = self._power_monitor
-        if monitor is not None and sent is not None and not power_retry:
+        power_monitor = self._power_monitor
+        if power_monitor is not None and sent is not None and not power_retry:
             async def resend() -> None:
                 # Repeat the resolved payload as a single logical press.
                 await self._async_broadcast(
@@ -1599,8 +1599,15 @@ class DeviceManager:
                     power_retry=True,
                 )
 
-            if monitor.prepare_power_retry(device, sent, resend, pinned=pinned):
+            if power_monitor.prepare_power_retry(
+                device, sent, resend, pinned=pinned
+            ):
                 send_count = 1
+
+        def drop_power_retry() -> None:
+            # A send that reached no emitter leaves no retry waiting.
+            if power_monitor is not None and sent is not None and not power_retry:
+                power_monitor.cancel_power_retry(device.id, sent)
 
         # Emitter resilience (GH #65, rvgfox): multi-emitter is the
         # redundancy feature, so one napping blaster must never block
@@ -1621,6 +1628,7 @@ class DeviceManager:
             e for e in device.emitter_entity_ids if not is_radio_entity(e)
         ]
         if not infrared_ids:
+            drop_power_retry()
             # N19: a stored command names itself; a Test or a climate
             # cell is not a code with a name, and keeps the short form.
             raise SendRefusedError(
@@ -1659,8 +1667,7 @@ class DeviceManager:
                 continue
             attempt_ids.append(emitter_id)
         if not attempt_ids:
-            if monitor is not None and sent is not None and not power_retry:
-                monitor.cancel_power_retry(device.id, sent)
+            drop_power_retry()
             self._notify_emitter_degraded(device, skipped)
             if carrierless:
                 raise RuntimeError(
@@ -1717,9 +1724,9 @@ class DeviceManager:
         # HAIR's own and the loopback captures enrich the Mirror row
         # instead of entering the Sniffer. Attempted emitters only, so
         # the row's "via" names the blasters that actually keyed up.
-        monitor = self._signal_monitor()
-        if monitor is not None:
-            monitor.record_send(
+        signal_monitor = self._signal_monitor()
+        if signal_monitor is not None:
+            signal_monitor.record_send(
                 ir_cmd,
                 # Provenance for the Mirror's chip (signpost 4, Track
                 # 4). A pinned retransmit is a HAIR device send in
@@ -1841,8 +1848,7 @@ class DeviceManager:
                         failures[emitter_id] = str(err) or type(err).__name__
 
         if not landed:
-            if monitor is not None and sent is not None and not power_retry:
-                monitor.cancel_power_retry(device.id, sent)
+            drop_power_retry()
             # Every attempt failed: honest message, not the raw driver
             # string (details go to the log).
             _LOGGER.warning(

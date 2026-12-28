@@ -570,7 +570,8 @@ class TestTheListenChip:
     def test_offline_disables_and_goes_ember(self):
         text = _flat("ir-listen-chip.ts")
         assert "const online = pillOnline(this.hass?.states, row);" in text
-        assert 'const tone = look === "offline" ? EMBER_VAR.cssText' in text
+        assert 'return look === "offline" ? EMBER_VAR.cssText' in text
+        assert "const tone = pillTone(look);" in text
         assert "const pressable = pillPressable(look) && !this._busy;" in text
         state = _flat("ir-listen-state.ts")
         assert 'return look !== "offline" && look !== "waiting" && look !== "status";' in state
