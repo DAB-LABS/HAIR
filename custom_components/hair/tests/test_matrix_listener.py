@@ -1420,12 +1420,13 @@ def test_a_stale_cell_index_is_refused(tmp_path):
 
     write_matrix(tmp_path, "r1", _matrix())
     _build_and_store_index(str(tmp_path), "r1", _matrix(), "C")
-    # /14 was a scrap ahead of the real frame having no normalized value:
-    # a /13 index still holds some. /13 was the shared openings being
-    # stored: a /12 index has none to tell a trigger about. /12 was a
-    # family's shared opening naming no setting: a /11 index can answer it
-    # with one. /11 was the normalized tier comparing a capture with what
-    # its cells read as: a /10 index carries no readings and would never
+    # /15 was the normalized levels splitting between real groups. /14 was
+    # a scrap ahead of the real frame having no normalized value: a /13
+    # index still holds some. /13 was the shared openings being stored: a
+    # /12 index has none to tell a trigger about. /12 was a family's
+    # shared opening naming no setting: a /11 index can answer it with
+    # one. /11 was the normalized tier comparing a capture with what its
+    # cells read as: a /10 index carries no readings and would never
     # compare. /10 was a read-bytes key merging one state held as several
     # captures and answering each capture's waveform with its own cell (a
     # /9 index refuses those keys). /9 was a hit learning the merged group
@@ -1436,7 +1437,7 @@ def test_a_stale_cell_index_is_refused(tmp_path):
     # shared key (GH #183), /6 read-bytes identity, /5 setting-frame
     # identity, and /4 replaced /3, which let one Daikin key answer for
     # the whole lattice.
-    assert INDEX_FORMAT == "hair-cell-index/14"
+    assert INDEX_FORMAT == "hair-cell-index/15"
     assert _load_stored_index(str(tmp_path), "r1", "C") is not None
 
     path = index_path(tmp_path, "r1")
@@ -1444,7 +1445,7 @@ def test_a_stale_cell_index_is_refused(tmp_path):
     # The other two freshness keys are intact: only the format is old.
     assert payload["unit"] == "C"
     assert payload["matrix"]
-    payload["format"] = "hair-cell-index/13"
+    payload["format"] = "hair-cell-index/14"
     path.write_text(_json.dumps(payload))
 
     assert _load_stored_index(str(tmp_path), "r1", "C") is None

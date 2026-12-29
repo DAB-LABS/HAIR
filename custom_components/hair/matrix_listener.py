@@ -2323,7 +2323,8 @@ def _cell_in_hit_lattice(
 # index can answer it with one setting, and to /13 when those openings
 # were stored (``openings``), for the Remote's triggers, and to /14 when a
 # scrap ahead of the real frame stopped having a normalized value: a /13
-# index still holds some. A stored index of an older format is simply not
+# index still holds some, and to /15 when the normalized levels were split
+# between real groups. A stored index of an older format is simply not
 # read, so every lattice rebuilds once and gains the new map; the rebuild
 # is the same seconds-of-work the first build was.
 #
@@ -2341,7 +2342,7 @@ def _cell_in_hit_lattice(
 # MITSUBISHI144 on both identity lists, and ``field_map_digest`` hashes
 # the lists, so every index stored before them is refused by its digest
 # and rebuilt. A change to those guards on its own would need this bump.
-INDEX_FORMAT = "hair-cell-index/14"
+INDEX_FORMAT = "hair-cell-index/15"
 
 
 def _hit_to_row(hit: CellHit, group: int | None = None) -> list:

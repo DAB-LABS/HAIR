@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import statistics
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -421,6 +420,18 @@ def canonical_byte_hash(code: str | None) -> str | None:
 # two count as different levels. Below it, the code has no real
 # separation and stays one level.
 NORM_LEVEL_MIN_RATIO = 1.20
+# (runs each side, ratio) a cut needs before the normalized fingerprint
+# takes it over ``_level_labels``. The widest gap can sit beside one odd
+# run, such as the space after a frame's leader, and then drift alone
+# decides whether that run or the data is the "long" level. Marks need
+# the larger group: most codes have one mark length, and only a few
+# stray long ones.
+#
+# Any change to these, or to ``NORM_FRAME_MIN_EDGES`` and
+# ``NORM_REPEAT_MAX_RATIO`` below, moves stored cell indexes and needs a
+# new ``matrix_listener.INDEX_FORMAT``.
+NORM_SPACE_GROUP = (4, 1.20)
+NORM_MARK_GROUP = (8, 1.40)
 # A space this many times the 90th-percentile space is an inter-frame
 # gap rather than a data space. Referencing the 90th percentile rather
 # than the median keeps a protocol's long data space (roughly three
@@ -1527,6 +1538,25 @@ def _is_scrap(frame: list[int], whole: list[int]) -> bool:
     )
 
 
+def _group_labels(values: list[int], group: tuple[int, float]) -> list[int]:
+    """Two levels, split at the widest gap with a real group each side.
+
+    A code with no such gap keeps ``_level_labels``. That function stays
+    as it is for the RF fingerprints, which are stored.
+    """
+    least, floor = group
+    ordered = sorted(values)
+    cuts = [
+        (ordered[i] / ordered[i - 1], -i)
+        for i in range(least, len(ordered) - least + 1)
+        if ordered[i - 1] > 0
+    ]
+    ratio, at = max(cuts, default=(0.0, 0))
+    if ratio < floor:
+        return _level_labels(values)
+    return [1 if v >= ordered[-at] else 0 for v in values]
+
+
 def _norm_of_edges(edges: list[int]) -> str | None:
     """``norm_fingerprint`` of a frame already picked out."""
     marks = edges[0::2]
@@ -1535,10 +1565,8 @@ def _norm_of_edges(edges: list[int]) -> str | None:
     # edges at all, so there is nothing to hash and nothing to say.
     if not marks or not spaces:
         return None
-    median_mark = statistics.median(marks) or 1
-    median_space = statistics.median(spaces) or 1
-    mark_levels = _level_labels([m / median_mark for m in marks])
-    space_levels = _level_labels([s / median_space for s in spaces])
+    mark_levels = _group_labels(marks, NORM_MARK_GROUP)
+    space_levels = _group_labels(spaces, NORM_SPACE_GROUP)
     if not any(mark_levels) and not any(space_levels):
         return None
     sequence = [
