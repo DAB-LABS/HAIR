@@ -182,6 +182,9 @@ async def async_setup_entry(
     # retransmit dispatcher (signpost 4, Track 4), so both kinds of
     # retransmit share one coalescer and one loop breaker.
     trigger_manager.set_matrix_listener(matrix_listener)
+    # A climate Remote's trigger keeps off the opening frame that the
+    # Remote's settings share.
+    store.set_waveform_refusal(matrix_listener.refuses_waveform)
     signal_monitor = SignalMonitor(
         hass, signal_store, store, trigger_manager, matrix_listener
     )

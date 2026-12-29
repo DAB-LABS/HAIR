@@ -10,6 +10,7 @@ opening. Every code here is a field pack's, damaged by the test.
 from __future__ import annotations
 
 import dataclasses
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,13 +19,17 @@ from custom_components.hair.field_readers import read_settings
 from custom_components.hair.ir_command import ProntoCommand, raw_to_pronto
 from custom_components.hair.matrix_listener import (
     TIER_NORM_FP,
+    MatrixListener,
     _index_to_payload,
     _payload_to_index,
     build_cell_index,
 )
+from custom_components.hair.models import TriggerRemote
+from custom_components.hair.storage import HAIRStore
 from custom_components.hair.wig_format import cell_key
 
 from . import merged_group_shapes as shapes
+from .test_tolerant_identity import wig_trigger
 
 FAMILY = "PANASONIC216"
 
@@ -126,3 +131,114 @@ def test_a_code_known_by_its_first_frame_has_no_opening(pack):
     train = ProntoCommand(damage(cells[0].pronto)).get_raw_timings()
     assert idm.shared_opening_fingerprint(train) is None
     assert idm.shared_opening_fingerprint([]) is None
+
+
+# --- a trigger on the damaged setting ----------------------------------------
+
+
+@pytest.fixture
+def wired(pack, tmp_path):
+    """A store and listener wired as setup wires them, one climate Remote
+    with one damaged setting, and a trigger on that setting."""
+    matrix, cells = pack
+    cells = cells[:12]
+    broken = damage(cells[3].pronto)
+    lattice = _with(matrix, [
+        *cells[:3], dataclasses.replace(cells[3], pronto=broken), *cells[4:],
+    ])
+    remote = TriggerRemote(id="r1", name="AC", climate_matrix=True)
+    store = HAIRStore(MagicMock())
+    store._loaded = True
+    store._trigger_remotes[remote.id] = remote
+    hass = MagicMock()
+    hass.config.config_dir = str(tmp_path)
+    listener = MatrixListener(hass, store)
+    store.set_waveform_refusal(listener.refuses_waveform)
+    trigger = wig_trigger(broken, "Damaged", remote.id, origin="matrix")
+    store._triggers[trigger.id] = trigger
+    listener._index_cache[remote.id] = build_cell_index(lattice)
+    return store, listener, trigger, cells
+
+
+def _fires(store, code: str) -> list:
+    # The value alone: the tiers above need the trigger's own bytes.
+    return store.get_triggers_for_signal(
+        None, None, "heard", "heard", None, _norm(code), None)
+
+
+def test_a_trigger_on_the_damaged_setting_does_not_fire_for_others(wired):
+    store, _listener, trigger, cells = wired
+    for cell in cells:
+        assert _norm(damage(cell.pronto)) == _norm(trigger.code)
+        assert _fires(store, damage(cell.pronto)) == []
+
+
+def test_it_stays_quiet_after_a_restart(wired):
+    store, listener, _trigger, cells = wired
+    listener._index_cache["r1"] = _payload_to_index(
+        _index_to_payload(listener._index_cache["r1"], "h", "C"))
+    assert _fires(store, damage(cells[0].pronto)) == []
+
+
+def test_it_stays_quiet_until_the_index_is_built(wired):
+    store, listener, trigger, _cells = wired
+    listener._index_cache.clear()
+    assert _fires(store, trigger.code) == []
+
+
+def test_a_remote_whose_matrix_is_unreadable_keeps_its_triggers(wired):
+    store, listener, trigger, _cells = wired
+    listener._index_cache.clear()
+    listener._unindexed.add("r1")
+    assert _fires(store, trigger.code) == [trigger]
+    listener.invalidate("r1")
+    assert _fires(store, trigger.code) == []
+
+
+@pytest.mark.asyncio
+async def test_a_build_with_no_matrix_marks_the_remote(wired):
+    _store, listener, _trigger, _cells = wired
+    listener._index_cache.clear()
+
+    async def job(func, *args):
+        return func(*args)
+
+    listener._hass.async_add_executor_job = job
+    assert await listener._async_build_index("r1") is None
+    assert "r1" in listener._unindexed
+
+
+def test_a_trigger_on_a_good_setting_fires(wired):
+    store, _listener, _trigger, cells = wired
+    good = wig_trigger(cells[0].pronto, "Good", "r1", origin="matrix")
+    store._triggers[good.id] = good
+    assert _fires(store, cells[0].pronto) == [good]
+
+
+def test_a_button_added_by_hand_keeps_its_match(wired, pack):
+    """Its code is no setting of the Remote, so its index knows nothing
+    of the value and has nothing to say about it."""
+    store, _listener, _trigger, _cells = wired
+    other = pack[1][20]
+    added = wig_trigger(other.pronto, "Added", "r1", origin="clip")
+    store._triggers[added.id] = added
+    assert _fires(store, other.pronto) == [added]
+
+
+def test_two_settings_that_share_a_value_both_keep_their_triggers(wired):
+    """The index names neither. A trigger on one of them still fires, as
+    it did before the Remote was asked anything."""
+    store, listener, _trigger, cells = wired
+    index = listener._index_cache["r1"]
+    value = _norm(cells[0].pronto)
+    index.norm_fp.refs.pop(value)
+    index.norm_fp.ambiguous.add(value)
+    good = wig_trigger(cells[0].pronto, "Good", "r1", origin="matrix")
+    store._triggers[good.id] = good
+    assert _fires(store, cells[0].pronto) == [good]
+
+
+def test_other_remotes_triggers_are_not_asked(wired):
+    store, _listener, trigger, _cells = wired
+    trigger.trigger_remote_id = None
+    assert _fires(store, trigger.code) == [trigger]
