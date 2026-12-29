@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - In the Companion app, an empty band no longer shows between the status bar and HAIR's top bar on Home Assistant 2026.8.2 or later. Reported by @chrisch4n (#416).
+- HAIR hears more presses from remotes whose format it can't read. It compares such a press with the file by which gaps are short and which are long, and one odd gap at the start of the code could throw that off, so a good press matched nothing (#408).
+- Some climate remotes start every code with the same opening. A rough press of any setting could then be heard as one particular setting, and could fire a trigger made from it. The shared opening no longer names a setting or fires a trigger.
+- A short fragment ahead of the real code no longer counts as the code. In a few climate files every setting began with the same fragment, so a trigger made from one setting fired on all of them. Such a trigger now stays quiet, because HAIR can't tell those settings apart.
+
+After the update HAIR rebuilds its index of each climate remote once. No trigger or pinned Device is removed.
 
 ## [1.8.1] - 2026-12-27 -- Power Fade
 
