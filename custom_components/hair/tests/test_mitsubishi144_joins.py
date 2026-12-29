@@ -913,7 +913,7 @@ async def test_learned_commands_and_triggers_keep_matching_across_the_backfill()
 def test_an_index_stored_under_the_old_digest_is_rebuilt(tmp_path):
     """The map's content and the lists both moved, so ``field_map_digest``
     moved and every stored index rebuilds once at the next boot; the
-    format stays ``/10``. A ``/10`` payload stamped with the digest of
+    format did not move for it. A payload stamped with the digest of
     the base (the old map, the family unlisted) or of the pass's map
     alone is refused; the same payload with the current digest loads."""
     from custom_components.hair.matrix_store import (
@@ -927,7 +927,7 @@ def test_an_index_stored_under_the_old_digest_is_rebuilt(tmp_path):
     _ml._build_and_store_index(str(tmp_path), "r1", matrix, "C")
     assert _ml._load_stored_index(str(tmp_path), "r1", "C") is not None
     payload = load_cell_index(tmp_path, "r1")
-    assert payload["format"] == _ml.INDEX_FORMAT == "hair-cell-index/11"
+    assert payload["format"] == _ml.INDEX_FORMAT == "hair-cell-index/12"
     assert payload["maps"] == idm.field_map_digest()
     for old in ("29bdf2fb7ca60ddd", "3e8806340146580d"):
         assert old != idm.field_map_digest()

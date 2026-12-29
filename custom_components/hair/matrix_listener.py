@@ -630,6 +630,7 @@ def build_cell_index(
         canonical_pronto,
         norm_fingerprint,
         read_bytes_form,
+        shared_opening_fingerprint,
         whole_code_discriminator,
     )
     from .wig_climate import (
@@ -688,14 +689,18 @@ def build_cell_index(
                 and not _same_before(held[-1][1], code)):
             refused_before[tier][key] = None
         if any(other != code for _hit, other, _waveform in held):
-            poisoned[tier].add(key)
-            del claims[tier][key]
-            stores[tier].pop(key, None)
-            if tier == "norm_fp":
-                index.norm_fp.ambiguous.add(key)
+            _refuse(tier, key)
             return
         held.append((hit, code, waveform))
         stores[tier][key] = hit
+
+    def _refuse(tier: str, key: Any) -> None:
+        """Let ``key`` name nothing, whoever claimed it or will."""
+        poisoned[tier].add(key)
+        claims[tier].pop(key, None)
+        stores[tier].pop(key, None)
+        if tier == "norm_fp":
+            index.norm_fp.ambiguous.add(key)
 
     # Every indexed code in the order it was added, for the merged
     # groups: see ``_merged_groups``.
@@ -786,6 +791,15 @@ def build_cell_index(
                           waveform, unread))
         if waveform:
             _claim("norm_fp", waveform, code, hit, waveform)
+        # A SHARED OPENING NAMES NO SETTING. A press the map cannot read
+        # gives the value of the family's opening frame, which every
+        # setting shares. Refused outright rather than claimed: a remote
+        # holding one setting would be its only claimant. A damaged code
+        # no map reads is stored under that value too, and would answer
+        # every such press.
+        opening = shared_opening_fingerprint(identity.raw_timings)
+        if opening and opening != waveform:
+            _refuse("norm_fp", opening)
         indexed.append(_Indexed(
             hit=hit, cell=cell, lattice=lattice, inner=_inner_code(code),
             power=hit.power is not None,
@@ -2273,7 +2287,9 @@ def _cell_in_hit_lattice(
 # has nothing to say which keys answer last, and to /11 when the
 # normalized tier learned what its cells read as (``norm_readings``): a
 # /10 index carries no readings, so read back it would never compare a
-# capture with its cell, and nothing would say so. A stored index of an
+# capture with its cell, and nothing would say so, and to /12 when the
+# opening a family's settings share stopped naming any of them: a /11
+# index can answer it with one setting. A stored index of an
 # older format is simply not read, so every lattice rebuilds once and gains the new map;
 # the rebuild is the same seconds-of-work the first build was.
 #
@@ -2291,7 +2307,7 @@ def _cell_in_hit_lattice(
 # MITSUBISHI144 on both identity lists, and ``field_map_digest`` hashes
 # the lists, so every index stored before them is refused by its digest
 # and rebuilt. A change to those guards on its own would need this bump.
-INDEX_FORMAT = "hair-cell-index/11"
+INDEX_FORMAT = "hair-cell-index/12"
 
 
 def _hit_to_row(hit: CellHit, group: int | None = None) -> list:

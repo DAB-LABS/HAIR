@@ -1502,7 +1502,11 @@ def norm_fingerprint(timings: list[int] | None) -> str | None:
     structure at all (every run in one level) -- such a value would
     match anything of the same length and is worse than no answer.
     """
-    edges = canonical_edges(identity_frame(timings))
+    return _norm_of_edges(canonical_edges(identity_frame(timings)))
+
+
+def _norm_of_edges(edges: list[int]) -> str | None:
+    """``norm_fingerprint`` of a frame already picked out."""
     marks = edges[0::2]
     spaces = edges[1::2]
     # Also the degenerate case (GH #108): an all-zero code strips to no
@@ -1521,6 +1525,21 @@ def norm_fingerprint(timings: list[int] | None) -> str | None:
     ]
     payload = f"{len(edges)}|" + "".join(str(level) for level in sequence)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def shared_opening_fingerprint(timings: list[int] | None) -> str | None:
+    """The value a press of this code gives when no map can read it.
+
+    A family whose identity is its setting frame opens with a frame that
+    is the same for every setting. A press too rough for the map to read
+    falls back to that first frame, so its value says which family was
+    pressed and nothing about the setting. None when the code is already
+    identified by its first frame.
+    """
+    first = canonical_edges(first_frame(canonical_edges(timings)))
+    if first == canonical_edges(identity_frame(timings)):
+        return None
+    return _norm_of_edges(first)
 
 
 def _value_levels(values: list[int], ratio: float) -> list[int]:

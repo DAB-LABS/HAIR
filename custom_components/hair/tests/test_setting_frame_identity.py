@@ -385,7 +385,7 @@ class TestTheGroupingKeyHoldsStill:
 
 class TestTheStoredIndex:
 
-    def test_the_format_is_11_and_a_10_is_rejected(self, tmp_path):
+    def test_the_format_before_this_one_is_rejected(self, tmp_path):
         from custom_components.hair.matrix_listener import (
             _build_and_store_index,
             _load_stored_index,
@@ -395,12 +395,12 @@ class TestTheStoredIndex:
         matrix = _pack_matrix("DAIKIN216.json")
         write_matrix(tmp_path, "r1", matrix)
         _build_and_store_index(str(tmp_path), "r1", matrix, "C")
-        assert INDEX_FORMAT == "hair-cell-index/11"
+        assert INDEX_FORMAT == "hair-cell-index/12"
         assert _load_stored_index(str(tmp_path), "r1", "C") is not None
 
         path = index_path(tmp_path, "r1")
         payload = _json.loads(path.read_text())
-        payload["format"] = "hair-cell-index/10"
+        payload["format"] = "hair-cell-index/11"
         path.write_text(_json.dumps(payload))
         assert _load_stored_index(str(tmp_path), "r1", "C") is None
 
