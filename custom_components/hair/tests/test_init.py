@@ -325,6 +325,29 @@ class TestPanelRegistration:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("error", [NameError, TypeError, ValueError])
+    async def test_a_function_that_cannot_be_read_still_registers(self, error):
+        """The panel goes up without the safe area argument."""
+        hass = _fake_hass()
+        hass.data[DOMAIN] = {}
+        seen = []
+
+        class Register:
+            @property
+            def __signature__(self):
+                raise error("a type hint that is not there")
+
+            async def __call__(self, hass, **kwargs):
+                seen.append(kwargs)
+
+        with patch("custom_components.hair.panel_custom") as mock_pc:
+            mock_pc.async_register_panel = Register()
+            await _async_register_panel(hass, _fake_entry())
+
+        assert len(seen) == 1
+        assert "handle_safe_area" not in seen[0]
+
+    @pytest.mark.asyncio
     async def test_panel_registers_static_path_when_bundle_exists(self):
         hass = _fake_hass()
         entry = _fake_entry()

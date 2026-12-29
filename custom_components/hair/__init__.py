@@ -364,8 +364,13 @@ async def _async_register_panel(
     # band. Older versions reject the argument, so ask the function.
     safe_area: dict[str, bool] = {}
     register = panel_custom.async_register_panel
-    if "handle_safe_area" in inspect.signature(register).parameters:
-        safe_area["handle_safe_area"] = True
+    try:
+        if "handle_safe_area" in inspect.signature(register).parameters:
+            safe_area["handle_safe_area"] = True
+    except (NameError, TypeError, ValueError):
+        # Python 3.14 reads the type hints too, and one may name something
+        # that only a type checker imports. The panel works without this.
+        _LOGGER.debug("Could not read the panel registration's arguments")
 
     await register(
         hass,
