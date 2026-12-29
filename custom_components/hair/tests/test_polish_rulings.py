@@ -1148,6 +1148,44 @@ class TestTheCompactPanelHeader:
         assert '<div class="tab-bar">' in text
 
 
+
+class TestTheTabRowIsOneLine:
+    """The tab row slides when the tabs do not fit, whatever the screen's
+    width: a docked sidebar leaves the panel less room than that says."""
+
+    @staticmethod
+    def _rule(selector: str) -> tuple[str, int]:
+        """A rule's body, and how many braces it sits inside."""
+        css = _read("ha-panel-ir-devices.ts").split("static styles", 1)[1]
+        start = css.index(selector + " {")
+        depth = css[:start].count("{") - css[:start].count("}")
+        return css[start:].split("{", 1)[1].split("}", 1)[0], depth
+
+    def test_it_slides_at_every_width(self):
+        _, top = self._rule(".tab-bar")
+        body, depth = self._rule(".tab-scroll")
+        assert depth == top, "the sliding row must not sit in a media query"
+        assert "overflow-x: auto" in body
+        assert "min-width: 0" in body
+        assert "flex-wrap: wrap" not in body
+        for edge in (".tab-scroll.fade-start", ".tab-scroll.fade-end"):
+            assert self._rule(edge)[1] == top
+
+    def test_the_tabs_and_the_mascot_do_not_shrink(self):
+        tab, _ = self._rule(".tab-scroll .tab")
+        assert "flex: none" in tab
+        assert "white-space: nowrap" in tab
+        assert "flex: none" in self._rule(".brand-block")[0]
+
+    def test_the_active_tab_follows_a_new_width(self):
+        text = _read("ha-panel-ir-devices.ts")
+        observer = text.split("new ResizeObserver(", 1)[1].split("});", 1)[0]
+        assert "_followTabRowWidth()" in observer
+        follow = text.split("private _followTabRowWidth()", 1)[1].split("\n    }", 1)[0]
+        assert "if (width === this._tabRowWidth) return;" in follow
+        assert "_scrollActiveTabIntoView(true)" in follow
+
+
 class TestTheTabsIntroduceThemselves:
     """Signpost 3, third follow-up (2026-08-15): every non-Devices tab
     used to show its own name twice -- once in its own icon+title+count

@@ -24052,7 +24052,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
                 margin-right: auto;
                 line-height: 1.5;
             }
-        `,qe],e([he({attribute:!1})],Jp.prototype,"api",void 0),e([he({attribute:!1})],Jp.prototype,"hass",void 0),e([ge()],Jp.prototype,"_device",void 0),e([ge()],Jp.prototype,"_loading",void 0),e([ge()],Jp.prototype,"_candyOpen",void 0),e([ge()],Jp.prototype,"_error",void 0),e([ge()],Jp.prototype,"_triggers",void 0),e([ge()],Jp.prototype,"_receivers",void 0),e([ge()],Jp.prototype,"_hasReceivers",void 0),e([ge()],Jp.prototype,"_fs",void 0),e([ge()],Jp.prototype,"_menuOpen",void 0),e([ge()],Jp.prototype,"_heard",void 0),e([ge()],Jp.prototype,"_history",void 0),e([ge()],Jp.prototype,"_hairDevices",void 0),e([ge()],Jp.prototype,"_bloomIds",void 0),e([ge()],Jp.prototype,"_assignSignal",void 0),e([ge()],Jp.prototype,"_assignedPopover",void 0),e([ge()],Jp.prototype,"_triggerDialog",void 0),e([ge()],Jp.prototype,"_triggerEditDialog",void 0),e([ge()],Jp.prototype,"_triggerPopover",void 0),e([ge()],Jp.prototype,"_confirmDeleteTriggerId",void 0),e([ge()],Jp.prototype,"_deleteSignal",void 0),e([ge()],Jp.prototype,"_editSignal",void 0),e([ge()],Jp.prototype,"_testDialog",void 0),e([ge()],Jp.prototype,"_testEmitters",void 0),e([ge()],Jp.prototype,"_testingSignalId",void 0),e([ge()],Jp.prototype,"_testResult",void 0),Jp=e([ve("ir-mirror")],Jp);let Qp=class extends ce{constructor(){super(...arguments),this.narrow=!1,this._activeTab="devices",this._devices=[],this._expandedDeviceId=null,this._focusRowId=null,this._loading=!0,this._error=null,this._notice=null,this._addDialogOpen=!1,this._addRemoteDialogOpen=!1,this._addDialogDropSource=null,this._addRemoteDialogDropSource=null,this._triggerRemotes=[],this._pendingPluckEntity="",this._ownMenuNeeded=!1,this._tabFade={start:!1,end:!1},this._observedMenuButton=null,this._api=null}connectedCallback(){super.connectedCallback(),this.hass&&this._init(),"undefined"!=typeof ResizeObserver&&(this._resizeObserver=new ResizeObserver(()=>{this._measureMenuButton(),this._measureTabFade()}),this._resizeObserver.observe(this),this._observedMenuButton=null)}disconnectedCallback(){super.disconnectedCallback(),this._resizeObserver?.disconnect(),this._resizeObserver=void 0,this._observedMenuButton=null}_measureMenuButton(){const e=this.shadowRoot?.querySelector("ha-menu-button");e&&e!==this._observedMenuButton&&this._resizeObserver&&(this._observedMenuButton&&this._resizeObserver.unobserve(this._observedMenuButton),this._resizeObserver.observe(e),this._observedMenuButton=e);let t=!1;if(e){const i=e.getBoundingClientRect();t=e.getClientRects().length>0&&i.width>0&&i.height>0}this._ownMenuNeeded===t&&(this._ownMenuNeeded=!t)}_tabScroller(){return this.shadowRoot?.querySelector(".tab-scroll")??null}_measureTabFade(){const e=this._tabScroller();if(!e)return;const t=e.scrollLeft>1,i=e.scrollLeft+e.clientWidth<e.scrollWidth-1;t===this._tabFade.start&&i===this._tabFade.end||(this._tabFade={start:t,end:i})}_scrollActiveTabIntoView(){const e=this._tabScroller(),t=e?.querySelector(".tab.active");if(!e||!t||e.scrollWidth<=e.clientWidth)return;let i=null;if(t.offsetLeft-24<e.scrollLeft?i=Math.max(0,t.offsetLeft-24):t.offsetLeft+t.offsetWidth+24>e.scrollLeft+e.clientWidth&&(i=t.offsetLeft+t.offsetWidth+24-e.clientWidth),null===i)return;const o="function"==typeof window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;e.scrollTo({left:i,behavior:o?"auto":"smooth"})}updated(e){this._measureMenuButton(),e.has("_activeTab")&&this._scrollActiveTabIntoView(),this._measureTabFade(),e.has("hass")&&this.hass&&(function(e){const t=e||"en";if(t!==Re){Re=t;try{Te=new Intl.PluralRules(t)}catch{Te=new Intl.PluralRules("en")}}const i=t.toLowerCase();let o="en";if(Ae[i])o=i;else{const e=i.split("-")[0];Ae[e]&&(o=e)}Ce=o}(this.hass.language),this.hass.language!==this._lastLanguage&&(this._lastLanguage=this.hass.language,this.requestUpdate()),this._api||this._init())}_init(){this._api=new ke(this.hass),this._refreshDevices({showSpinner:!0}),this._refreshTriggerRemotes()}async _refreshDevices(e={}){if(this._api){e.showSpinner&&(this._loading=!0);try{this._devices=await this._api.listDevices(),this._error=null,this._notice=Pe(this._notice,{kind:"refreshed"})}catch(e){this._error=je("panel.load_failed",{message:e.message})}finally{e.showSpinner&&(this._loading=!1)}}}async _refreshTriggerRemotes(){if(this._api)try{this._triggerRemotes=await this._api.listTriggerRemotes()}catch{}}_toggleDevice(e){this._expandedDeviceId=this._expandedDeviceId===e?null:e}_openAddDialog(e){this._addDialogOpen=!0,this._addDialogDropSource=e?.detail?.dropSource??null}_openAddRemoteDialog(e){this._addRemoteDialogOpen=!0,this._addRemoteDialogDropSource=e?.detail?.dropSource??null}_onDropUploadFailed(e){this._notice=Pe(this._notice,{kind:"drop-failed"}),this._error=e.detail}_onDropUploadLanded(e){this._notice=Pe(this._notice,{kind:"landed",text:e.detail})}_dismissNotice(){this._notice=Pe(this._notice,{kind:"dismissed"})}_onNavigatePlucker(e){this._pendingPluckEntity=e.detail?.vendor_entity_id??"",this._switchTab("plucker")}_onNavigateDevice(e){this._switchTab("devices"),this._expandedDeviceId=e.detail}_onNavigateRow(e){this._switchTab("devices"),this._expandedDeviceId=e.detail.id,this._focusRowId=e.detail.focus??Nl}_closeAddDialog(){this._addDialogOpen=!1,this._addDialogDropSource=null}_closeAddRemoteDialog(){this._addRemoteDialogOpen=!1,this._addRemoteDialogDropSource=null}async _onDeviceCreated(e){this._addDialogOpen=!1,this._addDialogDropSource=null,await this._refreshDevices(),this._expandedDeviceId=e.detail.id}async _onDeviceChanged(){await this._refreshDevices()}async _onDeviceDeleted(){this._expandedDeviceId=null,await this._refreshDevices()}async _onRemoteCreated(e){this._addRemoteDialogOpen=!1,this._addRemoteDialogDropSource=null,await this._refreshTriggerRemotes()}async _onRemoteDeleted(){await this._refreshTriggerRemotes()}async _onRemoteChanged(){await this._refreshTriggerRemotes()}_switchTab(e){this._expandedDeviceId=null,this._activeTab=e,"devices"===e&&(this._refreshDevices(),this._refreshTriggerRemotes())}_openHaSidebar(){this.dispatchEvent(new Event("hass-toggle-menu",{bubbles:!0,composed:!0}))}_noSidebarBeside(){return this.narrow||"always_hidden"===this.hass?.dockedSidebar||!0===this.hass?.kioskMode}render(){return this._api?U`
+        `,qe],e([he({attribute:!1})],Jp.prototype,"api",void 0),e([he({attribute:!1})],Jp.prototype,"hass",void 0),e([ge()],Jp.prototype,"_device",void 0),e([ge()],Jp.prototype,"_loading",void 0),e([ge()],Jp.prototype,"_candyOpen",void 0),e([ge()],Jp.prototype,"_error",void 0),e([ge()],Jp.prototype,"_triggers",void 0),e([ge()],Jp.prototype,"_receivers",void 0),e([ge()],Jp.prototype,"_hasReceivers",void 0),e([ge()],Jp.prototype,"_fs",void 0),e([ge()],Jp.prototype,"_menuOpen",void 0),e([ge()],Jp.prototype,"_heard",void 0),e([ge()],Jp.prototype,"_history",void 0),e([ge()],Jp.prototype,"_hairDevices",void 0),e([ge()],Jp.prototype,"_bloomIds",void 0),e([ge()],Jp.prototype,"_assignSignal",void 0),e([ge()],Jp.prototype,"_assignedPopover",void 0),e([ge()],Jp.prototype,"_triggerDialog",void 0),e([ge()],Jp.prototype,"_triggerEditDialog",void 0),e([ge()],Jp.prototype,"_triggerPopover",void 0),e([ge()],Jp.prototype,"_confirmDeleteTriggerId",void 0),e([ge()],Jp.prototype,"_deleteSignal",void 0),e([ge()],Jp.prototype,"_editSignal",void 0),e([ge()],Jp.prototype,"_testDialog",void 0),e([ge()],Jp.prototype,"_testEmitters",void 0),e([ge()],Jp.prototype,"_testingSignalId",void 0),e([ge()],Jp.prototype,"_testResult",void 0),Jp=e([ve("ir-mirror")],Jp);let Qp=class extends ce{constructor(){super(...arguments),this.narrow=!1,this._activeTab="devices",this._devices=[],this._expandedDeviceId=null,this._focusRowId=null,this._loading=!0,this._error=null,this._notice=null,this._addDialogOpen=!1,this._addRemoteDialogOpen=!1,this._addDialogDropSource=null,this._addRemoteDialogDropSource=null,this._triggerRemotes=[],this._pendingPluckEntity="",this._ownMenuNeeded=!1,this._tabFade={start:!1,end:!1},this._tabRowWidth=0,this._observedMenuButton=null,this._api=null}connectedCallback(){super.connectedCallback(),this.hass&&this._init(),"undefined"!=typeof ResizeObserver&&(this._resizeObserver=new ResizeObserver(()=>{this._measureMenuButton(),this._followTabRowWidth(),this._measureTabFade()}),this._resizeObserver.observe(this),this._observedMenuButton=null)}disconnectedCallback(){super.disconnectedCallback(),this._resizeObserver?.disconnect(),this._resizeObserver=void 0,this._observedMenuButton=null}_measureMenuButton(){const e=this.shadowRoot?.querySelector("ha-menu-button");e&&e!==this._observedMenuButton&&this._resizeObserver&&(this._observedMenuButton&&this._resizeObserver.unobserve(this._observedMenuButton),this._resizeObserver.observe(e),this._observedMenuButton=e);let t=!1;if(e){const i=e.getBoundingClientRect();t=e.getClientRects().length>0&&i.width>0&&i.height>0}this._ownMenuNeeded===t&&(this._ownMenuNeeded=!t)}_tabScroller(){return this.shadowRoot?.querySelector(".tab-scroll")??null}_measureTabFade(){const e=this._tabScroller();if(!e)return;const t=e.scrollLeft>1,i=e.scrollLeft+e.clientWidth<e.scrollWidth-1;t===this._tabFade.start&&i===this._tabFade.end||(this._tabFade={start:t,end:i})}_followTabRowWidth(){const e=this._tabScroller()?.clientWidth??0;e!==this._tabRowWidth&&(this._tabRowWidth=e,this._scrollActiveTabIntoView(!0))}_wheelTabs(e){const t=this._tabScroller();if(!t||e.ctrlKey||e.shiftKey||Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;const i=t.scrollLeft;t.scrollLeft+=0===e.deltaMode?e.deltaY:16*e.deltaY,t.scrollLeft!==i&&e.preventDefault()}_focusTab(e){const t=e.target;t.matches(":focus-visible")&&this._scrollTabIntoView(t)}_scrollActiveTabIntoView(e=!1){const t=this._tabScroller()?.querySelector(".tab.active");this._scrollTabIntoView(t,e)}_scrollTabIntoView(e,t=!1){const i=this._tabScroller();if(!i||!e||i.scrollWidth<=i.clientWidth)return;let o=null;if(e.offsetLeft-24<i.scrollLeft?o=Math.max(0,e.offsetLeft-24):e.offsetLeft+e.offsetWidth+24>i.scrollLeft+i.clientWidth&&(o=e.offsetLeft+e.offsetWidth+24-i.clientWidth),null===o)return;const n=t||"function"==typeof window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;i.scrollTo({left:o,behavior:n?"auto":"smooth"})}updated(e){this._measureMenuButton(),e.has("_activeTab")&&this._scrollActiveTabIntoView(),this._measureTabFade(),e.has("hass")&&this.hass&&(function(e){const t=e||"en";if(t!==Re){Re=t;try{Te=new Intl.PluralRules(t)}catch{Te=new Intl.PluralRules("en")}}const i=t.toLowerCase();let o="en";if(Ae[i])o=i;else{const e=i.split("-")[0];Ae[e]&&(o=e)}Ce=o}(this.hass.language),this.hass.language!==this._lastLanguage&&(this._lastLanguage=this.hass.language,this.requestUpdate()),this._api||this._init())}_init(){this._api=new ke(this.hass),this._refreshDevices({showSpinner:!0}),this._refreshTriggerRemotes()}async _refreshDevices(e={}){if(this._api){e.showSpinner&&(this._loading=!0);try{this._devices=await this._api.listDevices(),this._error=null,this._notice=Pe(this._notice,{kind:"refreshed"})}catch(e){this._error=je("panel.load_failed",{message:e.message})}finally{e.showSpinner&&(this._loading=!1)}}}async _refreshTriggerRemotes(){if(this._api)try{this._triggerRemotes=await this._api.listTriggerRemotes()}catch{}}_toggleDevice(e){this._expandedDeviceId=this._expandedDeviceId===e?null:e}_openAddDialog(e){this._addDialogOpen=!0,this._addDialogDropSource=e?.detail?.dropSource??null}_openAddRemoteDialog(e){this._addRemoteDialogOpen=!0,this._addRemoteDialogDropSource=e?.detail?.dropSource??null}_onDropUploadFailed(e){this._notice=Pe(this._notice,{kind:"drop-failed"}),this._error=e.detail}_onDropUploadLanded(e){this._notice=Pe(this._notice,{kind:"landed",text:e.detail})}_dismissNotice(){this._notice=Pe(this._notice,{kind:"dismissed"})}_onNavigatePlucker(e){this._pendingPluckEntity=e.detail?.vendor_entity_id??"",this._switchTab("plucker")}_onNavigateDevice(e){this._switchTab("devices"),this._expandedDeviceId=e.detail}_onNavigateRow(e){this._switchTab("devices"),this._expandedDeviceId=e.detail.id,this._focusRowId=e.detail.focus??Nl}_closeAddDialog(){this._addDialogOpen=!1,this._addDialogDropSource=null}_closeAddRemoteDialog(){this._addRemoteDialogOpen=!1,this._addRemoteDialogDropSource=null}async _onDeviceCreated(e){this._addDialogOpen=!1,this._addDialogDropSource=null,await this._refreshDevices(),this._expandedDeviceId=e.detail.id}async _onDeviceChanged(){await this._refreshDevices()}async _onDeviceDeleted(){this._expandedDeviceId=null,await this._refreshDevices()}async _onRemoteCreated(e){this._addRemoteDialogOpen=!1,this._addRemoteDialogDropSource=null,await this._refreshTriggerRemotes()}async _onRemoteDeleted(){await this._refreshTriggerRemotes()}async _onRemoteChanged(){await this._refreshTriggerRemotes()}_switchTab(e){this._expandedDeviceId=null,this._activeTab=e,"devices"===e&&(this._refreshDevices(),this._refreshTriggerRemotes())}_openHaSidebar(){this.dispatchEvent(new Event("hass-toggle-menu",{bubbles:!0,composed:!0}))}_noSidebarBeside(){return this.narrow||"always_hidden"===this.hass?.dockedSidebar||!0===this.hass?.kioskMode}render(){return this._api?U`
             <ha-top-app-bar-fixed .narrow=${this._noSidebarBeside()}>
                 <ha-menu-button
                     slot="navigationIcon"
@@ -24084,6 +24084,8 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
                 <div
                     class="tab-scroll ${this._tabFade.start?"fade-start":""} ${this._tabFade.end?"fade-end":""}"
                     @scroll=${this._measureTabFade}
+                    @wheel=${this._wheelTabs}
+                    @focusin=${this._focusTab}
                 >
                 <button
                     class="tab devices-tab ${"devices"===this._activeTab?"active":""}"
@@ -24279,6 +24281,7 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             display: flex;
             align-items: center;
             gap: 6px;
+            flex: none;
             margin-left: auto;
             padding-left: 12px;
         }
@@ -24289,9 +24292,8 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             margin: 5px 0;
         }
         /* Mobile pass (2026-10-17, owner kickoff): below the panel's
-           768px breakpoint the tab row is one line that scrolls, so
-           the mascot has no row to ride; it sits in the app bar
-           instead (.bar-mascot). It was hidden below 400px before
+           768px breakpoint the tabs need the whole row, so the mascot
+           sits in the app bar instead (.bar-mascot). It was hidden below 400px before
            (owner ruling 2026-08-23); the line now sits at the one
            breakpoint the panel uses. */
         @media (max-width: 768px) {
@@ -24316,16 +24318,15 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
         /* .brand-name removed with the wordmark, punch list item 5
            (2026-08-17) -- the character-only image is .brand-mark's
            sole child now. */
-        /* The tab row. On a desktop the six tabs fit with room to spare
-           and .tab-scroll keeps its old unconditional wrap, a no-op
-           there. Below 768px it is one row that scrolls sideways
-           (mobile pass, owner kickoff 2026-10-17), replacing the 3+3
-           wrap of 2026-08-15: that wrap was chosen because nothing
-           advertised a scroll, and the soft fade on whichever edge
-           has more tabs past it is now that advertisement. The active
-           tab is scrolled into view on every tab change
-           (_scrollActiveTabIntoView), and keyboard focus scrolls a
-           tab into view on its own. */
+        /* The tab row: one line at every width, which slides sideways
+           when the tabs do not fit. No breakpoint decides it, because
+           the screen's width does not say how much a docked sidebar
+           leaves the panel. The mascot keeps its place at the right and
+           the tabs slide beside it. The soft fade on whichever edge has
+           more tabs past it says that the row slides. The active tab is
+           brought into view on every tab change and every new width
+           (_scrollActiveTabIntoView), and a tab reached with the
+           keyboard too (_focusTab). */
         .tab-bar {
             display: flex;
             align-items: flex-end;
@@ -24336,10 +24337,47 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
         }
         .tab-scroll {
             display: flex;
-            flex-wrap: wrap;
             align-items: flex-end;
             position: relative;
             min-width: 0;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            scrollbar-width: none;
+        }
+        .tab-scroll::-webkit-scrollbar {
+            display: none;
+        }
+        .tab-scroll .tab {
+            flex: none;
+            white-space: nowrap;
+        }
+        /* Inside the button, or the scrolling row would clip it. */
+        .tab-scroll .tab:focus-visible {
+            outline-offset: -2px;
+        }
+        .tab-scroll.fade-end {
+            -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+        }
+        .tab-scroll.fade-start {
+            -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+        }
+        .tab-scroll.fade-start.fade-end {
+            -webkit-mask-image: linear-gradient(
+                to right,
+                transparent,
+                #000 32px,
+                #000 calc(100% - 32px),
+                transparent
+            );
+            mask-image: linear-gradient(
+                to right,
+                transparent,
+                #000 32px,
+                #000 calc(100% - 32px),
+                transparent
+            );
         }
         @media (max-width: 768px) {
             .tab-bar {
@@ -24347,43 +24385,10 @@ function e(e,t,i,o){var n,s=arguments.length,r=s<3?t:null===o?o=Object.getOwnPro
             }
             .tab-scroll {
                 flex: 1 1 auto;
-                flex-wrap: nowrap;
-                overflow-x: auto;
-                overscroll-behavior-x: contain;
-                scrollbar-width: none;
                 padding: 0 8px;
             }
-            .tab-scroll::-webkit-scrollbar {
-                display: none;
-            }
             .tab-scroll .tab {
-                flex: 0 0 auto;
                 padding: 12px 14px;
-                white-space: nowrap;
-            }
-            .tab-scroll.fade-end {
-                -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-                mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-            }
-            .tab-scroll.fade-start {
-                -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-                mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-            }
-            .tab-scroll.fade-start.fade-end {
-                -webkit-mask-image: linear-gradient(
-                    to right,
-                    transparent,
-                    #000 32px,
-                    #000 calc(100% - 32px),
-                    transparent
-                );
-                mask-image: linear-gradient(
-                    to right,
-                    transparent,
-                    #000 32px,
-                    #000 calc(100% - 32px),
-                    transparent
-                );
             }
         }
         .tab-spacer {

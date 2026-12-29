@@ -68,6 +68,9 @@ export class HaPanelIrDevices extends LitElement {
         start: false,
         end: false,
     };
+    /** The tab row's width when last measured, so a turn of the phone or
+     *  an opened sidebar is told from every other resize. */
+    private _tabRowWidth = 0;
     private _resizeObserver?: ResizeObserver;
     private _observedMenuButton: Element | null = null;
 
@@ -87,6 +90,7 @@ export class HaPanelIrDevices extends LitElement {
         if (typeof ResizeObserver !== "undefined") {
             this._resizeObserver = new ResizeObserver(() => {
                 this._measureMenuButton();
+                this._followTabRowWidth();
                 this._measureTabFade();
             });
             this._resizeObserver.observe(this);
@@ -152,12 +156,43 @@ export class HaPanelIrDevices extends LitElement {
         }
     }
 
-    /** On a phone the tab row scrolls; bring the active tab into it.
-     *  Instant under reduced motion, smooth otherwise. Only the row
-     *  scrolls, never the page. */
-    private _scrollActiveTabIntoView(): void {
+    /** Keep the active tab in the row when the row gets a new width. Only
+     *  then: any other resize would undo the user's own sliding. */
+    private _followTabRowWidth(): void {
+        const width = this._tabScroller()?.clientWidth ?? 0;
+        if (width === this._tabRowWidth) return;
+        this._tabRowWidth = width;
+        this._scrollActiveTabIntoView(true);
+    }
+
+    /** A plain mouse wheel slides the row, which shows no scrollbar. At
+     *  either end the wheel is the page's again. */
+    private _wheelTabs(ev: WheelEvent): void {
         const s = this._tabScroller();
-        const a = s?.querySelector(".tab.active") as HTMLElement | null;
+        if (!s || ev.ctrlKey || ev.shiftKey || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
+        const before = s.scrollLeft;
+        s.scrollLeft += ev.deltaMode === 0 ? ev.deltaY : ev.deltaY * 16;
+        if (s.scrollLeft !== before) ev.preventDefault();
+    }
+
+    /** A tab reached with the keyboard comes into the row whole: the
+     *  browser leaves one that is partly in view where it is. A press
+     *  does not count, or the row would move under the pointer. */
+    private _focusTab(ev: FocusEvent): void {
+        const tab = ev.target as HTMLElement;
+        if (tab.matches(":focus-visible")) this._scrollTabIntoView(tab);
+    }
+
+    private _scrollActiveTabIntoView(instant = false): void {
+        const a = this._tabScroller()?.querySelector(".tab.active");
+        this._scrollTabIntoView(a as HTMLElement | null | undefined, instant);
+    }
+
+    /** When the tab row slides, bring a tab into it. Instant when asked
+     *  and under reduced motion, smooth otherwise. Only the row scrolls,
+     *  never the page. */
+    private _scrollTabIntoView(a?: HTMLElement | null, instant = false): void {
+        const s = this._tabScroller();
         if (!s || !a || s.scrollWidth <= s.clientWidth) return;
         const pad = 24;
         let left: number | null = null;
@@ -168,8 +203,9 @@ export class HaPanelIrDevices extends LitElement {
         }
         if (left === null) return;
         const reduce =
-            typeof window.matchMedia === "function" &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            instant ||
+            (typeof window.matchMedia === "function" &&
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches);
         s.scrollTo({ left, behavior: reduce ? "auto" : "smooth" });
     }
 
@@ -474,6 +510,8 @@ export class HaPanelIrDevices extends LitElement {
                         ? "fade-end"
                         : ""}"
                     @scroll=${this._measureTabFade}
+                    @wheel=${this._wheelTabs}
+                    @focusin=${this._focusTab}
                 >
                 <button
                     class="tab devices-tab ${this._activeTab === "devices" ? "active" : ""}"
@@ -695,6 +733,7 @@ export class HaPanelIrDevices extends LitElement {
             display: flex;
             align-items: center;
             gap: 6px;
+            flex: none;
             margin-left: auto;
             padding-left: 12px;
         }
@@ -705,9 +744,8 @@ export class HaPanelIrDevices extends LitElement {
             margin: 5px 0;
         }
         /* Mobile pass (2026-10-17, owner kickoff): below the panel's
-           768px breakpoint the tab row is one line that scrolls, so
-           the mascot has no row to ride; it sits in the app bar
-           instead (.bar-mascot). It was hidden below 400px before
+           768px breakpoint the tabs need the whole row, so the mascot
+           sits in the app bar instead (.bar-mascot). It was hidden below 400px before
            (owner ruling 2026-08-23); the line now sits at the one
            breakpoint the panel uses. */
         @media (max-width: 768px) {
@@ -732,16 +770,15 @@ export class HaPanelIrDevices extends LitElement {
         /* .brand-name removed with the wordmark, punch list item 5
            (2026-08-17) -- the character-only image is .brand-mark's
            sole child now. */
-        /* The tab row. On a desktop the six tabs fit with room to spare
-           and .tab-scroll keeps its old unconditional wrap, a no-op
-           there. Below 768px it is one row that scrolls sideways
-           (mobile pass, owner kickoff 2026-10-17), replacing the 3+3
-           wrap of 2026-08-15: that wrap was chosen because nothing
-           advertised a scroll, and the soft fade on whichever edge
-           has more tabs past it is now that advertisement. The active
-           tab is scrolled into view on every tab change
-           (_scrollActiveTabIntoView), and keyboard focus scrolls a
-           tab into view on its own. */
+        /* The tab row: one line at every width, which slides sideways
+           when the tabs do not fit. No breakpoint decides it, because
+           the screen's width does not say how much a docked sidebar
+           leaves the panel. The mascot keeps its place at the right and
+           the tabs slide beside it. The soft fade on whichever edge has
+           more tabs past it says that the row slides. The active tab is
+           brought into view on every tab change and every new width
+           (_scrollActiveTabIntoView), and a tab reached with the
+           keyboard too (_focusTab). */
         .tab-bar {
             display: flex;
             align-items: flex-end;
@@ -752,10 +789,47 @@ export class HaPanelIrDevices extends LitElement {
         }
         .tab-scroll {
             display: flex;
-            flex-wrap: wrap;
             align-items: flex-end;
             position: relative;
             min-width: 0;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            scrollbar-width: none;
+        }
+        .tab-scroll::-webkit-scrollbar {
+            display: none;
+        }
+        .tab-scroll .tab {
+            flex: none;
+            white-space: nowrap;
+        }
+        /* Inside the button, or the scrolling row would clip it. */
+        .tab-scroll .tab:focus-visible {
+            outline-offset: -2px;
+        }
+        .tab-scroll.fade-end {
+            -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+        }
+        .tab-scroll.fade-start {
+            -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+        }
+        .tab-scroll.fade-start.fade-end {
+            -webkit-mask-image: linear-gradient(
+                to right,
+                transparent,
+                #000 32px,
+                #000 calc(100% - 32px),
+                transparent
+            );
+            mask-image: linear-gradient(
+                to right,
+                transparent,
+                #000 32px,
+                #000 calc(100% - 32px),
+                transparent
+            );
         }
         @media (max-width: 768px) {
             .tab-bar {
@@ -763,43 +837,10 @@ export class HaPanelIrDevices extends LitElement {
             }
             .tab-scroll {
                 flex: 1 1 auto;
-                flex-wrap: nowrap;
-                overflow-x: auto;
-                overscroll-behavior-x: contain;
-                scrollbar-width: none;
                 padding: 0 8px;
             }
-            .tab-scroll::-webkit-scrollbar {
-                display: none;
-            }
             .tab-scroll .tab {
-                flex: 0 0 auto;
                 padding: 12px 14px;
-                white-space: nowrap;
-            }
-            .tab-scroll.fade-end {
-                -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-                mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-            }
-            .tab-scroll.fade-start {
-                -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-                mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-            }
-            .tab-scroll.fade-start.fade-end {
-                -webkit-mask-image: linear-gradient(
-                    to right,
-                    transparent,
-                    #000 32px,
-                    #000 calc(100% - 32px),
-                    transparent
-                );
-                mask-image: linear-gradient(
-                    to right,
-                    transparent,
-                    #000 32px,
-                    #000 calc(100% - 32px),
-                    transparent
-                );
             }
         }
         .tab-spacer {

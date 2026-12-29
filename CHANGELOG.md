@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- On phones, the mascot is back, small, at the right end of the top bar.
+- On phones, a small mascot sits at the right end of the top bar.
+- The tab row stays on one line and slides sideways when the tabs do not fit, also beside an open sidebar.
 
 ### Fixed
 
