@@ -289,6 +289,42 @@ class TestPanelRegistration:
         assert hass.data[DOMAIN].get("_panel_registered") is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("supported", [True, False])
+    async def test_safe_area_is_claimed_only_where_home_assistant_asks(
+        self, supported
+    ):
+        """An older Home Assistant rejects the argument, so it gets none."""
+        hass = _fake_hass()
+        hass.data[DOMAIN] = {}
+        seen = {}
+
+        async def with_argument(
+            hass, frontend_url_path, webcomponent_name, sidebar_title=None,
+            sidebar_icon=None, js_url=None, module_url=None,
+            embed_iframe=False, trust_external=False, config=None,
+            require_admin=False, config_panel_domain=None,
+            handle_safe_area=False,
+        ):
+            seen["handle_safe_area"] = handle_safe_area
+
+        async def without_argument(
+            hass, frontend_url_path, webcomponent_name, sidebar_title=None,
+            sidebar_icon=None, js_url=None, module_url=None,
+            embed_iframe=False, trust_external=False, config=None,
+            require_admin=False, config_panel_domain=None,
+        ):
+            seen["registered"] = True
+
+        register = with_argument if supported else without_argument
+        with patch("custom_components.hair.panel_custom") as mock_pc:
+            mock_pc.async_register_panel = register
+            await _async_register_panel(hass, _fake_entry())
+
+        assert seen == (
+            {"handle_safe_area": True} if supported else {"registered": True}
+        )
+
+    @pytest.mark.asyncio
     async def test_panel_registers_static_path_when_bundle_exists(self):
         hass = _fake_hass()
         entry = _fake_entry()

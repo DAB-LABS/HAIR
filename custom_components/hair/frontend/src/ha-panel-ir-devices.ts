@@ -419,17 +419,38 @@ export class HaPanelIrDevices extends LitElement {
         );
     }
 
+    /** Whether the panel's left edge is the screen's left edge. The app
+     *  bar adds the left safe-area inset only when it is told so; beside
+     *  a docked sidebar the sidebar takes that inset. Home Assistant
+     *  hides the sidebar on a narrow screen, by the user's choice and in
+     *  kiosk mode. */
+    private _noSidebarBeside(): boolean {
+        return (
+            this.narrow ||
+            this.hass?.dockedSidebar === "always_hidden" ||
+            this.hass?.kioskMode === true
+        );
+    }
+
     render() {
         if (!this._api) {
             return html`<div class="loading">${t("panel.loading")}</div>`;
         }
 
         return html`
-            <ha-top-app-bar-fixed>
+            <ha-top-app-bar-fixed .narrow=${this._noSidebarBeside()}>
                 <ha-menu-button
                     slot="navigationIcon"
                     .hass=${this.hass}
                 ></ha-menu-button>
+                <img
+                    slot="actionItems"
+                    class="bar-mascot"
+                    src="/hair_panel/assets/hair-brand-mark-character.png"
+                    alt=""
+                    aria-hidden="true"
+                    draggable="false"
+                />
 
             ${this._ownMenuNeeded
                 ? html`<div class="mobile-nav-row">
@@ -685,13 +706,27 @@ export class HaPanelIrDevices extends LitElement {
         }
         /* Mobile pass (2026-10-17, owner kickoff): below the panel's
            768px breakpoint the tab row is one line that scrolls, so
-           the mascot has no row to ride and the banner already says
-           which page this is. It was hidden below 400px before
+           the mascot has no row to ride; it sits in the app bar
+           instead (.bar-mascot). It was hidden below 400px before
            (owner ruling 2026-08-23); the line now sits at the one
            breakpoint the panel uses. */
         @media (max-width: 768px) {
             .brand-block {
                 display: none;
+            }
+        }
+        /* The phone's mascot: the right end of the app bar, opposite the
+           menu button, wherever .brand-block is hidden. Decoration only.
+           The bar has a fixed height and centers it, so it adds none. */
+        .bar-mascot {
+            display: none;
+        }
+        @media (max-width: 768px) {
+            .bar-mascot {
+                display: block;
+                height: 34px;
+                width: auto;
+                pointer-events: none;
             }
         }
         /* .brand-name removed with the wordmark, punch list item 5
