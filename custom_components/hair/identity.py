@@ -427,6 +427,12 @@ NORM_LEVEL_MIN_RATIO = 1.20
 # times its short one) below the bar while a real inter-frame gap, an
 # order of magnitude longer again, clears it.
 NORM_FRAME_GAP_FACTOR = 3.0
+# A first frame shorter than this, with other code after it, is a scrap
+# ahead of the real frame: many codes open with the same one, so it names
+# none of them. A short frame that is simply sent again is the whole
+# code, and two copies of one edge stay within this ratio of each other.
+NORM_FRAME_MIN_EDGES = 12
+NORM_REPEAT_MAX_RATIO = 1.6
 
 
 def canonical_edges(
@@ -1502,7 +1508,23 @@ def norm_fingerprint(timings: list[int] | None) -> str | None:
     structure at all (every run in one level) -- such a value would
     match anything of the same length and is worse than no answer.
     """
-    return _norm_of_edges(canonical_edges(identity_frame(timings)))
+    edges = canonical_edges(identity_frame(timings))
+    if _is_scrap(edges, canonical_edges(timings)):
+        return None
+    return _norm_of_edges(edges)
+
+
+def _is_scrap(frame: list[int], whole: list[int]) -> bool:
+    """Is ``frame`` a short piece ahead of a different, longer code?"""
+    n = len(frame)
+    if n >= NORM_FRAME_MIN_EDGES or n >= len(whole):
+        return False
+    # Each copy is the frame and the gap that closed it.
+    return any(
+        max(a, b) > NORM_REPEAT_MAX_RATIO * min(a, b)
+        for start in range(n + 1, len(whole), n + 1)
+        for a, b in zip(whole[start:start + n], frame, strict=False)
+    )
 
 
 def _norm_of_edges(edges: list[int]) -> str | None:
