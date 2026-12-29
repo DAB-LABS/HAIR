@@ -1536,8 +1536,8 @@ class HAIRStore:
         self._waveform_refusal = refuses
 
     def _waveform_refused(self, trigger: IRTrigger, norm_fp: str) -> bool:
-        """Is this normalized value the opening frame that the settings of
-        the trigger's climate Remote share?"""
+        """Does the trigger's climate Remote say this normalized value
+        names none of its settings?"""
         if self._waveform_refusal is None or not trigger.trigger_remote_id:
             return False
         remote = self.get_trigger_remote(trigger.trigger_remote_id)
@@ -1585,7 +1585,8 @@ class HAIRStore:
         exactly that case, and the whole keypad drops together.
 
         A trigger on a climate Remote does not answer to the opening
-        frame its settings share, which says nothing about the setting.
+        frame its settings share, nor to a value that settings with
+        different codes share: neither says which setting was pressed.
         """
         from .identity import file_sourced_trigger, norm_fingerprint_of_code
 

@@ -114,7 +114,7 @@ def test_a_change_to_the_split_needs_a_new_index_format():
     from custom_components.hair.matrix_listener import INDEX_FORMAT
 
     assert {
-        "hair-cell-index/15": ((4, 1.20), (8, 1.40), 12, 1.6, 1.20, 3.0),
+        "hair-cell-index/16": ((4, 1.20), (8, 1.40), 12, 1.6, 1.20, 3.0),
     }[INDEX_FORMAT] == (
         idm.NORM_SPACE_GROUP, idm.NORM_MARK_GROUP, idm.NORM_FRAME_MIN_EDGES,
         idm.NORM_REPEAT_MAX_RATIO, idm.NORM_LEVEL_MIN_RATIO,

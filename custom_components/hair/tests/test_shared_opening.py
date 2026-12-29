@@ -225,19 +225,6 @@ def test_a_button_added_by_hand_keeps_its_match(wired, pack):
     assert _fires(store, other.pronto) == [added]
 
 
-def test_two_settings_that_share_a_value_both_keep_their_triggers(wired):
-    """The index names neither. A trigger on one of them still fires, as
-    it did before the Remote was asked anything."""
-    store, listener, _trigger, cells = wired
-    index = listener._index_cache["r1"]
-    value = _norm(cells[0].pronto)
-    index.norm_fp.refs.pop(value)
-    index.norm_fp.ambiguous.add(value)
-    good = wig_trigger(cells[0].pronto, "Good", "r1", origin="matrix")
-    store._triggers[good.id] = good
-    assert _fires(store, cells[0].pronto) == [good]
-
-
 def test_other_remotes_triggers_are_not_asked(wired):
     store, _listener, trigger, _cells = wired
     trigger.trigger_remote_id = None
