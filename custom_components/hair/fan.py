@@ -35,6 +35,7 @@ from .models import (
     EntityConfig,
     IRDevice,
     TriggerRemote,
+    power_settle_seconds,
     valid_fan_speed_steps,
 )
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
@@ -848,7 +849,9 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
     def _cycle_request(self) -> Iterator[None]:
         """Hold power verdicts while any request presses or waits to.
 
-        The latest one is applied after the last request, not dropped: an
+        With a settle time, a send drops what was held before it: the
+        window it opens reads the source again (``_send``). With none,
+        the latest verdict is applied after the last request, because an
         on/off source reports only when it changes and may not say it
         again.
         """
@@ -952,6 +955,11 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
                 await self._manager.async_send_command(
                     self._device.id, command.id, origin=ORIGIN_ENTITY
                 )
+                if power_settle_seconds(self._device) > 0:
+                    # A verdict held from before this send is old news,
+                    # and the settle window the send opened reads the
+                    # source again when it ends.
+                    self._held_verdict = None
                 return True
         _LOGGER.warning(
             "No mapped IR command on %s for features %s",

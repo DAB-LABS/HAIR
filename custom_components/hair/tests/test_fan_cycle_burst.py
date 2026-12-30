@@ -3,6 +3,9 @@
 A power sensor's "off" puts the count back to its start. With no settle
 window it can arrive between two presses, and a burst that pressed until
 the count reached the target then had no end.
+
+With a settle time, a reading from before a press is dropped instead: the
+window the press opens reads the source again.
 """
 from __future__ import annotations
 
@@ -15,13 +18,22 @@ from .test_fan_speed_cycle import (  # noqa: F401
     CYCLE,
     POWER,
     REAL_SLEEP,
-    _device,
     _fan,
     no_wait,
 )
+from .test_fan_speed_cycle import _device as _cycle_device
 
 ENOUGH = 40
 CYCLE_ONLY = {"speed_cycle": "Speed Cycle"}
+
+
+def _device(*args, settle: float | None = 0, **kwargs):
+    """No settle window, unless a test asks: nothing else holds a reading
+    back while the burst runs."""
+    device = _cycle_device(*args, **kwargs)
+    device.power_sensor_entity_id = "sensor.plug"
+    device.power_settle_s = settle
+    return device
 
 
 def _on_each_press(fan, act) -> None:
@@ -160,3 +172,55 @@ async def test_a_new_target_has_presses_of_its_own(no_wait):  # noqa: F811
     await asyncio.gather(*later)
     assert fan.sent == [CYCLE] * 3
     assert (fan.entity.percentage, fan.entity._cycle_pos) == (33, 0)
+
+
+@pytest.mark.parametrize("settle", [None, 5])
+@pytest.mark.parametrize(
+    ("start", "target", "old_news", "pressed"),
+    [(0, 100, "off", 3), (3, 0, "on", 1), (1, 0, "on", 3)],
+)
+async def test_a_reading_from_before_the_first_press_changes_nothing(
+    no_wait, settle, start, target, old_news, pressed  # noqa: F811
+):
+    """The settle window opens when the first press has gone out. What the
+    plug says while it is on its way was true before it, and the fan shows
+    what was asked. None is the default settle time."""
+    fan = await _fan(no_wait, _device(CYCLE_ONLY, 3, True, settle=settle))
+    fan.at(start, is_on=start > 0)
+
+    def _first_only():
+        if len(fan.sent) == 1:
+            fan.verdict(old_news)
+
+    _on_each_press(fan, _first_only)
+    await fan.entity.async_set_percentage(target)
+    assert fan.sent == [CYCLE] * pressed
+    assert fan.entity.is_on is (target > 0)
+    if target:
+        assert fan.entity.percentage == target
+    assert fan.entity._cycle_pos == (3 if target else 0)
+    assert fan.entity._held_verdict is None
+
+    # Asked again, it is there already. A count put back by the old
+    # reading would press on to another speed.
+    if target:
+        await fan.entity.async_set_percentage(target)
+    else:
+        await fan.entity.async_turn_off()
+    assert fan.sent == [CYCLE] * pressed
+
+
+async def test_a_failed_press_opens_no_window_so_the_reading_counts(
+    no_wait,  # noqa: F811
+):
+    fan = await _fan(no_wait, _device(off=True, settle=None))
+    fan.at(1)
+
+    async def _send(*args, **kwargs):
+        fan.verdict("off")
+        raise RuntimeError("no emitter")
+
+    fan.manager.async_send_command = AsyncMock(side_effect=_send)
+    with pytest.raises(RuntimeError):
+        await fan.entity.async_set_percentage(100)
+    assert fan.entity.is_on is False
