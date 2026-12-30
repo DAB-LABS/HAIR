@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
 from pathlib import Path
 
@@ -357,7 +358,21 @@ async def _async_register_panel(
             # Route already registered from a previous setup; safe to ignore.
             _LOGGER.debug("Static path %s already registered", PANEL_STATIC_PATH)
 
-    await panel_custom.async_register_panel(
+    # Newer Home Assistant pads a custom panel for the phone's safe area
+    # (status bar, notch, home indicator) unless the panel says it handles
+    # that itself. ha-top-app-bar-fixed does, so both at once leave an empty
+    # band. Older versions reject the argument, so ask the function.
+    safe_area: dict[str, bool] = {}
+    register = panel_custom.async_register_panel
+    try:
+        if "handle_safe_area" in inspect.signature(register).parameters:
+            safe_area["handle_safe_area"] = True
+    except (NameError, TypeError, ValueError):
+        # Python 3.14 reads the type hints too, and one may name something
+        # that only a type checker imports. The panel works without this.
+        _LOGGER.debug("Could not read the panel registration's arguments")
+
+    await register(
         hass,
         webcomponent_name="ha-panel-ir-devices",
         sidebar_title=PANEL_TITLE,
@@ -368,6 +383,7 @@ async def _async_register_panel(
         embed_iframe=False,
         trust_external=False,
         module_url=versioned_path,
+        **safe_area,
     )
 
 

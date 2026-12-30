@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On phones, a small mascot sits at the right end of the top bar.
+- The tab row stays on one line and slides sideways when the tabs do not fit, also beside an open sidebar.
+
+### Fixed
+
+- In the Companion app, an empty band no longer shows between the status bar and HAIR's top bar on Home Assistant 2026.8.2 or later. Reported by @chrisch4n (#416).
+
 ## [1.8.1] - 2026-12-27 -- Power Fade
 
 ### Added
