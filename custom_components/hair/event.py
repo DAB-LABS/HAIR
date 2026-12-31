@@ -417,7 +417,7 @@ class HAIRTriggerEventEntity(EventEntity):
             "identifiers": {(DOMAIN, self._device_identifier)},
             "name": self._device_name,
             "manufacturer": "HAIR",
-            "model": "IR Triggers",
+            "model": "Triggers",
         }
 
     @callback
@@ -487,7 +487,7 @@ class HAIRTriggerButtonEntity(EventEntity):
             "identifiers": {(DOMAIN, self._device_identifier)},
             "name": self._device_name,
             "manufacturer": "HAIR",
-            "model": "IR Triggers",
+            "model": "Triggers",
         }
 
     @callback
@@ -547,7 +547,7 @@ class HAIRRemoteLastPressedEntity(EventEntity):
             "identifiers": {(DOMAIN, self._remote_id)},
             "name": self._remote_name,
             "manufacturer": "HAIR",
-            "model": "IR Triggers",
+            "model": "Triggers",
         }
 
     @callback

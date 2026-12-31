@@ -449,7 +449,7 @@ def test_identity_name_and_device(platform):
         "identifiers": {(DOMAIN, "rem1")},
         "name": "Living Room TV Remote",
         "manufacturer": "HAIR",
-        "model": "IR Triggers",
+        "model": "Triggers",
     }
     assert isinstance(entity, DEVICE_CLASSES[platform])
 

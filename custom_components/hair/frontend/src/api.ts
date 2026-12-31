@@ -100,6 +100,7 @@ import type {
     WigsList,
     MatrixSummary,
     CombSummary,
+    SnifferStatus,
 } from "./types.js";
 import type { PressHistory } from "./press-history.js";
 import type { RecognizeState } from "./recognize-line.js";
@@ -520,8 +521,8 @@ export class HairApi {
         });
     }
 
-    getSnifferStatus(): Promise<{ has_receivers: boolean }> {
-        return this.hass.connection.sendMessagePromise<{ has_receivers: boolean }>({
+    getSnifferStatus(): Promise<SnifferStatus> {
+        return this.hass.connection.sendMessagePromise<SnifferStatus>({
             type: "hair/sniffer/status",
         });
     }

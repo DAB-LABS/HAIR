@@ -94,6 +94,16 @@ class TestTheRule:
         assert run["media"] == [["rf"], ["ir"], None]
 
 
+class TestThePickersHeading:
+    def test_no_sender_of_any_kind_is_not_called_infrared(self):
+        flat = _flat("ir-emitter-picker.ts")
+        assert (
+            'options.length > 0 && (this.media?.length === 1 || '
+            '!groups.some((g) => g.medium === "rf")) ? t("picker.emitters_label") '
+            ': t("devlist.emitters")'
+        ) in flat
+
+
 class TestMakeARemote:
     def test_the_dialog_offers_and_saves_its_kind(self):
         flat = _flat("ir-promote-remote-dialog.ts")

@@ -65,6 +65,22 @@ Receiver noise is kept out in three ways:
 - a frame with too few edges to be a remote's code is counted as noise;
 - an always-on receiver files new codes only inside a capture window.
 
+## Keep receivers out of Home Assistant's history
+
+A receiver entity's state changes each time it hears something. A busy radio receiver can do that hundreds of times a minute, and Home Assistant's recorder keeps every change, so its database can grow by gigabytes. To leave these entities out, add this to `configuration.yaml` and restart Home Assistant:
+
+```yaml
+recorder:
+  exclude:
+    domains:
+      - infrared
+      - radio_frequency
+```
+
+If you already have a `recorder:` section, add the two domains to its `exclude` list. These entities, emitters and transmitters included, then have no history graph and no activity entries. HAIR works the same: it doesn't read their history, and your buttons' recent presses come from other entities. From Home Assistant 2027.1 a receiver's state changes only for codes an integration recognizes, so it matters less there.
+
+A simple 433 MHz receiver, like the one on the Athom, outputs noise when nobody is pressing anything. Its `idle` setting decides how often that noise becomes a capture. Leave it at ESPHome's default of 10 ms, as the Athom configs here do. On one Athom, a config with `idle: 3500us` sent Home Assistant about 890 captures a minute in a quiet room; the published config sent about 20. A shorter `idle` can help with a remote whose repeats are very close together. If you need one, exclude the receiver as above.
+
 ## Chip family labels
 
 HAIR names the chip family of many radio remotes in the protocol pill, the way it shows an infrared protocol: EV1527, PT2262, HT12E, HT6P20 and KeeLoq. "PT2262/1527" means the code fits both chips and one press cannot tell them apart. Hover the pill for the fields the chip sends, such as the address and the button.

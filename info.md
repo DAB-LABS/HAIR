@@ -24,8 +24,8 @@ Built on HA's native `infrared` and `radio_frequency` platforms, HAIR handles ca
 - **Signal aliases** - Name any signal by clicking its diamond pattern, in both the Sniffer and Clipper.
 - **IR and RF triggers** - Captured signals become native HA event entities. Any automation can listen for them, and triggers know which receiver and room heard the press, so the same remote can do different things in different rooms.
 - **Device Management** - Create profiles for TVs, ACs, fans, lights, switches, screens, and more. One-click duplicate to clone a device's commands, mappings, and emitters.
-- **Multi-Emitter TX** - Broadcast commands to multiple IR emitters. Zone the IR across rooms; sends are staggered per emitter so two blasters never garble each other in the air.
-- **Action Mapping** - Bind captured IR commands to HA entity features via dropdown selection.
+- **Multi-Emitter TX** - Broadcast commands to multiple emitters. Zone them across rooms; sends are staggered per emitter so two blasters never garble each other in the air.
+- **Action Mapping** - Bind captured commands to HA entity features via dropdown selection.
 - **Auto Entities** - Devices get native HA entities (`media_player`, `climate`, `fan`, `light`, `switch`, `cover`, `remote`, `button`).
 - **Command Templates** - Device-type-aware guided setup with predefined command names.
 - **Twelve languages** - The panel and setup wizard ship in English, Spanish, French, Japanese, German, Polish, Portuguese, Dutch, Italian, Russian, Simplified Chinese, and Traditional Chinese, following your HA profile language automatically. Spanish and Traditional Chinese have native-speaker reviews; the other non-English translations are programming-assistant drafts, and native-speaker reviewers are very welcome.

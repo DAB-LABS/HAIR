@@ -2240,23 +2240,23 @@ async def ws_get_sniffer_status(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return Sniffer status so the empty state can explain itself.
+    """Return which kinds of receiver HAIR is listening to.
 
-    ``has_receivers`` is False when no native receiver is currently
-    subscribed and no ESPHome bridge has fired this session, which means
-    "no receiver is set up" rather than "no signals seen yet". Receivers
-    are tracked dynamically (v0.5.8 hot-plug), so this can flip to True
-    without a reload; known cosmetic limitation: the frontend fetches it
-    on load only, so after a hot-plug the empty state persists until a
-    tab refresh -- and once a signal actually arrives, the device-count
-    gate bypasses the empty state anyway.
+    ``receiver_media`` holds "ir", "rf", both or neither, and
+    ``has_receivers`` is whether it holds any. The Mirror reads it: a
+    send reads "not heard" only when a receiver of its own kind exists,
+    and with no receiver at all the Mirror says so. Receivers come and
+    go without a reload; the Mirror asks when its tab opens, so an open
+    tab keeps the answer it had.
     """
     data = _get_first_entry_data(hass)
-    has_receivers = False
+    media: list[str] = []
     if data is not None:
         monitor: SignalMonitor = data["signal_monitor"]
-        has_receivers = monitor.has_receivers
-    connection.send_result(msg["id"], {"has_receivers": has_receivers})
+        media = monitor.receiver_media
+    connection.send_result(
+        msg["id"], {"has_receivers": bool(media), "receiver_media": media}
+    )
 
 
 # --- Code database picker ---
@@ -5408,7 +5408,7 @@ def _register_trigger_remote_ha_device(
     which mints a new remote the same way) instead of waiting for the
     first trigger's event entity to register it. Field shape matches
     ``HAIRTriggerEventEntity.device_info`` in event.py exactly
-    (manufacturer "HAIR", model "IR Triggers") so the eager write here
+    (manufacturer "HAIR", model "Triggers") so the eager write here
     and any later entity-driven write agree byte for byte -- HA's
     registry merge is then a no-op either way, never two device rows.
     Returns the HA device id.
@@ -5419,7 +5419,7 @@ def _register_trigger_remote_ha_device(
         identifiers={(DOMAIN, remote.id)},
         name=remote.name,
         manufacturer="HAIR",
-        model="IR Triggers",
+        model="Triggers",
     )
     return ha_device.id
 

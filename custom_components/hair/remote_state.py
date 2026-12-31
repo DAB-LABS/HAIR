@@ -422,7 +422,7 @@ def remote_device_info(remote: TriggerRemote) -> dict[str, Any]:
         "identifiers": {(DOMAIN, remote.id)},
         "name": remote.name,
         "manufacturer": "HAIR",
-        "model": "IR Triggers",
+        "model": "Triggers",
     }
 
 

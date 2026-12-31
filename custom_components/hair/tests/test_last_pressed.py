@@ -357,7 +357,7 @@ def test_the_unique_id_and_device_and_name():
         "identifiers": {(DOMAIN, "rem1")},
         "name": "Office TV",
         "manufacturer": "HAIR",
-        "model": "IR Triggers",
+        "model": "Triggers",
     }
     trigger_entity = HAIRTriggerEventEntity(_trigger("t1", "Power"), "rem1", "Office TV")
     assert entity.device_info == trigger_entity.device_info

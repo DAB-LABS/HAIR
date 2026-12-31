@@ -175,7 +175,7 @@ class TestDecodeAtCaptureAndForgeGuard:
 
 
 class TestHasReceivers:
-    """has_receivers drives the Sniffer no-receiver empty state (Addition C)."""
+    """has_receivers and receiver_media: what the Mirror can call "not heard"."""
 
     def test_false_when_no_native_and_no_bridge(self):
         hass = _make_hass()
@@ -190,7 +190,7 @@ class TestHasReceivers:
 
     def test_false_in_native_mode_with_zero_receivers(self):
         """v0.5.8 hot-plug: native mode with nothing subscribed genuinely
-        cannot receive, so the Sniffer empty state must say so."""
+        cannot receive."""
         hass = _make_hass()
         monitor = SignalMonitor(hass, _make_signal_store(hass), _make_hair_store())
         monitor._native_mode = True
@@ -201,6 +201,28 @@ class TestHasReceivers:
         monitor = SignalMonitor(hass, _make_signal_store(hass), _make_hair_store())
         monitor._bridge_active_device_ids.add("dev-1")
         assert monitor.has_receivers is True
+        assert monitor.receiver_media == ["ir"]
+
+    @pytest.mark.parametrize(
+        ("infrared", "radio", "media"),
+        [
+            (False, False, []),
+            (True, False, ["ir"]),
+            (False, True, ["rf"]),
+            (True, True, ["ir", "rf"]),
+        ],
+    )
+    def test_the_kinds_of_receiver(self, infrared, radio, media):
+        hass = _make_hass()
+        monitor = SignalMonitor(hass, _make_signal_store(hass), _make_hair_store())
+        if infrared:
+            monitor._receiver_subs["infrared.rx"] = MagicMock()
+        # A tracker with nothing subscribed is no receiver.
+        monitor._rf_tracker = MagicMock(
+            subscribed=["radio_frequency.rx"] if radio else []
+        )
+        assert monitor.receiver_media == media
+        assert monitor.has_receivers is bool(media)
 
 
 @pytest.mark.asyncio
