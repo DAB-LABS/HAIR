@@ -391,6 +391,15 @@ class CellIndex:
         default_factory=dict
     )
 
+    # The normalized values of the opening frames this lattice's settings
+    # share. They are in no map here; a trigger on the Remote asks
+    # (``MatrixListener.refuses_waveform``), after a restart too.
+    openings: set[str] = field(default_factory=set)
+    # The normalized values refused above because settings with different
+    # codes claim them, for the same question. A value refused for copies
+    # of one code is not here: firing for any of them is right.
+    shared: set[str] = field(default_factory=set)
+
     def __bool__(self) -> bool:
         return bool(
             self.decoded or self.fp_bytehash or self.bytehash or self.norm_fp
@@ -630,6 +639,7 @@ def build_cell_index(
         canonical_pronto,
         norm_fingerprint,
         read_bytes_form,
+        shared_opening_fingerprint,
         whole_code_discriminator,
     )
     from .wig_climate import (
@@ -688,14 +698,18 @@ def build_cell_index(
                 and not _same_before(held[-1][1], code)):
             refused_before[tier][key] = None
         if any(other != code for _hit, other, _waveform in held):
-            poisoned[tier].add(key)
-            del claims[tier][key]
-            stores[tier].pop(key, None)
-            if tier == "norm_fp":
-                index.norm_fp.ambiguous.add(key)
+            _refuse(tier, key)
             return
         held.append((hit, code, waveform))
         stores[tier][key] = hit
+
+    def _refuse(tier: str, key: Any) -> None:
+        """Let ``key`` name nothing, whoever claimed it or will."""
+        poisoned[tier].add(key)
+        claims[tier].pop(key, None)
+        stores[tier].pop(key, None)
+        if tier == "norm_fp":
+            index.norm_fp.ambiguous.add(key)
 
     # Every indexed code in the order it was added, for the merged
     # groups: see ``_merged_groups``.
@@ -710,6 +724,9 @@ def build_cell_index(
     # The timing keys the codes that form a read key would claim if
     # their family were not listed: the keys it left behind.
     left_behind: set[str] = set()
+    # The timings of every code by its normalized value: see
+    # ``CellIndex.shared``.
+    trains: dict[str, list[list[int]]] = {}
     # The byte hashes of the codes the stray-burst floor took out.
     floored: set[str] = set()
     # What each indexed code's family map reads from it, by the hit it
@@ -786,6 +803,17 @@ def build_cell_index(
                           waveform, unread))
         if waveform:
             _claim("norm_fp", waveform, code, hit, waveform)
+            trains.setdefault(waveform, []).append(identity.raw_timings)
+        # A SHARED OPENING NAMES NO SETTING. A press the map cannot read
+        # gives the value of the family's opening frame, which every
+        # setting shares. Refused outright rather than claimed: a remote
+        # holding one setting would be its only claimant. A damaged code
+        # no map reads is stored under that value too, and would answer
+        # every such press.
+        opening = shared_opening_fingerprint(identity.raw_timings)
+        if opening and opening != waveform:
+            _refuse("norm_fp", opening)
+            index.openings.add(opening)
         indexed.append(_Indexed(
             hit=hit, cell=cell, lattice=lattice, inner=_inner_code(code),
             power=hit.power is not None,
@@ -859,6 +887,12 @@ def build_cell_index(
             ),
             None,
         )
+    # Which refused values stand for different codes. Compared without the
+    # byte hash, which can differ between two copies of one code.
+    index.shared.update(
+        value for value in index.norm_fp.ambiguous - index.openings
+        if len({whole_code_discriminator(t) for t in trains.get(value, ())}) > 1
+    )
     # STRAY-BURST KEYS. Several MITSUBISHI144 files open many codes with
     # one stray mark and about 50 ms of silence, longer than the Pronto
     # gap threshold, so the byte-hash identity walk stops after that one
@@ -1271,6 +1305,8 @@ class MatrixListener:
         # Ids whose index is being built right now, so a burst of
         # frames dispatches one build rather than one per frame.
         self._building: set[str] = set()
+        # Ids whose last build ended with no index: no readable matrix.
+        self._unindexed: set[str] = set()
         # How many times each id has been invalidated. A build started
         # under one count and finishing under another was built from a
         # file that has since changed, so it neither caches nor writes,
@@ -1332,6 +1368,7 @@ class MatrixListener:
         """
         self._matrix_cache.pop(remote_id, None)
         self._index_cache.pop(remote_id, None)
+        self._unindexed.discard(remote_id)
         self._generation[remote_id] = self._generation.get(remote_id, 0) + 1
         for key in [k for k in self._recent_hits if k[0] == remote_id]:
             self._recent_hits.pop(key, None)
@@ -1448,6 +1485,25 @@ class MatrixListener:
         self._schedule_index_build(matrix_id)
 
     # --- Hearing ------------------------------------------------------
+
+    def refuses_waveform(self, remote_id: str, norm_fp: str) -> bool:
+        """Must a trigger on this climate Remote leave ``norm_fp`` alone?
+
+        Yes for the opening frame its settings share. A trigger made
+        from a damaged setting is stored under that value and would fire
+        for rough presses of every other setting. Yes too for a value
+        that settings with different codes share: the press could be any
+        of them. Any other value is the trigger's own affair, including
+        that of a button added to the Remote by hand.
+
+        An index not built yet refuses, as it does for the card. A
+        Remote whose matrix cannot be read has no index to ask, so its
+        triggers match as they would without one.
+        """
+        index = self._index_cache.get(remote_id)
+        if index is None:
+            return remote_id not in self._unindexed
+        return norm_fp in index.openings or norm_fp in index.shared
 
     def recognizes(
         self,
@@ -1658,6 +1714,10 @@ class MatrixListener:
             return "built"
         finally:
             self._building.discard(remote_id)
+            if cached:
+                self._unindexed.discard(remote_id)
+            elif self._generation.get(remote_id, 0) == generation:
+                self._unindexed.add(remote_id)
             # Decided from the count, not from which line returned: a read
             # of a file caught mid-write returns None, an exception
             # returns nothing at all, and either can land after the
@@ -2273,9 +2333,17 @@ def _cell_in_hit_lattice(
 # has nothing to say which keys answer last, and to /11 when the
 # normalized tier learned what its cells read as (``norm_readings``): a
 # /10 index carries no readings, so read back it would never compare a
-# capture with its cell, and nothing would say so. A stored index of an
-# older format is simply not read, so every lattice rebuilds once and gains the new map;
-# the rebuild is the same seconds-of-work the first build was.
+# capture with its cell, and nothing would say so, and to /12 when the
+# opening a family's settings share stopped naming any of them: a /11
+# index can answer it with one setting, and to /13 when those openings
+# were stored (``openings``), for the Remote's triggers, and to /14 when a
+# scrap ahead of the real frame stopped having a normalized value: a /13
+# index still holds some, and to /15 when the normalized levels were split
+# between real groups, and to /16 when the values that different codes
+# share were stored (``shared``), for the Remote's triggers. A stored
+# index of an older format is simply not read, so every lattice rebuilds
+# once and gains the new map; the rebuild is the same seconds-of-work the
+# first build was.
 #
 # WHY THE VERSION IS THE ONLY LEVER HERE. ``_load_stored_index`` checks
 # three things: this string, the matrix file's content hash, and the
@@ -2291,7 +2359,7 @@ def _cell_in_hit_lattice(
 # MITSUBISHI144 on both identity lists, and ``field_map_digest`` hashes
 # the lists, so every index stored before them is refused by its digest
 # and rebuilt. A change to those guards on its own would need this bump.
-INDEX_FORMAT = "hair-cell-index/11"
+INDEX_FORMAT = "hair-cell-index/16"
 
 
 def _hit_to_row(hit: CellHit, group: int | None = None) -> list:
@@ -2426,6 +2494,8 @@ def _index_to_payload(
         # claimed was already dropped at build time and must not come
         # back through the file.
         "norm_fp": {k: _ref(v) for k, v in index.norm_fp.refs.items()},
+        "openings": sorted(index.openings),
+        "shared": sorted(index.shared),
         # ``[tier, key, {norm_fp: ref}]`` per merged key. A composite key
         # is a tuple, which JSON cannot key a dict by (and
         # ``write_cell_index`` swallows the ``TypeError``, so the index
@@ -2482,6 +2552,8 @@ def _payload_to_index(payload: dict) -> CellIndex | None:
             # add() would need the discriminators, which the file has no
             # reason to carry.
             index.norm_fp.refs[key] = hits[ref]
+        index.openings.update(payload["openings"])
+        index.shared.update(payload["shared"])
         for tier, key, claimants in payload["by_waveform"]:
             # A list key left a list would never equal the tuple a
             # capture is looked up by, and every merged key would quietly

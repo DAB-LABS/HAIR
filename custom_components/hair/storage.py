@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -123,6 +124,9 @@ class HAIRStore:
     Uses HA's versioned Store. Migrations run when the on-disk
     major/minor version is older than STORAGE_VERSION/STORAGE_VERSION_MINOR.
     """
+
+    #: ``MatrixListener.refuses_waveform`` once setup wires it in.
+    _waveform_refusal: Callable[[str, str], bool] | None = None
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
@@ -1521,6 +1525,26 @@ class HAIRStore:
             if t.signal_fingerprint == fingerprint
         ]
 
+    def set_waveform_refusal(
+        self, refuses: Callable[[str, str], bool] | None
+    ) -> None:
+        """Wire in ``MatrixListener.refuses_waveform``.
+
+        Set after construction because the listener takes this store in
+        its own constructor.
+        """
+        self._waveform_refusal = refuses
+
+    def _waveform_refused(self, trigger: IRTrigger, norm_fp: str) -> bool:
+        """Does the trigger's climate Remote say this normalized value
+        names none of its settings?"""
+        if self._waveform_refusal is None or not trigger.trigger_remote_id:
+            return False
+        remote = self.get_trigger_remote(trigger.trigger_remote_id)
+        if remote is None or not remote.climate_matrix:
+            return False
+        return self._waveform_refusal(remote.id, norm_fp)
+
     def get_triggers_for_signal(
         self,
         protocol: str | None,
@@ -1559,6 +1583,10 @@ class HAIRStore:
         neither fires: one physical press must not run two automations
         written for two different buttons. A sub-threshold keypad is
         exactly that case, and the whole keypad drops together.
+
+        A trigger on a climate Remote does not answer to the opening
+        frame its settings share, nor to a value that settings with
+        different codes share: neither says which setting was pressed.
         """
         from .identity import file_sourced_trigger, norm_fingerprint_of_code
 
@@ -1594,6 +1622,10 @@ class HAIRStore:
                 and file_sourced_trigger(t, self)
             ):
                 tolerant.append(t)
+        if tolerant:
+            tolerant = [
+                t for t in tolerant if not self._waveform_refused(t, norm_fp)
+            ]
         if len({t.code for t in tolerant}) > 1:
             _LOGGER.debug(
                 "Normalized fingerprint %s is claimed by %d file-sourced "

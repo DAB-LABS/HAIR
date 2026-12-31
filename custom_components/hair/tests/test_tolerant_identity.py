@@ -459,20 +459,18 @@ def test_a_receiver_learned_trigger_never_matches_on_the_tier_alone(store, m144_
             signal.decoded_fingerprint, signal.norm_fp,
         ) == []
 def test_two_sony_buttons_still_separate_through_the_decoded_tier(store):
-    """The collision the tier would cause if it were ever reached.
-
-    Sony encodes bits in mark width, so a whole keypad shares one S/L
-    fingerprint AND one normalized fingerprint. Every one of those
-    buttons decodes, so the decoded tier answers first and the question
-    never gets that far -- and if the library were absent, the
-    ambiguity rule drops the lot rather than picking one.
+    """Sony encodes bits in mark width, so a whole keypad shares one S/L
+    fingerprint. Every one of those buttons decodes, so the decoded tier
+    answers first. The normalized values of these two differ as well,
+    since their marks are split between real groups; two buttons that do
+    share one are refused (the test of two triggers of one shape above).
     """
     from custom_components.hair.tests.test_bytehash_identity import (
         SONY_BLUE,
         SONY_RED,
     )
 
-    assert norm_fingerprint_of_code(SONY_RED) == norm_fingerprint_of_code(
+    assert norm_fingerprint_of_code(SONY_RED) != norm_fingerprint_of_code(
         SONY_BLUE
     )
 
@@ -493,12 +491,11 @@ def test_two_sony_buttons_still_separate_through_the_decoded_tier(store):
             norm_fingerprint_of_code(SONY_RED),
         )
         assert [t.id for t in matched] == [red.id]
-    # With or without the decoder, the shared normalized value alone
-    # never fires either button.
+    # Without a decoder the normalized value names its own button.
     assert store.get_triggers_for_signal(
         "PRONTO", None, "a-fingerprint-from-another-capture", "no-hash",
         None, norm_fingerprint_of_code(SONY_RED),
-    ) == []
+    ) == [red]
 
 
 def test_the_cell_index_resolves_c1_to_its_coordinates():

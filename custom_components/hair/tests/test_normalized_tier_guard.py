@@ -157,18 +157,15 @@ class TestATcl112PressHeardAsItsNeighbour:
         assert index.match(None, None, None, key, None, capture) is None
 
     def test_through_the_capture_path_it_is_not_the_neighbour(self, row):
-        """Recomputed from the Sniffer's Pronto the capture's levels can
-        land differently from the box's (the quantization the code
-        carries), so the heard cell is pinned as the box logged it and
-        the recompute's answer without the comparison is recorded beside
-        it in the fixture. Two of the three recompute to the neighbour,
-        and only those two test the comparison here; the third already
-        lands on its own cell, and the key test above covers it."""
+        """All three land on the setting pressed, with the comparison or
+        without it, since the levels are split between real groups. When
+        the box logged them, two landed on the neighbour. The key test
+        above still asks on the neighbour's key, which is where the
+        comparison is needed."""
         index = _index(row["lattice"])
-        before = _heard(index, row["received"], compare=False)
-        assert list(before) == row["offline"]
-        after = _heard(index, row["received"])
-        assert after is None or after[0] != row["heard"]
+        own = (row["pressed"], "normalized")
+        assert _heard(index, row["received"], compare=False) == own
+        assert _heard(index, row["received"]) == own
 
 
 @pytest.mark.parametrize(
@@ -256,14 +253,16 @@ def test_readings_of_another_length_compare_nothing():
 
 @pytest.mark.asyncio
 async def test_the_listener_hears_nothing_rather_than_the_neighbour():
-    """The whole hop, capture path to state_heard: given the train, the
-    remote does not report the neighbour; without it, it did."""
+    """The whole hop, to state_heard, for a press whose normalized value
+    is the neighbour's, as the box logged it: given the train, the remote
+    does not report the neighbour; without it, it does."""
     from custom_components.hair.models import TriggerRemote
 
     from .test_matrix_listener import _listener_ready
 
-    wrong = next(w for w in BENCH["wrong"] if w["offline"][0] == w["heard"])
+    wrong = BENCH["wrong"][0]
     n = _capture_path(wrong["received"])
+    neighbour = _norm_key(_code(wrong["lattice"], wrong["heard"]))
     for capture, expected in ((None, [wrong["heard"]]), (n.raw_timings, [])):
         remote = TriggerRemote(id="r1", name="TCL", climate_matrix=True)
         hass, _store, listener = _listener_ready(
@@ -271,7 +270,7 @@ async def test_the_listener_hears_nothing_rather_than_the_neighbour():
         listener._matrix_cache[remote.id] = _matrix(wrong["lattice"])
         listener._index_cache[remote.id] = _index(wrong["lattice"])
         heard = await listener.on_signal_captured(
-            n.sig_fp, n.byte_hash, n.decoded_fingerprint, None, n.norm_fp,
+            n.sig_fp, n.byte_hash, n.decoded_fingerprint, None, neighbour,
             n.decode_covers, capture,
         )
         cells = [
@@ -355,7 +354,7 @@ async def test_the_capture_path_hands_the_listener_the_code():
 #: library and 6,009 without (GREE's three wrong among them on both),
 #: MHI160 the smallest at 80.
 HARNESS_NORMALIZED_MAPS = frozenset({
-    "AUX104", "DAIKIN152", "DAIKIN216", "FUJITSU128", "GREE", "MHI152",
+    "AUX104", "DAIKIN152", "DAIKIN216", "DAIKIN64", "FUJITSU128", "GREE", "MHI152",
     "MHI160", "MHI48", "MIDEA_COOLIX", "MITSUBISHI144", "OEM112",
     "PANASONIC216", "TCL112",
 })

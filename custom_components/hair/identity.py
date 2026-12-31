@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import statistics
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -421,12 +420,30 @@ def canonical_byte_hash(code: str | None) -> str | None:
 # two count as different levels. Below it, the code has no real
 # separation and stays one level.
 NORM_LEVEL_MIN_RATIO = 1.20
+# (runs each side, ratio) a cut needs before the normalized fingerprint
+# takes it over ``_level_labels``. The widest gap can sit beside one odd
+# run, such as the space after a frame's leader, and then drift alone
+# decides whether that run or the data is the "long" level. Marks need
+# the larger group: most codes have one mark length, and only a few
+# stray long ones.
+#
+# Any change to these, or to ``NORM_FRAME_MIN_EDGES`` and
+# ``NORM_REPEAT_MAX_RATIO`` below, moves stored cell indexes and needs a
+# new ``matrix_listener.INDEX_FORMAT``.
+NORM_SPACE_GROUP = (4, 1.20)
+NORM_MARK_GROUP = (8, 1.40)
 # A space this many times the 90th-percentile space is an inter-frame
 # gap rather than a data space. Referencing the 90th percentile rather
 # than the median keeps a protocol's long data space (roughly three
 # times its short one) below the bar while a real inter-frame gap, an
 # order of magnitude longer again, clears it.
 NORM_FRAME_GAP_FACTOR = 3.0
+# A first frame shorter than this, with other code after it, is a scrap
+# ahead of the real frame: many codes open with the same one, so it names
+# none of them. A short frame that is simply sent again is the whole
+# code, and two copies of one edge stay within this ratio of each other.
+NORM_FRAME_MIN_EDGES = 12
+NORM_REPEAT_MAX_RATIO = 1.6
 
 
 def canonical_edges(
@@ -1503,16 +1520,53 @@ def norm_fingerprint(timings: list[int] | None) -> str | None:
     match anything of the same length and is worse than no answer.
     """
     edges = canonical_edges(identity_frame(timings))
+    if _is_scrap(edges, canonical_edges(timings)):
+        return None
+    return _norm_of_edges(edges)
+
+
+def _is_scrap(frame: list[int], whole: list[int]) -> bool:
+    """Is ``frame`` a short piece ahead of a different, longer code?"""
+    n = len(frame)
+    if n >= NORM_FRAME_MIN_EDGES or n >= len(whole):
+        return False
+    # Each copy is the frame and the gap that closed it.
+    return any(
+        max(a, b) > NORM_REPEAT_MAX_RATIO * min(a, b)
+        for start in range(n + 1, len(whole), n + 1)
+        for a, b in zip(whole[start:start + n], frame, strict=False)
+    )
+
+
+def _group_labels(values: list[int], group: tuple[int, float]) -> list[int]:
+    """Two levels, split at the widest gap with a real group each side.
+
+    A code with no such gap keeps ``_level_labels``. That function stays
+    as it is for the RF fingerprints, which are stored.
+    """
+    least, floor = group
+    ordered = sorted(values)
+    cuts = [
+        (ordered[i] / ordered[i - 1], -i)
+        for i in range(least, len(ordered) - least + 1)
+        if ordered[i - 1] > 0
+    ]
+    ratio, at = max(cuts, default=(0.0, 0))
+    if ratio < floor:
+        return _level_labels(values)
+    return [1 if v >= ordered[-at] else 0 for v in values]
+
+
+def _norm_of_edges(edges: list[int]) -> str | None:
+    """``norm_fingerprint`` of a frame already picked out."""
     marks = edges[0::2]
     spaces = edges[1::2]
     # Also the degenerate case (GH #108): an all-zero code strips to no
     # edges at all, so there is nothing to hash and nothing to say.
     if not marks or not spaces:
         return None
-    median_mark = statistics.median(marks) or 1
-    median_space = statistics.median(spaces) or 1
-    mark_levels = _level_labels([m / median_mark for m in marks])
-    space_levels = _level_labels([s / median_space for s in spaces])
+    mark_levels = _group_labels(marks, NORM_MARK_GROUP)
+    space_levels = _group_labels(spaces, NORM_SPACE_GROUP)
     if not any(mark_levels) and not any(space_levels):
         return None
     sequence = [
@@ -1521,6 +1575,21 @@ def norm_fingerprint(timings: list[int] | None) -> str | None:
     ]
     payload = f"{len(edges)}|" + "".join(str(level) for level in sequence)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def shared_opening_fingerprint(timings: list[int] | None) -> str | None:
+    """The value a press of this code gives when no map can read it.
+
+    A family whose identity is its setting frame opens with a frame that
+    is the same for every setting. A press too rough for the map to read
+    falls back to that first frame, so its value says which family was
+    pressed and nothing about the setting. None when the code is already
+    identified by its first frame.
+    """
+    first = canonical_edges(first_frame(canonical_edges(timings)))
+    if first == canonical_edges(identity_frame(timings)):
+        return None
+    return _norm_of_edges(first)
 
 
 def _value_levels(values: list[int], ratio: float) -> list[int]:
