@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from homeassistant.components.fan import (
@@ -34,6 +35,7 @@ from .models import (
     EntityConfig,
     IRDevice,
     TriggerRemote,
+    power_settle_seconds,
     valid_fan_speed_steps,
 )
 from .power_monitor import SIGNAL_POWER_VERDICT, PowerVerdict
@@ -174,6 +176,10 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         self._cycle_pos = 0
         self._cycle_target: int | None = None
         self._cycle_lock = asyncio.Lock()
+        # Requests pressing or waiting to press, and the latest power
+        # verdict that came in meanwhile (``_cycle_request``).
+        self._cycle_requests = 0
+        self._held_verdict: PowerVerdict | None = None
         self._last_press_at: float | None = None
         self._cycle_shape = self._current_cycle_shape()
 
@@ -471,7 +477,14 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
     @callback
     def _apply_power_verdict(self, verdict: PowerVerdict) -> None:
         """The verdict's effect, shared by a Device's entity and a
-        typed Remote's (``remote_state.RemoteStateMixin``)."""
+        typed Remote's (``remote_state.RemoteStateMixin``).
+
+        Held while a speed cycle request is pressing: an "off" puts the
+        count back to its start, and the burst would press again.
+        """
+        if self._cycle_requests:
+            self._held_verdict = verdict
+            return
         self._is_on = verdict == "on"
         if self._is_on:
             self._cycle_powered_on()
@@ -785,11 +798,14 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             return
         # Stops a running burst at its next press.
         self._cycle_target = None
-        async with self._cycle_lock:
-            sent = await self._press(*_POWER_OFF_KEYS)
-            self._is_on = False
-            self._cycle_rezero()
-            self.async_write_ha_state()
+        with self._cycle_request():
+            async with self._cycle_lock:
+                sent = await self._press(*_POWER_OFF_KEYS)
+                self._is_on = False
+                self._cycle_rezero()
+                # Said before the Off went out, so it is old news.
+                self._held_verdict = None
+                self.async_write_ha_state()
         # The device's Off went out, so the after-off command follows
         # it; the cycle-button route to off above never gets here.
         if sent:
@@ -802,6 +818,9 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         at a time under the lock. A caller arriving mid-burst sets the
         target and waits: the running burst picks the new target up at
         its next press, and the waiter finds nothing left to do.
+
+        One request sends at most as many presses as the cycle has
+        positions, the wake included, whatever moves the count meanwhile.
         """
         if target is not None:
             self._cycle_target = target
@@ -809,19 +828,42 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
         if wake:
             self._is_on = True
         self.async_write_ha_state()
-        async with self._cycle_lock:
-            awake = not wake
-            try:
-                if wake:
-                    awake = await self._cycle_wake()
-                if awake:
-                    await self._press_to_target()
-            finally:
-                # Whatever happened, show where the presses really got.
-                self._show_cycle_pos(self._cycle_pos)
-                if not awake:
-                    self._is_on = False
-                self.async_write_ha_state()
+        with self._cycle_request():
+            async with self._cycle_lock:
+                awake = not wake
+                try:
+                    limit = self._cycle_length(self._cycle_speeds() or 0)
+                    if wake:
+                        awake = await self._cycle_wake()
+                        limit -= 1
+                    if awake:
+                        await self._press_to_target(limit)
+                finally:
+                    # Whatever happened, show where the presses really got.
+                    self._show_cycle_pos(self._cycle_pos)
+                    if not awake:
+                        self._is_on = False
+                    self.async_write_ha_state()
+
+    @contextlib.contextmanager
+    def _cycle_request(self) -> Iterator[None]:
+        """Hold power verdicts while any request presses or waits to.
+
+        With a settle time, a send drops what was held before it: the
+        window it opens reads the source again (``_send``). With none,
+        the latest verdict is applied after the last request, because an
+        on/off source reports only when it changes and may not say it
+        again.
+        """
+        self._cycle_requests += 1
+        try:
+            yield
+        finally:
+            self._cycle_requests -= 1
+            verdict = self._held_verdict
+            if verdict is not None and not self._cycle_requests:
+                self._held_verdict = None
+                self._apply_power_verdict(verdict)
 
     async def _cycle_wake(self) -> bool:
         """Turn an off fan on, landing where the count says. With off
@@ -844,11 +886,13 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
             return 0
         return cycle_presses(self._cycle_pos, target, self._cycle_length(speeds))
 
-    async def _press_to_target(self) -> None:
-        """Press until the count reaches the target. The target is read
-        again after each gap, so the press that follows is always for
-        the newest one."""
-        while self._presses_left():
+    async def _press_to_target(self, limit: int) -> None:
+        """Press until the count reaches the target, ``limit`` times at
+        most. The target is read again after each gap, so the press that
+        follows is always for the newest one."""
+        for _ in range(limit):
+            if not self._presses_left():
+                return
             await self._press_gap()
             if not self._presses_left():
                 return
@@ -911,6 +955,11 @@ class HAIRFanEntity(RestoreEntity, FanEntity):
                 await self._manager.async_send_command(
                     self._device.id, command.id, origin=ORIGIN_ENTITY
                 )
+                if power_settle_seconds(self._device) > 0:
+                    # A verdict held from before this send is old news,
+                    # and the settle window the send opened reads the
+                    # source again when it ends.
+                    self._held_verdict = None
                 return True
         _LOGGER.warning(
             "No mapped IR command on %s for features %s",
