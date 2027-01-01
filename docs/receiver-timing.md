@@ -39,7 +39,7 @@ One receiver can't both keep an air conditioner press whole and hand over each r
 
 HAIR uses a hold receiver only to time held buttons, never as presses. It turns hold timing on by itself when the receiver's own name in its config has the word "hold" (the name ESPHome gives it, not one you give it in Home Assistant) and its device has exactly one other infrared receiver; a stopwatch on its pill in the Sniffer shows it, and a click turns it off. Turned off, it is one more receiver and HAIR hears every press twice.
 
-Every HAIR config with an IR receiver has one, except the [Athom full config](../esphome/athom-rf-ir-remote/), where it is a commented-out block because that board has no RMT memory to spare (the table below has each board's budget). During a hold a hold receiver reports about ten captures a second, so its entity's history fills fast; exclude it from Home Assistant's recorder if you don't want those rows. To add one to a config of your own:
+Every HAIR config with an IR receiver has one, except the [Athom full config](../esphome/athom-rf-ir-remote/), where it is a commented-out block because that board has no RMT memory to spare (the table below has each board's budget). During a hold a hold receiver reports about ten captures a second, so its entity's history fills fast; [exclude it from Home Assistant's recorder](rf.md#keep-receivers-out-of-home-assistants-history) if you don't want those rows. To add one to a config of your own:
 
 ```yaml
 remote_receiver:

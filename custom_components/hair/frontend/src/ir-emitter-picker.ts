@@ -238,14 +238,13 @@ export class IrEmitterPicker extends LitElement {
     }
 
     render() {
-        const groups = emitterGroups(
-            getEmitterOptions(this.hass, this._receiverIds, this.excludeEntityIds),
-            this.media,
-        );
+        const options = getEmitterOptions(this.hass, this._receiverIds, this.excludeEntityIds);
+        const groups = emitterGroups(options, this.media);
         const onlyRf = this.media?.length === 1 && this.media[0] === "rf";
         const label = onlyRf
             ? t("picker.transmitters_label")
-            : this.media?.length === 1 || !groups.some((g) => g.medium === "rf")
+            : options.length > 0 &&
+                (this.media?.length === 1 || !groups.some((g) => g.medium === "rf"))
               ? t("picker.emitters_label")
               : t("devlist.emitters");
         const heading = this.noLabel ? nothing : html`<label>${label}</label>`;

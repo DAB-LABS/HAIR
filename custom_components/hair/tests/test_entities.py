@@ -209,7 +209,7 @@ class TestHAIRRemoteEntity:
         assert _humanise_device_type(DeviceType.LIGHT) == "Light"
         assert _humanise_device_type(DeviceType.SWITCH) == "Switch"
         assert _humanise_device_type(DeviceType.SCREEN) == "Screen / Shade"
-        assert _humanise_device_type(DeviceType.OTHER) == "IR Device"
+        assert _humanise_device_type(DeviceType.OTHER) == "Device"
 
 
 # ===========================================================================

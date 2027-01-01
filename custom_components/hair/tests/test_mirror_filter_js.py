@@ -30,7 +30,7 @@ TOOLCHAIN_MISSING = not TSC.exists() or shutil.which("node") is None
 def _row(rid, kind, emitters, receivers, heard_by, medium, text):
     return {
         "id": rid, "kind": kind, "emitters": emitters, "receivers": receivers,
-        "heardBy": heard_by, "medium": medium, "text": text,
+        "notHeard": kind == "sent" and not heard_by, "medium": medium, "text": text,
     }
 
 
@@ -88,6 +88,19 @@ const bothOff = S({
     receivers: f.toggleGroup(base.receivers),
 });
 out.bothOff = { flag: f.bothOff(bothOff), rows: ids(bothOff), flagBase: f.bothOff(base) };
+
+// Which sends read "not heard", by the kinds of receiver HAIR has.
+out.reads = Object.fromEntries(
+    [[], ["ir"], ["rf"], ["ir", "rf"]].map((media) => [
+        media.join("+") || "none",
+        {
+            ir: f.readsNotHeard("ir", [], media),
+            rf: f.readsNotHeard("rf", [], media),
+            heardIr: f.readsNotHeard("ir", ["R1"], media),
+            heardRf: f.readsNotHeard("rf", ["R1"], media),
+        },
+    ]),
+);
 
 // Not heard, alone and with each of the others.
 out.notHeard = ids(S({ notHeard: true }));
@@ -231,6 +244,22 @@ class TestOffAndOn:
 
 
 class TestNotHeard:
+    @pytest.mark.parametrize(
+        ("receivers", "infrared", "radio"),
+        [
+            ("none", False, False),
+            ("ir", True, False),
+            ("rf", False, True),
+            ("ir+rf", True, True),
+        ],
+    )
+    def test_a_send_reads_not_heard_only_with_a_receiver_of_its_kind(
+        self, res, receivers, infrared, radio,
+    ):
+        assert res["reads"][receivers] == {
+            "ir": infrared, "rf": radio, "heardIr": False, "heardRf": False,
+        }
+
     def test_not_heard_shows_only_sends_nobody_heard(self, res):
         assert res["notHeard"] == ["s-nh"]
 
@@ -331,6 +360,15 @@ class TestSourcePins:
         src = _src("ir-mirror.ts")
         assert "_filter ===" not in src
         assert "multi-select had been tried in two rounds" in src
+
+    def test_the_row_the_count_and_the_pill_share_one_rule(self):
+        src = _src("ir-mirror.ts")
+        assert 'readsNotHeard(sig.medium ?? "ir", by, this._receiverMedia)' in src
+        assert src.count("rows.filter((r) => r.notHeard).length") == 2
+        assert (
+            "this._receiverMedia = status.receiver_media ?? "
+            '(status.has_receivers ? ["ir", "rf"] : []);'
+        ) in " ".join(src.split())
 
     def test_not_heard_keeps_its_amber_and_greys_with_emitters(self):
         src = _src("ir-mirror.ts")

@@ -62,6 +62,7 @@ import {
     pickAll,
     pickNone,
     pillCount,
+    readsNotHeard,
     tick,
     toggleGroup,
     toggleMedium,
@@ -196,14 +197,14 @@ interface MirrorRowView {
     emitters: string[];
     /** A heard row's receivers (its last press). */
     receivers: string[];
-    /** A sent row's receivers that heard it back. */
-    heardBy: string[];
+    /** A sent row no receiver heard, when one could have. */
+    notHeard: boolean;
     medium: string;
     /** What the search box matches. */
     text: string;
     link: RowLink | null;
     chip: string;
-    heard: string | null; // null = suppress clause (zero-receiver home)
+    heard: string | null; // null = no clause (no receiver could have heard it)
     heardOk: boolean;
     // Foreign send that was never heard: no code, no identity, dead
     // action buttons. These rows swap the whole sub-line for a plain
@@ -224,7 +225,8 @@ export class IrMirror extends LitElement {
     @state() private _error: string | null = null;
     @state() private _triggers: IRTrigger[] = [];
     @state() private _receivers: ReceiverInfo[] = [];
-    @state() private _hasReceivers = true;
+    /** The kinds of receiver HAIR is listening to (hair/sniffer/status). */
+    @state() private _receiverMedia: Medium[] = ["ir", "rf"];
     /** Emitters, Receivers, Not heard, IR / RF and search
      *  (mirror-filter.ts). Lives only while the tab is open. */
     @state() private _fs: FilterState = initialState(
@@ -309,6 +311,10 @@ export class IrMirror extends LitElement {
     // Data
     // -----------------------------------------------------------------
 
+    private get _hasReceivers(): boolean {
+        return this._receiverMedia.length > 0;
+    }
+
     private async _load(): Promise<void> {
         this._loading = true;
         try {
@@ -322,7 +328,12 @@ export class IrMirror extends LitElement {
             this._triggers = triggers;
             this._heard = heard;
             this._hairDevices = hairDevices;
-            this._hasReceivers = status.has_receivers;
+            // Between an update and Home Assistant's restart, the server's
+            // answer doesn't name the kinds yet.
+            this._receiverMedia =
+                status.receiver_media ?? (status.has_receivers ? ["ir", "rf"] : []);
+            // Its pill goes with the last receiver, so the filter does too.
+            if (!this._hasReceivers) this._fs = { ...this._fs, notHeard: false };
             const mirror = summaries.find(
                 (d) => d.fingerprint === MIRROR_DEVICE_FP,
             );
@@ -599,32 +610,32 @@ export class IrMirror extends LitElement {
                   ? t("mirror.via", { name: viaFull })
                   : "";
 
-        // Zero-receiver homes suppress the clause entirely: amber (or even
-        // grey) everywhere would be alarm without information. The clause
-        // says LAST heard (owner bench note): heard_by resets on every
-        // send and describes only the most recent one, while the row
-        // aggregates many sends -- "heard in Office" over-claimed.
+        // With no receiver of the send's own kind there is no "not heard":
+        // nothing could have heard it, and grey on every such row would be
+        // alarm without information. The clause says LAST heard (owner
+        // bench note): heard_by resets on every send and describes only
+        // the most recent one, while the row aggregates many sends --
+        // "heard in Office" over-claimed.
         let heard: string | null = null;
         let heardOk = false;
-        if (this._hasReceivers) {
-            const by = sig.heard_by ?? [];
-            if (by.length === 0) {
-                heard = t("mirror.not_heard");
-            } else {
-                heardOk = true;
-                const where = this._where(by);
-                heard =
-                    where.kind === "areas"
-                        ? t("mirror.heard_in", { areas: where.text })
-                        : t("mirror.heard_by", { names: where.text });
-            }
+        const by = sig.heard_by ?? [];
+        const notHeard = readsNotHeard(sig.medium ?? "ir", by, this._receiverMedia);
+        if (notHeard) {
+            heard = t("mirror.not_heard");
+        } else if (by.length > 0) {
+            heardOk = true;
+            const where = this._where(by);
+            heard =
+                where.kind === "areas"
+                    ? t("mirror.heard_in", { areas: where.text })
+                    : t("mirror.heard_by", { names: where.text });
         }
 
         return {
             kind: "sent",
             deviceId: this._device?.id ?? "",
             receivers: [],
-            heardBy: sig.heard_by ?? [],
+            notHeard,
             medium: sig.medium ?? "ir",
             text: [
                 title,
@@ -753,7 +764,7 @@ export class IrMirror extends LitElement {
             viaFull: "",
             emitters: [],
             receivers,
-            heardBy: receivers,
+            notHeard: false,
             medium: sig.medium ?? "ir",
             text: [
                 title,
@@ -1222,9 +1233,7 @@ export class IrMirror extends LitElement {
     }
 
     private _renderStats(rows: MirrorRowView[]) {
-        const notHeard = rows.filter(
-            (r) => r.kind === "sent" && r.heardBy.length === 0,
-        ).length;
+        const notHeard = rows.filter((r) => r.notHeard).length;
         const emitters = this._emitterUniverse(rows);
         const receivers = this._receiverUniverse(rows);
         // Presses heard on known buttons, as the Sniffer counts them.
@@ -1293,9 +1302,7 @@ export class IrMirror extends LitElement {
      * test_mirror_filter_js.py.
      */
     private _renderToolbar(rows: MirrorRowView[]) {
-        const notHeard = rows.filter(
-            (r) => r.kind === "sent" && r.heardBy.length === 0,
-        ).length;
+        const notHeard = rows.filter((r) => r.notHeard).length;
         const emitters = this._emitterUniverse(rows);
         const receivers = this._receiverUniverse(rows);
         const nhEnabled = notHeardEnabled(this._fs);

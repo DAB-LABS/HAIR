@@ -263,5 +263,5 @@ def _humanise_device_type(device_type: DeviceType) -> str:
         DeviceType.LIGHT: "Light",
         DeviceType.SWITCH: "Switch",
         DeviceType.SCREEN: "Screen / Shade",
-        DeviceType.OTHER: "IR Device",
-    }.get(device_type, "IR Device")
+        DeviceType.OTHER: "Device",
+    }.get(device_type, "Device")

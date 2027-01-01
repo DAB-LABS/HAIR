@@ -1280,6 +1280,14 @@ export interface RfReceiverItem {
     ambiguous_window_opened_at: string | null;
 }
 
+/** hair/sniffer/status: what HAIR is listening to now. */
+export interface SnifferStatus {
+    has_receivers: boolean;
+    /** "ir", "rf", both or neither. Missing until Home Assistant restarts
+     *  after an update from a version that didn't send it. */
+    receiver_media?: Medium[];
+}
+
 export interface ReceiverInfo {
     entity_id: string;
     name: string;

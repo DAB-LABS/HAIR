@@ -1408,16 +1408,25 @@ class SignalMonitor:
 
     @property
     def has_receivers(self) -> bool:
-        """Whether HAIR currently has any working receive path.
+        """Whether HAIR currently has any working receive path."""
+        return bool(self.receiver_media)
 
-        True when at least one native receiver is actually subscribed, or
-        at least one ESPHome bridge has fired an event this session. Note
-        this is subscription presence, not mode (v0.5.8 hot-plug): native
-        mode with zero receivers genuinely cannot receive, and the
-        Sniffer's empty state should say "no receiver is set up" rather
-        than implying the user simply has not pressed a button yet.
+    @property
+    def receiver_media(self) -> list[str]:
+        """The kinds of receiver HAIR is listening to: "ir", "rf" or both.
+
+        Infrared counts when at least one native receiver is actually
+        subscribed, or at least one ESPHome bridge has fired an event
+        this session; radio when at least one radio receiver is
+        subscribed. This is subscription presence, not mode: native mode
+        with zero receivers genuinely cannot receive.
         """
-        return bool(self._receiver_subs) or bool(self._bridge_active_device_ids)
+        media: list[str] = []
+        if self._receiver_subs or self._bridge_active_device_ids:
+            media.append("ir")
+        if self._rf_tracker is not None and self._rf_tracker.subscribed:
+            media.append("rf")
+        return media
 
     async def async_stop(self) -> None:
         """Stop listening, flush pending writes."""

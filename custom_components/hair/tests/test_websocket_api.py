@@ -1124,16 +1124,19 @@ async def test_get_receivers_falls_back_to_friendly_name_without_device(
 
 
 @pytest.mark.asyncio
-async def test_get_sniffer_status_reports_has_receivers(fake_hass):
+@pytest.mark.parametrize("media", [[], ["ir"], ["rf"], ["ir", "rf"]])
+async def test_get_sniffer_status_reports_the_receiver_kinds(fake_hass, media):
     monitor = MagicMock()
-    monitor.has_receivers = True
+    monitor.receiver_media = media
     _wire_hass(fake_hass, signal_monitor=monitor)
 
     conn = _make_connection()
     await ws_get_sniffer_status(
         fake_hass, conn, {"id": 11, "type": "hair/sniffer/status"}
     )
-    conn.send_result.assert_called_once_with(11, {"has_receivers": True})
+    conn.send_result.assert_called_once_with(
+        11, {"has_receivers": bool(media), "receiver_media": media}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2401,7 +2404,7 @@ async def test_create_trigger_remote_registers_ha_device_eagerly(fake_hass):
         identifiers={(DOMAIN, created.id)},
         name="Bedroom Remote",
         manufacturer="HAIR",
-        model="IR Triggers",
+        model="Triggers",
     )
     store.async_save.assert_awaited_once()
     conn.send_result.assert_called_once()
@@ -2465,7 +2468,7 @@ async def test_duplicate_trigger_remote_registers_ha_device_eagerly_when_empty(
         identifiers={(DOMAIN, clone.id)},
         name="Source Remote copy",
         manufacturer="HAIR",
-        model="IR Triggers",
+        model="Triggers",
     )
     conn.send_result.assert_called_once()
     result = conn.send_result.call_args[0][1]

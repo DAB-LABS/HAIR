@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On phones, a small mascot sits at the right end of the top bar.
 - The tab row stays on one line and slides sideways when the tabs do not fit, also beside an open sidebar.
+- The Mirror counts radio receivers. With only a radio receiver it no longer says "no receivers", and it shows which receiver heard each send.
+- A send in the Mirror reads "not heard" only when you have a receiver of its kind, infrared or radio.
+- Labels that named infrared for both kinds now fit both: "Signal" on a code with no name, "Loading devices...", and "Device" and "Triggers" as the model on Home Assistant's device pages. An automation or template that matches the old model names, "IR Device" or "IR Triggers", needs the new ones.
+- The docs show how to keep receivers out of Home Assistant's history, so a busy radio receiver doesn't fill the database.
 
 ### Fixed
 

@@ -86,7 +86,7 @@ As more integrations adopt the `infrared` and `radio_frequency` platforms, HAIR 
 
 To go from a fresh install to a working button:
 
-1. Point your remote at a receiver and press a button. HAIR shows it live on the **Sniffer** tab.
+1. Open the **Sniffer** tab, point your remote at a receiver and press a button. HAIR shows it live. For a radio remote, or a receiver that only listens when asked, click the receiver's pill first, then press.
 2. Hover over the remote's name and click it to rename it (optional).
 3. Click **USE**, then **Make a Device**. HAIR creates a device with a button entity for every signal you captured.
 4. Open the device and press one of its buttons. Home Assistant sends the code through your emitter.
@@ -333,7 +333,7 @@ The Mirror logs every IR and RF command Home Assistant sends, at the moment it i
 
 To use it:
 
-1. Send a command from a device, a Test button, an automation, or another integration on the `infrared` platform.
+1. Send a command from a device, a Test button, an automation, or another integration on the `infrared` or `radio_frequency` platform.
 2. Open the **Mirror** tab and find the row.
 3. Check the heard-back column. "Not heard" is neutral, not an alarm, since many setups are transmit-only, but it is how you spot a dead IR LED, a misaimed emitter, or an offline device without pointing a phone camera at anything.
 4. Use the **Search** box, the **Not heard** pill, or the **Emitters** and **Receivers** filters to narrow the list, for example to one emitter.

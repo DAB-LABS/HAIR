@@ -1,4 +1,5 @@
 import { MEDIA_SHOW_DEFAULT, type MediaShow } from "./media-filter.js";
+import type { Medium } from "./types.js";
 
 /**
  * The Mirror's filter (sent and heard, 1.7), as plain functions so the
@@ -13,7 +14,9 @@ import { MEDIA_SHOW_DEFAULT, type MediaShow } from "./media-filter.js";
  * ticked by hand.
  *
  * Not heard narrows to sends no receiver heard, and so means nothing
- * while Emitters is off: it is greyed then and ignored here. Search,
+ * while Emitters is off: it is greyed then and ignored here. A send
+ * counts as not heard only when HAIR has a receiver of its own kind,
+ * infrared or radio, that could have heard it (readsNotHeard). Search,
  * the IR / RF glyphs and both groups are ANDed.
  *
  * The IR and RF glyphs are the other tabs' (media-filter.ts): each its
@@ -43,8 +46,8 @@ export interface FilterRow {
     emitters: string[];
     /** A heard row's receivers (its last press). */
     receivers: string[];
-    /** A sent row's receivers that heard it back; empty is "not heard". */
-    heardBy: string[];
+    /** A sent row that reads "not heard" (readsNotHeard); never a heard row. */
+    notHeard: boolean;
     medium: string;
     /** Everything the search box matches against. */
     text: string;
@@ -112,6 +115,16 @@ export function pillCount(
     return picked === total ? { picked: null, total } : { picked, total };
 }
 
+/** Whether a send reads "not heard": no receiver heard it, and HAIR has
+ *  a receiver of its kind that could have. */
+export function readsNotHeard(
+    medium: string,
+    heardBy: string[],
+    receiverMedia: Medium[],
+): boolean {
+    return heardBy.length === 0 && receiverMedia.includes(medium === "rf" ? "rf" : "ir");
+}
+
 /** Not heard only means something while sends are shown. */
 export function notHeardEnabled(state: FilterState): boolean {
     return state.emitters.on;
@@ -130,14 +143,10 @@ function inGroup(group: GroupState, members: string[]): boolean {
 export function rowVisible(row: FilterRow, state: FilterState): boolean {
     if (row.kind === "sent") {
         if (!inGroup(state.emitters, row.emitters)) return false;
-        if (state.notHeard && notHeardEnabled(state) && row.heardBy.length > 0) {
-            return false;
-        }
     } else {
         if (!inGroup(state.receivers, row.receivers)) return false;
-        // A heard row is heard by definition.
-        if (state.notHeard && notHeardEnabled(state)) return false;
     }
+    if (state.notHeard && notHeardEnabled(state) && !row.notHeard) return false;
     if (!(row.medium === "rf" ? state.media.rf : state.media.ir)) return false;
     const q = state.search.trim().toLowerCase();
     if (q && !row.text.toLowerCase().includes(q)) return false;
