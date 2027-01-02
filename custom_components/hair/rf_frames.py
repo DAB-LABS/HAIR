@@ -13,12 +13,14 @@ pulse (its own idle, a device's fixed tail) never reaches anything here.
 The remaining edges are cut at every space long enough to be an
 inter-frame gap, by the rule ``identity.first_frame`` uses: three times
 the 90th-percentile space. Each piece keeps the gap that ended it as its
-last edge.
+last edge. When no long space exists, a stable pulse-width burst may
+instead be split at recurring, equally spaced long sync marks.
 
 WHOLE FRAMES. A piece is a frame only if it has a BODY: its marks form
 at least two width levels and so do its spaces, or it is a long
 pulse-distance body (one mark width, two space widths 4 to 7 apart, at
-least 40 pairs; Nexa self-learning and KlikAanKlikUit send these).
+least 40 pairs; Nexa self-learning and KlikAanKlikUit send these), or a
+long pulse-width body (two mark widths over one stable space width).
 Receiver noise repeats
 itself only in pieces of a handful of edges with no body, so a body is
 what separates a press from noise (measured: about 12,000 noise
@@ -28,7 +30,7 @@ rule drops the partial frames a capture starts and ends with, and a frame
 a receiver damaged mid-capture (the RM4 pro stretches one duration every
 250, so one frame per packet splits in two), with no constant to tune.
 
-HEADER, BODY, TRAILER. Every fixed-code family HAIR targets has exactly
+HEADER, BODY, TRAILER. The fixed-code bodies HAIR targets have up to
 two data widths per polarity. The body is the edges whose width level is
 one of the two most populated levels of their polarity; the header and
 the trailer are the runs at either end outside them (a leading sync
@@ -52,6 +54,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from dataclasses import dataclass
+from itertools import pairwise
 from statistics import median
 from typing import Any
 
@@ -148,6 +151,10 @@ def split_frames(timings: list[int] | None) -> list[FramePiece]:
             start = index + 1
     if start < len(edges):
         pieces.append(FramePiece(tuple(edges[start:]), None))
+    # A pulse-width remote may delimit copies with a sync mark instead
+    # of a long space. Keep the existing space-delimited path unchanged.
+    if len(pieces) == 1 and pieces[0].gap is None:
+        return _split_width_sync_frames(tuple(edges)) or pieces
     return pieces
 
 
@@ -182,6 +189,13 @@ def split_body(piece: FramePiece | tuple[int, ...]) -> FrameParts:
     """
     edges = piece.edges if isinstance(piece, FramePiece) else tuple(piece)
     mask = _body_mask(edges)
+    # A sync-mark-delimited piece can close with an ordinary data-width
+    # space. The final space is not part of its identity, just as when
+    # the same frame arrives alone and canonical_edges strips that space.
+    if isinstance(piece, FramePiece) and piece.gap is not None and len(edges) > 4:
+        spaces = edges[1::2]
+        if piece.gap < NORM_FRAME_GAP_FACTOR * median(spaces):
+            mask[-1] = False
     start = 0
     while start < len(edges) and not mask[start]:
         start += 1
@@ -256,9 +270,90 @@ def _has_distance_body(parts: FrameParts) -> bool:
     return RF_DISTANCE_SPACE_RATIO[0] <= wide / narrow <= RF_DISTANCE_SPACE_RATIO[1]
 
 
+# Pulse-width encoding has two data mark levels and only one space level.
+# Require a substantial body and several observations of each width;
+# short repeated scraps and isolated width outliers are not data levels.
+RF_WIDTH_MIN_PAIRS = 32
+RF_WIDTH_MIN_LEVEL_COUNT = 3
+RF_WIDTH_MAX_SPREAD = 0.25
+# A short space is more sensitive to the receiver's timer quantization.
+# Permit a few jittered samples, but require one level and a tight majority.
+RF_WIDTH_SPACE_MAX_SPREAD = 0.40
+RF_WIDTH_SPACE_TIGHT_SHARE = 0.90
+
+
+def _clean_levels(values: list[int], count: int, *, space: bool = False) -> list[int] | None:
+    if not values or min(values) <= 0:
+        return None
+    levels = _value_levels(values, NORM_LEVEL_MIN_RATIO)
+    groups = [[v for v, level in zip(values, levels, strict=True) if level == i]
+              for i in range(count)]
+    if len(set(levels)) != count or any(len(g) < RF_WIDTH_MIN_LEVEL_COUNT for g in groups):
+        return None
+    for group in groups:
+        center = median(group)
+        spread = [abs(v - center) / center for v in group]
+        limit = RF_WIDTH_SPACE_MAX_SPREAD if space else RF_WIDTH_MAX_SPREAD
+        if max(spread) > limit:
+            return None
+        if space and sum(v <= RF_WIDTH_MAX_SPREAD for v in spread) < (
+            RF_WIDTH_SPACE_TIGHT_SHARE * len(group)
+        ):
+            return None
+    return levels
+
+
+def _has_width_body(parts: FrameParts) -> bool:
+    marks, spaces = _polarities(parts)
+    return (
+        min(len(marks), len(spaces)) >= RF_WIDTH_MIN_PAIRS
+        and _clean_levels(marks, 2) is not None
+        and _clean_levels(spaces, 1, space=True) is not None
+    )
+
+
+def _split_width_sync_frames(edges: tuple[int, ...]) -> list[FramePiece]:
+    """Recover repeated pulse-width frames with a longer sync mark.
+
+    Only try this when no space-delimited frame was found. Require one
+    stable space width, three distinct mark widths (two data widths and
+    the sync), equally spaced sync marks, and at least two complete copies
+    of the same pulse-width fingerprint. Otherwise leave the capture alone.
+    """
+    if len(edges) < 4 * RF_WIDTH_MIN_PAIRS:
+        return []
+    if _clean_levels(list(edges[1::2]), 1, space=True) is None:
+        return []
+    marks = list(edges[::2])
+    # The sync level may occur just twice, so classify it separately from
+    # the data levels (each of which needs at least three observations).
+    levels = _value_levels(marks, NORM_LEVEL_MIN_RATIO)
+    if len(set(levels)) != 3:
+        return []
+    syncs = [2 * i for i, level in enumerate(levels) if level == 2]
+    if len(syncs) < 2:
+        return []
+    width = syncs[1] - syncs[0]
+    if width < 2 * RF_WIDTH_MIN_PAIRS or any(
+        b - a != width for a, b in pairwise(syncs)
+    ):
+        return []
+    pieces = [FramePiece(edges[a:b], edges[b - 1]) for a, b in pairwise(syncs)]
+    if len(edges) - syncs[-1] == width - 1:
+        pieces.append(FramePiece(edges[syncs[-1]:], None))
+    parts = [split_body(piece) for piece in pieces]
+    if len(parts) < RF_MIN_FRAMES or not all(_has_width_body(part) for part in parts):
+        return []
+    # Avoid inventing a frame by voting across different commands.
+    if len({frame_fingerprint(part) for part in parts}) != 1:
+        return []
+    return pieces
+
+
 def has_body(parts: FrameParts) -> bool:
     """A body: marks on at least two width levels, and spaces too; or a
-    long pulse-distance body, one mark width over two space widths.
+    long pulse-distance body, one mark width over two space widths; or
+    a long pulse-width body, two mark widths over one stable space width.
 
     Noise repeats itself only in pieces without one (a lone mark, one
     mark-space-mark), which is what makes this the gate's structural
@@ -266,7 +361,9 @@ def has_body(parts: FrameParts) -> bool:
     many edges it has, and a one-mark-width piece needs two space widths
     4 to 7 apart over at least 40 pairs.
     """
-    return _has_two_level_body(parts) or _has_distance_body(parts)
+    return (
+        _has_two_level_body(parts) or _has_distance_body(parts) or _has_width_body(parts)
+    )
 
 
 def bodied_pieces(pieces: list[FramePiece]) -> list[tuple[FramePiece, FrameParts]]:

@@ -33,7 +33,10 @@ Key components:
   2026.12 and later; on 2026.11 Home Assistant's ESPHome integration creates the
   radio transmitter but not the receiver, with no message). A radio row carries its band, and its protocol pill names
   the remote's chip family (EV1527, PT2262, HT12E, HT6P20 or KeeLoq) when HAIR
-  recognizes it; an unrecognized radio code shows no pill. A receiver that can
+  recognizes it; an unrecognized radio code shows no pill. The Sniffer also
+  accepts long fixed-code pulse-width bodies with two data mark widths, one
+  stable space width, and agreeing repeat frames, including bursts delimited
+  by periodic sync marks instead of long spaces. A receiver that can
   be retuned (a CC1101) shows where it listens on its Sniffer pill and can be
   retuned there; codes it hears are filed at that frequency. Since 1.4.0 HAIR
   sets only a frequency the receiver accepts: its declared ranges, else its
